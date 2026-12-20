@@ -1,0 +1,13 @@
+node_modules/
+dist/
+dist-electron/
+release/
+out/
+.env
+.env.*
+*.log
+saves/
+*.save.json
+coverage/
+.DS_Store
+Thumbs.db

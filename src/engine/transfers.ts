@@ -1,0 +1,809 @@
+import type {
+  AgentContractTerms,
+  ClubTransferTerms,
+  GameState,
+  IncomingTransferOffer,
+  NegotiationSession,
+  TransferDealType,
+} from '../types';
+import { autoPickLineup } from './tactics';
+
+function hashStr(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function buildAgentReaction(
+  playerName: string,
+  offeringClubName: string,
+  sellingTier: number,
+  offeringTier: number,
+  dealType: TransferDealType,
+  mood: 'INTERESTED' | 'NEUTRAL' | 'ANNOYED' | 'HAPPY'
+): string {
+  if (mood === 'HAPPY') {
+    return `Berater: „${playerName} freut sich sehr über den Schritt zu ${offeringClubName} und dankt für die faire Einigung!“`;
+  }
+  if (mood === 'ANNOYED') {
+    return `Berater: „${playerName} ist enttäuscht, dass ein Wechsel zu ${offeringClubName} blockiert wurde – das könnte kurzfristig auf die Stimmung drücken.“`;
+  }
+  if (dealType === 'LOAN') {
+    return `Berater: „Eine Leihe zu ${offeringClubName} würde ${playerName} wichtige Spielpraxis bringen.“`;
+  }
+  if (offeringTier < sellingTier) {
+    return `Berater: „${offeringClubName} spielt eine Klasse höher! ${playerName} wäre einem Gespräch definitiv nicht abgeneigt.“`;
+  }
+  return `Berater: „${playerName} fühlt sich wohl, prüft das Angebot von ${offeringClubName} aber professionell.“`;
+}
+
+/**
+ * Generiert ein realistisches KI-Kauf- oder Leihangebot für einen eigenen Spieler.
+ * Kann wöchentlich automatisch oder manuell ("Spieler anbieten") ausgelöst werden.
+ */
+export function generateIncomingAiOffers(
+  state: GameState,
+  forcedPlayerId?: string,
+  forcedDealType?: TransferDealType
+): GameState {
+  const userClubId = state.manager.currentClubId;
+  if (!userClubId) return state;
+  const userClub = state.clubs[userClubId];
+  if (!userClub || userClub.rosterIds.length <= 15) return state;
+
+  const existing = state.incomingTransferOffers ?? [];
+  const pendingCount = existing.filter((o) => o.status === 'PENDING' || o.status === 'COUNTERED').length;
+  if (!forcedPlayerId && pendingCount >= 3) return state;
+
+  const targetPlayer = forcedPlayerId
+    ? state.players[forcedPlayerId]
+    : (() => {
+        const candidates = userClub.rosterIds
+          .map((id) => state.players[id])
+          .filter((p) => p && !existing.some((o) => o.playerId === p.id && (o.status === 'PENDING' || o.status === 'COUNTERED')))
+          .sort((a, b) => b.attributes.overall - a.attributes.overall);
+        if (candidates.length === 0) return null;
+        const idx = hashStr(`${state.currentDate}-${state.currentMatchday}`) % Math.min(6, candidates.length);
+        return candidates[idx];
+      })();
+
+  if (!targetPlayer || targetPlayer.clubId !== userClubId) return state;
+
+  const seed = hashStr(`${targetPlayer.id}-${state.currentDate}-${existing.length}`);
+  const buyingCandidates = Object.values(state.clubs)
+    .filter((c) => {
+      if (c.id === userClubId) return false;
+      if (c.tier > userClub.tier + 1) return false;
+      return c.transferBudget >= Math.max(40000, targetPlayer.marketValue * 0.55);
+    })
+    .sort((a, b) => Math.abs(a.reputation - (userClub.reputation + 6)) - Math.abs(b.reputation - (userClub.reputation + 6)));
+
+  if (buyingCandidates.length === 0) return state;
+  const buyer = buyingCandidates[seed % Math.min(8, buyingCandidates.length)];
+
+  const dealType: TransferDealType =
+    forcedDealType ?? (targetPlayer.age <= 22 && seed % 3 === 0 ? 'LOAN' : 'BUY');
+
+  const baseRatio = 0.78 + ((seed % 18) / 100); // 78%..95% of market value
+  const totalApprox = Math.round((targetPlayer.marketValue * baseRatio) / 5000) * 5000;
+  const upfrontFee = dealType === 'LOAN' ? 0 : Math.min(buyer.transferBudget, Math.round((totalApprox * 0.75) / 5000) * 5000);
+  const installmentsFee = dealType === 'LOAN' ? 0 : Math.max(0, totalApprox - upfrontFee);
+  const sellOnPercentage = dealType === 'LOAN' ? 0 : (seed % 3 === 0 ? 10 : 5);
+  const loanFee = dealType === 'LOAN' ? Math.max(10000, Math.round((targetPlayer.marketValue * 0.08) / 5000) * 5000) : 0;
+  const loanBuyOption = dealType === 'LOAN' ? Math.round((targetPlayer.marketValue * 1.1) / 5000) * 5000 : 0;
+
+  const fullName = `${targetPlayer.firstName} ${targetPlayer.lastName}`;
+  const terms: ClubTransferTerms = {
+    dealType,
+    upfrontFee,
+    installmentsFee,
+    installmentsYears: installmentsFee > 0 ? 2 : 0,
+    sellOnPercentage,
+    loanFee,
+    loanBuyOption,
+  };
+
+  const offer: IncomingTransferOffer = {
+    id: `in-offer-${Date.now()}-${seed % 10000}`,
+    playerId: targetPlayer.id,
+    offeringClubId: buyer.id,
+    sellingClubId: userClubId,
+    createdDate: state.currentDate,
+    status: 'PENDING',
+    patience: 100,
+    terms,
+    agentReaction: buildAgentReaction(fullName, buyer.name, userClub.tier, buyer.tier, dealType, 'NEUTRAL'),
+    dialogue: [
+      {
+        speaker: 'CLUB_REP',
+        mood: 'NEUTRAL',
+        text:
+          dealType === 'LOAN'
+            ? `${buyer.name}: „Wir möchten ${fullName} für eine Saison ausleihen (${loanFee.toLocaleString('de-DE')} € Leihgebühr, Kaufoption ${loanBuyOption.toLocaleString('de-DE')} €).“`
+            : `${buyer.name}: „Wir bieten für ${fullName}: ${upfrontFee.toLocaleString('de-DE')} € sofort${installmentsFee > 0 ? ` + ${installmentsFee.toLocaleString('de-DE')} € in Raten (2 J.)` : ''}${sellOnPercentage > 0 ? ` + ${sellOnPercentage}% Weiterverkaufsbeteiligung` : ''}.“`,
+      },
+    ],
+  };
+
+  return {
+    ...state,
+    incomingTransferOffers: [offer, ...existing],
+  };
+}
+
+function finalizeOutgoingTransfer(
+  state: GameState,
+  offer: IncomingTransferOffer,
+  terms: ClubTransferTerms
+): GameState {
+  const player = state.players[offer.playerId];
+  const sellingClub = state.clubs[offer.sellingClubId];
+  const buyingClub = state.clubs[offer.offeringClubId];
+  if (!player || !sellingClub || !buyingClub) return state;
+
+  const immediateIncome =
+    terms.dealType === 'LOAN'
+      ? (terms.loanFee ?? 0)
+      : terms.upfrontFee + Math.round(terms.installmentsFee * 0.5); // 1. Rate sofort/buchhalterisch berücksichtigt
+
+  const clubs = { ...state.clubs };
+  const players = { ...state.players };
+
+  const updatedSeller = {
+    ...sellingClub,
+    rosterIds: sellingClub.rosterIds.filter((id) => id !== player.id),
+    transferBudget: sellingClub.transferBudget + immediateIncome,
+  };
+  const updatedBuyer = {
+    ...buyingClub,
+    rosterIds: [...buyingClub.rosterIds, player.id],
+    transferBudget: Math.max(0, buyingClub.transferBudget - (terms.dealType === 'LOAN' ? terms.loanFee ?? 0 : terms.upfrontFee)),
+  };
+
+  players[player.id] = {
+    ...player,
+    clubId: buyingClub.id,
+    morale: Math.min(95, player.morale + 5),
+  };
+
+  clubs[sellingClub.id] = {
+    ...updatedSeller,
+    tactics: autoPickLineup(updatedSeller, players, updatedSeller.tactics.formation),
+  };
+  clubs[buyingClub.id] = {
+    ...updatedBuyer,
+    tactics: autoPickLineup(updatedBuyer, players, updatedBuyer.tactics.formation),
+  };
+
+  const fullName = `${player.firstName} ${player.lastName}`;
+  const seasonLabel = `${state.seasonStartYear}/${String((state.seasonStartYear + 1) % 100).padStart(2, '0')}`;
+  const agentReaction = buildAgentReaction(fullName, buyingClub.name, sellingClub.tier, buyingClub.tier, terms.dealType, 'HAPPY');
+
+  return {
+    ...state,
+    clubs,
+    players,
+    incomingTransferOffers: state.incomingTransferOffers.map((o) =>
+      o.id === offer.id
+        ? {
+            ...o,
+            status: 'ACCEPTED',
+            terms,
+            agentReaction,
+            dialogue: [
+              ...o.dialogue,
+              {
+                speaker: 'CLUB_REP',
+                mood: 'DEAL',
+                text: `${buyingClub.name}: „Perfekt! Der Deal für ${fullName} ist unter Dach und Fach.“`,
+              },
+              {
+                speaker: 'AGENT',
+                mood: 'DEAL',
+                text: agentReaction,
+              },
+            ],
+          }
+        : o
+    ),
+    logbook: [
+      {
+        id: `log-sale-${Date.now()}`,
+        date: state.currentDate,
+        season: seasonLabel,
+        category: 'TRANSFER',
+        title: `${terms.dealType === 'LOAN' ? 'Abgang (Leihe)' : 'Verkauf'}: ${fullName}`,
+        description: `${sellingClub.name} gibt ${fullName} an ${buyingClub.name} ab. Einnahmen: ${immediateIncome.toLocaleString('de-DE')} €${terms.installmentsFee > 0 ? ` (zzgl. Raten-Rest / Gesamt ${ (terms.upfrontFee + terms.installmentsFee).toLocaleString('de-DE')} €)` : ''}${terms.sellOnPercentage > 0 ? `, ${terms.sellOnPercentage}% Weiterverkaufsbeteiligung` : ''}.`,
+        clubId: sellingClub.id,
+      },
+      ...state.logbook,
+    ],
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function acceptIncomingOffer(
+  state: GameState,
+  offerId: string
+): { state: GameState; error?: string } {
+  const offer = state.incomingTransferOffers.find((o) => o.id === offerId);
+  if (!offer || (offer.status !== 'PENDING' && offer.status !== 'COUNTERED')) {
+    return { state, error: 'Angebot ist nicht mehr aktiv.' };
+  }
+  const seller = state.clubs[offer.sellingClubId];
+  const player = state.players[offer.playerId];
+  if (!seller || !player) return { state, error: 'Verein oder Spieler nicht gefunden.' };
+
+  if (seller.rosterIds.length <= 15) {
+    return { state, error: 'Kadergröße würde unter 15 Spieler fallen – Verkauf blockiert.' };
+  }
+  if (player.primaryPosition === 'TW') {
+    const remainingTw = seller.rosterIds.filter(
+      (id) => id !== player.id && state.players[id]?.primaryPosition === 'TW'
+    ).length;
+    if (remainingTw < 1) {
+      return { state, error: 'Sie benötigen mindestens 1 Torwart im Kader!' };
+    }
+  }
+
+  return { state: finalizeOutgoingTransfer(state, offer, offer.terms) };
+}
+
+export function rejectIncomingOffer(state: GameState, offerId: string): GameState {
+  const offer = state.incomingTransferOffers.find((o) => o.id === offerId);
+  if (!offer || (offer.status !== 'PENDING' && offer.status !== 'COUNTERED')) return state;
+  const player = state.players[offer.playerId];
+  const seller = state.clubs[offer.sellingClubId];
+  const buyer = state.clubs[offer.offeringClubId];
+  if (!player || !seller || !buyer) return state;
+
+  const isStepUp = buyer.tier < seller.tier;
+  const agentReaction = buildAgentReaction(
+    `${player.firstName} ${player.lastName}`,
+    buyer.name,
+    seller.tier,
+    buyer.tier,
+    offer.terms.dealType,
+    isStepUp ? 'ANNOYED' : 'NEUTRAL'
+  );
+
+  return {
+    ...state,
+    players: {
+      ...state.players,
+      [player.id]: {
+        ...player,
+        morale: Math.max(20, Math.min(100, player.morale + (isStepUp ? -3 : 1))),
+      },
+    },
+    incomingTransferOffers: state.incomingTransferOffers.map((o) =>
+      o.id === offerId
+        ? {
+            ...o,
+            status: 'REJECTED',
+            agentReaction,
+            dialogue: [
+              ...o.dialogue,
+              { speaker: 'MANAGER', mood: 'NEUTRAL', text: 'Wir lehnen das Angebot dankend ab.' },
+              { speaker: 'AGENT', mood: isStepUp ? 'ANNOYED' : 'NEUTRAL', text: agentReaction },
+            ],
+          }
+        : o
+    ),
+  };
+}
+
+export function counterIncomingOffer(
+  state: GameState,
+  offerId: string,
+  counterTerms: ClubTransferTerms
+): { state: GameState; outcome: 'ACCEPTED' | 'COUNTERED' | 'REJECTED'; error?: string } {
+  const offer = state.incomingTransferOffers.find((o) => o.id === offerId);
+  if (!offer || (offer.status !== 'PENDING' && offer.status !== 'COUNTERED')) {
+    return { state, outcome: 'REJECTED', error: 'Angebot ist nicht mehr aktiv.' };
+  }
+  const player = state.players[offer.playerId];
+  const seller = state.clubs[offer.sellingClubId];
+  const buyer = state.clubs[offer.offeringClubId];
+  if (!player || !seller || !buyer) return { state, outcome: 'REJECTED', error: 'Ungültige Daten.' };
+
+  if (seller.rosterIds.length <= 15) {
+    return { state, outcome: 'REJECTED', error: 'Kadergröße würde unter 15 Spieler fallen.' };
+  }
+
+  const sportdir = seller.staffIds.map((id) => state.staff[id]).find((s) => s?.role === 'Sportdirektor');
+  const sellerLeverage = sportdir ? Math.min(0.14, (sportdir.skill - 40) * 0.0025) : 0;
+
+  const demandScore =
+    counterTerms.dealType === 'LOAN'
+      ? (counterTerms.loanFee ?? 0) * 1.0 + (counterTerms.loanBuyOption ?? 0) * 0.06
+      : counterTerms.upfrontFee +
+        counterTerms.installmentsFee * (1 - counterTerms.installmentsYears * 0.03) +
+        player.marketValue * (counterTerms.sellOnPercentage / 100) * 0.5;
+
+  const maxWillingness =
+    counterTerms.dealType === 'LOAN'
+      ? player.marketValue * (0.18 + sellerLeverage * 0.3)
+      : player.marketValue * (1.16 + sellerLeverage);
+
+  if (demandScore <= maxWillingness && (counterTerms.dealType === 'LOAN' || counterTerms.upfrontFee <= buyer.transferBudget * 1.25)) {
+    return { state: finalizeOutgoingTransfer(state, offer, counterTerms), outcome: 'ACCEPTED' };
+  }
+
+  const nextPatience = offer.patience - 35;
+  if (demandScore <= maxWillingness * 1.32 && nextPatience > 0) {
+    const reasons: string[] = [];
+    if (counterTerms.dealType === 'LOAN') {
+      if ((counterTerms.loanFee ?? 0) > player.marketValue * 0.14) reasons.push('Leihgebühr über Marktrahmen');
+      if ((counterTerms.loanBuyOption ?? 0) > player.marketValue * 1.5) reasons.push('Kaufoption unrealistisch hoch');
+    } else {
+      if (demandScore > maxWillingness) reasons.push('Ablöseforderung über Bewertung');
+      if (counterTerms.upfrontFee > buyer.transferBudget) reasons.push('Sofortzahlung übersteigt Vereinsbudget');
+      if (counterTerms.sellOnPercentage > 20) reasons.push('Weiterverkaufsbeteiligung zu hoch');
+    }
+    if (reasons.length === 0) reasons.push('Gesamtpaket über Zahlungsbereitschaft');
+
+    // AI improves its own offer halfway
+    const improvedTerms: ClubTransferTerms =
+      counterTerms.dealType === 'LOAN'
+        ? {
+            ...offer.terms,
+            loanFee: Math.round(((offer.terms.loanFee ?? 0) + (counterTerms.loanFee ?? 0)) / 2 / 5000) * 5000,
+            loanBuyOption: Math.round(((offer.terms.loanBuyOption ?? 0) + (counterTerms.loanBuyOption ?? 0)) / 2 / 5000) * 5000,
+          }
+        : {
+            ...offer.terms,
+            upfrontFee: Math.round((offer.terms.upfrontFee + Math.min(counterTerms.upfrontFee, buyer.transferBudget)) / 2 / 5000) * 5000,
+            installmentsFee: Math.round((offer.terms.installmentsFee + counterTerms.installmentsFee) / 2 / 5000) * 5000,
+            installmentsYears: counterTerms.installmentsYears || 2,
+            sellOnPercentage: Math.min(25, Math.round((offer.terms.sellOnPercentage + counterTerms.sellOnPercentage) / 2)),
+          };
+
+    const fullName = `${player.firstName} ${player.lastName}`;
+    const agentReaction = `Berater: „Beide Seiten bewegen sich aufeinander zu – ${fullName} hofft auf eine zeitnahe Lösung.“`;
+
+    return {
+      outcome: 'COUNTERED',
+      state: {
+        ...state,
+        incomingTransferOffers: state.incomingTransferOffers.map((o) =>
+          o.id === offerId
+            ? {
+                ...o,
+                status: 'COUNTERED',
+                patience: nextPatience,
+                terms: improvedTerms,
+                agentReaction,
+                dialogue: [
+                  ...o.dialogue,
+                  {
+                    speaker: 'MANAGER',
+                    mood: 'NEUTRAL',
+                    text:
+                      counterTerms.dealType === 'LOAN'
+                        ? `Gegenangebot: ${(counterTerms.loanFee ?? 0).toLocaleString('de-DE')} € Leihgebühr, Kaufoption ${(counterTerms.loanBuyOption ?? 0).toLocaleString('de-DE')} €.`
+                        : `Gegenangebot: ${counterTerms.upfrontFee.toLocaleString('de-DE')} € sofort + ${counterTerms.installmentsFee.toLocaleString('de-DE')} € Raten + ${counterTerms.sellOnPercentage}% Weiterverkauf.`,
+                  },
+                  {
+                    speaker: 'CLUB_REP',
+                    mood: 'NEUTRAL',
+                    reasons,
+                    text:
+                      improvedTerms.dealType === 'LOAN'
+                        ? `${buyer.name}: „Wir gehen hoch auf ${(improvedTerms.loanFee ?? 0).toLocaleString('de-DE')} € Leihgebühr (Option ${(improvedTerms.loanBuyOption ?? 0).toLocaleString('de-DE')} €). Einverstanden?“`
+                        : `${buyer.name}: „Unser letztes Entgegenkommen: ${improvedTerms.upfrontFee.toLocaleString('de-DE')} € sofort + ${improvedTerms.installmentsFee.toLocaleString('de-DE')} € Raten + ${improvedTerms.sellOnPercentage}% Weiterverkauf.“`,
+                  },
+                ],
+              }
+            : o
+        ),
+      },
+    };
+  }
+
+  // AI walks away
+  const walkoutReasons: string[] = [];
+  if (counterTerms.dealType === 'LOAN') {
+    walkoutReasons.push('Leihkonditionen über Marktrahmen');
+  } else {
+    if (demandScore > maxWillingness) walkoutReasons.push('Ablöseforderung deutlich über Bewertung');
+    if (counterTerms.upfrontFee > buyer.transferBudget) walkoutReasons.push('Sofortzahlung übersteigt Vereinsbudget');
+  }
+  const agentReaction = buildAgentReaction(
+    `${player.firstName} ${player.lastName}`,
+    buyer.name,
+    seller.tier,
+    buyer.tier,
+    offer.terms.dealType,
+    'ANNOYED'
+  );
+  return {
+    outcome: 'REJECTED',
+    state: {
+      ...state,
+      incomingTransferOffers: state.incomingTransferOffers.map((o) =>
+        o.id === offerId
+          ? {
+              ...o,
+              status: 'REJECTED',
+              patience: 0,
+              agentReaction,
+              dialogue: [
+                ...o.dialogue,
+                {
+                  speaker: 'CLUB_REP',
+                  mood: 'WALKOUT',
+                  reasons: walkoutReasons,
+                  text: `${buyer.name}: „Diese Forderung sprengt unseren Rahmen (${walkoutReasons[0]}). Wir ziehen unser Angebot zurück.“`,
+                },
+              ],
+            }
+          : o
+      ),
+    },
+  };
+}
+
+export function openTransferNegotiation(
+  state: GameState,
+  playerId: string,
+  dealType: TransferDealType = 'BUY'
+): GameState {
+  const clubId = state.manager.currentClubId;
+  const player = state.players[playerId];
+  if (!clubId || !player || player.clubId === clubId) return state;
+
+  const buyingClub = state.clubs[clubId];
+  const sellingClub = player.clubId ? state.clubs[player.clubId] : null;
+  const sportdirektor = buyingClub.staffIds
+    .map((id) => state.staff[id])
+    .find((s) => s?.role === 'Sportdirektor');
+
+  const session: NegotiationSession = {
+    id: `neg-${Date.now()}`,
+    playerId,
+    sellingClubId: player.clubId,
+    buyingClubId: clubId,
+    stage: sellingClub ? 'CLUB_FEE' : 'AGENT_CONTRACT',
+    patience: 100,
+    clubTerms: {
+      dealType,
+      upfrontFee: dealType === 'LOAN' ? 0 : Math.round(player.marketValue * 0.85),
+      installmentsFee: dealType === 'LOAN' ? 0 : Math.round(player.marketValue * 0.15),
+      installmentsYears: 2,
+      sellOnPercentage: 10,
+      loanFee: dealType === 'LOAN' ? Math.round(player.marketValue * 0.08) : 0,
+      loanBuyOption: dealType === 'LOAN' ? Math.round(player.marketValue * 1.1) : 0,
+    },
+    agentTerms: {
+      salaryYearly: Math.round(player.salary * 1.1),
+      contractYears: 3,
+      signingBonus: Math.round(player.salary * 0.15),
+      releaseClause: player.releaseClause ?? null,
+      playingTime: 'Stammspieler',
+    },
+    dialogue: [
+      {
+        speaker: 'CLUB_REP',
+        mood: 'NEUTRAL',
+        text: sellingClub
+          ? `${sellingClub.name}: „Für ${player.firstName} ${player.lastName} stellen wir uns rund ${player.marketValue.toLocaleString('de-DE')} € vor.${sportdirektor ? ' Ihr Sportdirektor genießt bei uns einen guten Ruf.' : ''} Was bieten Sie?“`
+          : `Berater von ${player.firstName} ${player.lastName}: „Mein Klient ist vertragslos und offen für Gespräche.“`,
+      },
+    ],
+  };
+
+  return { ...state, activeNegotiation: session };
+}
+
+export function submitClubOffer(state: GameState, terms: ClubTransferTerms): GameState {
+  const neg = state.activeNegotiation;
+  if (!neg || neg.stage !== 'CLUB_FEE') return state;
+  const player = state.players[neg.playerId];
+  const buyingClub = state.clubs[neg.buyingClubId];
+  const sellingClub = neg.sellingClubId ? state.clubs[neg.sellingClubId] : null;
+  if (!player || !buyingClub || !sellingClub) return state;
+
+  const sportdir = buyingClub.staffIds
+    .map((id) => state.staff[id])
+    .find((s) => s?.role === 'Sportdirektor');
+  const discount = sportdir ? Math.min(0.12, (sportdir.skill - 40) * 0.0022) : 0;
+
+  if (terms.dealType === 'LOAN') {
+    const minLoanFee = Math.round(player.marketValue * 0.06 * (1 - discount));
+    const minOption = Math.round(player.marketValue * 1.1);
+    const ok = (terms.loanFee ?? 0) >= minLoanFee || (terms.loanBuyOption ?? 0) >= minOption;
+    if (ok) {
+      return {
+        ...state,
+        activeNegotiation: {
+          ...neg,
+          stage: 'AGENT_CONTRACT',
+          clubTerms: terms,
+          dialogue: [
+            ...neg.dialogue,
+            {
+              speaker: 'MANAGER',
+              mood: 'NEUTRAL',
+              text: `Leih-Angebot: ${(terms.loanFee ?? 0).toLocaleString('de-DE')} € Leihgebühr, Kaufoption ${(terms.loanBuyOption ?? 0).toLocaleString('de-DE')} €.`,
+            },
+            {
+              speaker: 'CLUB_REP',
+              mood: 'DEAL',
+              text: `${sellingClub.name}: „Einverstanden! Eine Leihe mit dieser Struktur ergibt Sinn. Verhandeln Sie nun mit dem Berater.“`,
+            },
+          ],
+        },
+      };
+    }
+
+    const loanReasons: string[] = [];
+    if ((terms.loanFee ?? 0) < minLoanFee) loanReasons.push('Leihgebühr zu niedrig');
+    if ((terms.loanBuyOption ?? 0) < minOption) loanReasons.push('Kaufoption unter Marktwert');
+    const nextLoanPatience = neg.patience - 28;
+    return {
+      ...state,
+      activeNegotiation: {
+        ...neg,
+        patience: Math.max(0, nextLoanPatience),
+        stage: nextLoanPatience <= 0 ? 'COLLAPSED' : 'CLUB_FEE',
+        clubTerms: terms,
+        dialogue: [
+          ...neg.dialogue,
+          {
+            speaker: 'MANAGER',
+            mood: 'NEUTRAL',
+            text: `Leih-Angebot: ${(terms.loanFee ?? 0).toLocaleString('de-DE')} € Leihgebühr, Kaufoption ${(terms.loanBuyOption ?? 0).toLocaleString('de-DE')} €.`,
+          },
+          {
+            speaker: 'CLUB_REP',
+            mood: nextLoanPatience <= 0 ? 'WALKOUT' : 'ANNOYED',
+            reasons: loanReasons,
+            text:
+              nextLoanPatience <= 0
+                ? `${sellingClub.name}: „So kommen wir bei einer Leihe nicht zusammen. Verhandlung abgebrochen.“`
+                : `${sellingClub.name}: „Für eine Leihe reicht das noch nicht (${loanReasons.join(', ')}). Wir erwarten mindestens ${minLoanFee.toLocaleString('de-DE')} € Gebühr oder ${minOption.toLocaleString('de-DE')} € Kaufoption.“`,
+          },
+        ],
+      },
+    };
+  }
+
+  const totalEffective =
+    terms.upfrontFee +
+    terms.installmentsFee * (1 - terms.installmentsYears * 0.04) +
+    player.marketValue * (terms.sellOnPercentage / 100) * 0.55;
+  const required = player.marketValue * (0.94 - discount);
+
+  if (totalEffective >= required) {
+    return {
+      ...state,
+      activeNegotiation: {
+        ...neg,
+        stage: 'AGENT_CONTRACT',
+        clubTerms: terms,
+        dialogue: [
+          ...neg.dialogue,
+          {
+            speaker: 'MANAGER',
+            mood: 'NEUTRAL',
+            text: `Angebot: ${terms.upfrontFee.toLocaleString('de-DE')} € sofort + ${terms.installmentsFee.toLocaleString('de-DE')} € Raten (${terms.installmentsYears} J.) + ${terms.sellOnPercentage}% Weiterverkauf.`,
+          },
+          {
+            speaker: 'CLUB_REP',
+            mood: 'DEAL',
+            text: `${sellingClub.name}: „Starkes Paket! Wir nehmen an. Sie dürfen jetzt die persönlichen Konditionen mit dem Berater klären.“`,
+          },
+        ],
+      },
+    };
+  }
+
+  const clubReasons: string[] = [];
+  if (terms.upfrontFee + terms.installmentsFee < required) clubReasons.push('Ablöse unter Forderung');
+  if (terms.installmentsFee > terms.upfrontFee * 0.8) clubReasons.push('Sofortzahlung zu gering / Ratenanteil zu hoch');
+  if (terms.sellOnPercentage < 10 && totalEffective >= required * 0.88) clubReasons.push('Weiterverkaufsbeteiligung zu niedrig');
+  if (clubReasons.length === 0) clubReasons.push('Ablöse unter Forderung');
+
+  const nextPatience = neg.patience - 28;
+  if (nextPatience <= 0) {
+    return {
+      ...state,
+      activeNegotiation: {
+        ...neg,
+        patience: 0,
+        stage: 'COLLAPSED',
+        clubTerms: terms,
+        dialogue: [
+          ...neg.dialogue,
+          {
+            speaker: 'CLUB_REP',
+            mood: 'WALKOUT',
+            reasons: clubReasons,
+            text: `${sellingClub.name}: „Das liegt zu weit auseinander (${clubReasons[0]}). Wir brechen die Verhandlungen ab.“`,
+          },
+        ],
+      },
+    };
+  }
+
+  return {
+    ...state,
+    activeNegotiation: {
+      ...neg,
+      patience: nextPatience,
+      clubTerms: terms,
+      dialogue: [
+        ...neg.dialogue,
+        {
+          speaker: 'MANAGER',
+          mood: 'NEUTRAL',
+          text: `Angebot: ${terms.upfrontFee.toLocaleString('de-DE')} € sofort + ${terms.installmentsFee.toLocaleString('de-DE')} € Raten + ${terms.sellOnPercentage}% Weiterverkauf.`,
+        },
+        {
+          speaker: 'CLUB_REP',
+          mood: 'ANNOYED',
+          reasons: clubReasons,
+          text: `${sellingClub.name}: „Noch zu niedrig (${clubReasons.join(', ')}). Wir bräuchten eher um die ${Math.round(required).toLocaleString('de-DE')} € Gesamtwert.“`,
+        },
+      ],
+    },
+  };
+}
+
+export function submitAgentContractOffer(state: GameState, terms: AgentContractTerms): GameState {
+  const neg = state.activeNegotiation;
+  if (!neg || neg.stage !== 'AGENT_CONTRACT') return state;
+  const player = state.players[neg.playerId];
+  const buyingClub = state.clubs[neg.buyingClubId];
+  if (!player || !buyingClub) return state;
+
+  const promisedBonus =
+    terms.playingTime === 'Schlüsselspieler'
+      ? 1.12
+      : terms.playingTime === 'Stammspieler'
+        ? 1.05
+        : terms.playingTime === 'Rotationsspieler'
+          ? 0.96
+          : 0.85;
+  const clauseBonus = terms.releaseClause && terms.releaseClause <= player.marketValue * 1.4 ? 1.08 : 1.0;
+  const packageScore = (terms.salaryYearly + terms.signingBonus * 0.45) * promisedBonus * clauseBonus;
+  const expected = player.salary * 1.06;
+
+  if (packageScore >= expected) {
+    const immediateCost =
+      neg.clubTerms.dealType === 'LOAN'
+        ? (neg.clubTerms.loanFee ?? 0) + terms.signingBonus
+        : neg.clubTerms.upfrontFee + terms.signingBonus;
+
+    const sellingClub = neg.sellingClubId ? state.clubs[neg.sellingClubId] : null;
+    const clubs = { ...state.clubs };
+
+    if (sellingClub) {
+      clubs[sellingClub.id] = {
+        ...sellingClub,
+        rosterIds: sellingClub.rosterIds.filter((id) => id !== player.id),
+        transferBudget: sellingClub.transferBudget + (neg.clubTerms.dealType === 'LOAN' ? neg.clubTerms.loanFee ?? 0 : neg.clubTerms.upfrontFee),
+      };
+    }
+
+    clubs[buyingClub.id] = {
+      ...buyingClub,
+      transferBudget: buyingClub.transferBudget - immediateCost,
+      rosterIds: [...buyingClub.rosterIds, player.id],
+    };
+
+    const updatedPlayer = {
+      ...player,
+      clubId: buyingClub.id,
+      salary: terms.salaryYearly,
+      contractUntil: state.seasonStartYear + terms.contractYears,
+      releaseClause: terms.releaseClause ?? undefined,
+      morale: Math.min(95, player.morale + 10),
+      scoutingByClub: {
+        ...player.scoutingByClub,
+        [buyingClub.id]: {
+          status: 'SCOUTED' as const,
+          progress: 100,
+          assignedScoutId: null,
+          estimatedRanges: player.scoutingByClub[buyingClub.id]?.estimatedRanges ?? {
+            overall: [player.attributes.overall, player.attributes.overall],
+            pace: [player.attributes.pace, player.attributes.pace],
+            shooting: [player.attributes.shooting, player.attributes.shooting],
+            passing: [player.attributes.passing, player.attributes.passing],
+            dribbling: [player.attributes.dribbling, player.attributes.dribbling],
+            defending: [player.attributes.defending, player.attributes.defending],
+            physical: [player.attributes.physical, player.attributes.physical],
+          },
+          lastUpdatedDate: state.currentDate,
+        },
+      },
+    };
+
+    const players = { ...state.players, [player.id]: updatedPlayer };
+    clubs[buyingClub.id] = {
+      ...clubs[buyingClub.id],
+      tactics: autoPickLineup(clubs[buyingClub.id], players, clubs[buyingClub.id].tactics.formation),
+    };
+
+    const seasonLabel = `${state.seasonStartYear}/${String((state.seasonStartYear + 1) % 100).padStart(2, '0')}`;
+    const dealLabel = neg.clubTerms.dealType === 'LOAN' ? 'Leihe' : 'Verpflichtung';
+
+    return {
+      ...state,
+      clubs,
+      players,
+      activeNegotiation: {
+        ...neg,
+        stage: 'COMPLETED',
+        agentTerms: terms,
+        dialogue: [
+          ...neg.dialogue,
+          {
+            speaker: 'AGENT',
+            mood: 'DEAL',
+            text: `Berater: „Fantastisch! ${player.firstName} ${player.lastName} unterschreibt bis ${state.seasonStartYear + terms.contractYears} als ${terms.playingTime}! Willkommen im Verein!“`,
+          },
+        ],
+      },
+      logbook: [
+        {
+          id: `log-tr-${Date.now()}`,
+          date: state.currentDate,
+          season: seasonLabel,
+          category: 'TRANSFER',
+          title: `${dealLabel}: ${player.firstName} ${player.lastName}`,
+          description: `${buyingClub.name} sichert sich ${player.firstName} ${player.lastName} (${player.primaryPosition}) ${sellingClub ? `von ${sellingClub.name}` : 'ablösefrei'}. Kosten sofort: ${immediateCost.toLocaleString('de-DE')} €, Gehalt: ${terms.salaryYearly.toLocaleString('de-DE')} €/Jahr.`,
+          clubId: buyingClub.id,
+        },
+        ...state.logbook,
+      ],
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  const agentReasons: string[] = [];
+  if (terms.salaryYearly < player.salary * 1.04) agentReasons.push('Gehalt zu niedrig');
+  if (
+    terms.playingTime === 'Ergänzungsspieler' ||
+    terms.playingTime === 'Perspektivspieler' ||
+    (terms.playingTime === 'Rotationsspieler' && player.attributes.overall >= 60)
+  ) {
+    agentReasons.push('Rolle im Kader zu klein');
+  }
+  if (terms.signingBonus < player.salary * 0.1) agentReasons.push('Handgeld zu gering');
+  if (terms.releaseClause !== null && terms.releaseClause > player.marketValue * 1.6) {
+    agentReasons.push('Ausstiegsklausel zu hoch');
+  }
+  if (agentReasons.length === 0) agentReasons.push('Gesamtpaket aus Gehalt & Handgeld zu niedrig');
+
+  const nextPatience = neg.patience - 30;
+  return {
+    ...state,
+    activeNegotiation: {
+      ...neg,
+      patience: Math.max(0, nextPatience),
+      stage: nextPatience <= 0 ? 'COLLAPSED' : 'AGENT_CONTRACT',
+      agentTerms: terms,
+      dialogue: [
+        ...neg.dialogue,
+        {
+          speaker: 'AGENT',
+          mood: nextPatience <= 0 ? 'WALKOUT' : 'ANNOYED',
+          reasons: agentReasons,
+          text:
+            nextPatience <= 0
+              ? `Berater: „So werden wir nicht einig (${agentReasons[0]}). Mein Klient prüft andere Optionen.“`
+              : `Berater: „Das reicht noch nicht (${agentReasons.join(', ')}). Wir stellen uns eher ${Math.round(expected).toLocaleString('de-DE')} € Paketwert vor.“`,
+        },
+      ],
+    },
+  };
+}
+
+export function closeNegotiation(state: GameState): GameState {
+  return { ...state, activeNegotiation: null };
+}

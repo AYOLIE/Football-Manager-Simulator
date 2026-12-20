@@ -1,0 +1,36 @@
+import type { PlayerPosition } from './player';
+
+export type FormationName =
+  | '4-3-3'
+  | '4-2-3-1'
+  | '3-5-2'
+  | '5-3-2'
+  | '4-4-2 Raute'
+  | '4-1-4-1'
+  | '3-4-2-1'
+  | '4-3-2-1'
+  | '5-4-1'
+  | '4-2-2-2';
+
+export interface FormationSlot {
+  slotId: string;
+  label: string;
+  requiredPosition: PlayerPosition;
+  x: number;
+  y: number;
+}
+
+export type TacticalStyle =
+  | 'Ausgewogen'
+  | 'Gegenpressing'
+  | 'Ballbesitz'
+  | 'Konter'
+  | 'Abwehrriegel';
+
+export interface TacticsSetup {
+  formation: FormationName;
+  style: TacticalStyle;
+  lineup: Record<string, string | null>;
+  bench: string[];
+  captainId: string | null;
+}

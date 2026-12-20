@@ -1,0 +1,439 @@
+import { describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  computeInitialClubBudgets,
+  generateWorld,
+  getRegionalligaStartClubsPreview,
+  validateSquadBalance,
+} from '../data/generator';
+import { ALL_CLUB_SEEDS } from '../data/clubsSeed';
+import { COUNTRIES_LIST } from '../data/countries';
+import { ALL_STAFF_ROLES, type GameState } from '../types';
+import {
+  acceptIncomingOffer,
+  advanceTournamentNextRound,
+  ALL_FORMATIONS,
+  applyLiveIntervention,
+  calculateScoutingCost,
+  computeMatchdayDate,
+  counterIncomingOffer,
+  createDfbPokalFixture,
+  createLiveMatchSession,
+  createTrophyEntry,
+  evaluateBoardAndChecks,
+  generateIncomingAiOffers,
+  getDisplayedPlayerCard,
+  openTransferNegotiation,
+  rejectIncomingOffer,
+  renameTrophy,
+  simulateFixtureInstant,
+  stepLiveMatchMinute,
+  submitAgentContractOffer,
+  submitClubOffer,
+  triggerManualDismissal,
+} from '../engine';
+
+describe('Architektur- & Domain-Invarianten', () => {
+  it('hält /src/engine/ strikt frei von React- oder DOM-Imports', () => {
+    const engineDir = path.resolve(process.cwd(), 'src/engine');
+    const files = fs.readdirSync(engineDir).filter((f) => f.endsWith('.ts'));
+    expect(files.length).toBeGreaterThanOrEqual(8);
+
+    for (const file of files) {
+      const content = fs.readFileSync(path.join(engineDir, file), 'utf-8');
+      expect(content).not.toMatch(/from\s+['"]react['"]/);
+      expect(content).not.toMatch(/from\s+['"]react-dom['"]/);
+      expect(content).not.toMatch(/\bwindow\./);
+      expect(content).not.toMatch(/\bdocument\./);
+      expect(content).not.toMatch(/\blocalStorage\b/);
+    }
+  });
+
+  it('enthält KEIN "Rest of the World" und wichtige echte Fußballnationen', () => {
+    const names = COUNTRIES_LIST.map((c) => c.name.toLowerCase());
+    expect(names.some((n) => n.includes('rest of the world') || n.includes('sonstige'))).toBe(false);
+
+    const codes = new Set(COUNTRIES_LIST.map((c) => c.code));
+    expect(codes.has('DE')).toBe(true);
+    expect(codes.has('CI')).toBe(true); // Elfenbeinküste
+    expect(codes.has('BR')).toBe(true); // Brasilien
+    expect(codes.has('JP')).toBe(true); // Japan
+    expect(codes.has('TH')).toBe(true); // Thailand
+  });
+
+  it('verwendet exakt die 9 geforderten Staff-Rollen (Trainer statt Cheftrainer)', () => {
+    expect(ALL_STAFF_ROLES).toEqual([
+      'Trainer',
+      'Athletiktrainer',
+      'Physio',
+      'Teamarzt',
+      'Scout',
+      'Sportdirektor',
+      'Jugendleiter',
+      'Jugendcoach',
+      'Jugendscout',
+    ]);
+    expect((ALL_STAFF_ROLES as readonly string[]).includes('Cheftrainer')).toBe(false);
+  });
+
+  it('stellt alle 10 geforderten Grundordnungen bereit', () => {
+    expect(ALL_FORMATIONS).toEqual([
+      '4-3-3',
+      '4-2-3-1',
+      '3-5-2',
+      '5-3-2',
+      '4-4-2 Raute',
+      '4-1-4-1',
+      '3-4-2-1',
+      '4-3-2-1',
+      '5-4-1',
+      '4-2-2-2',
+    ]);
+  });
+});
+
+describe('World-Generator, Seeds & Spiellogik', () => {
+  const preview = getRegionalligaStartClubsPreview();
+  const startClubId = preview.West[0].id;
+  const world = generateWorld({
+    seed: 12345,
+    managerName: 'Test Manager',
+    managerAge: 34,
+    managerNationality: 'DE',
+    startingClubId: startClubId,
+  });
+
+  it('hat gerade Teamzahlen in ALLEN Ligen (inkl. Eredivisie) und KEINE II/U23-Einträge', () => {
+    for (const league of Object.values(world.leagues)) {
+      expect(league.clubIds.length % 2).toBe(0);
+    }
+    expect(world.leagues['nl-ed'].clubIds).toHaveLength(18);
+    expect(world.leagues['de-bl1'].clubIds).toHaveLength(18);
+    expect(world.leagues['de-bl2'].clubIds).toHaveLength(18);
+    expect(world.leagues['de-l3'].clubIds).toHaveLength(20);
+    expect(world.leagues['de-rl-nord'].clubIds).toHaveLength(18);
+    expect(world.leagues['de-rl-nordost'].clubIds).toHaveLength(18);
+    expect(world.leagues['de-rl-west'].clubIds).toHaveLength(18);
+    expect(world.leagues['de-rl-suedwest'].clubIds).toHaveLength(18);
+    expect(world.leagues['de-rl-bayern'].clubIds).toHaveLength(18);
+
+    for (const seed of ALL_CLUB_SEEDS) {
+      expect(seed.name).not.toMatch(/\bU23\b|\bU21\b|\bII\b/i);
+    }
+  });
+
+  it('bereinigt Städtenamen, Stadien und stellt ausgeglichene Kader & 9 Staff-Rollen überall sicher', () => {
+    const moreira = ALL_CLUB_SEEDS.find((c) => c.name.includes('Moreira'));
+    expect(moreira?.city).toBe('Moreira de Cónegos');
+    const milan = ALL_CLUB_SEEDS.filter((c) => c.city === 'Mailand');
+    expect(milan).toHaveLength(2);
+    const rlClubs = ALL_CLUB_SEEDS.filter((c) => c.tier === 4);
+    for (const c of rlClubs) {
+      expect(c.stadiumCapacity).toBeLessThanOrEqual(20000);
+    }
+
+    for (const club of Object.values(world.clubs)) {
+      const bal = validateSquadBalance(club, world.players);
+      expect(bal.ok).toBe(true);
+      expect(bal.goalkeepers).toBeGreaterThanOrEqual(2);
+      expect(club.staffIds).toHaveLength(9);
+    }
+  });
+
+  it('verhindert negative Budgets vor dem Clamp (In- & Ausland sowie Preview)', () => {
+    for (const rep of [1, 20, 35, 50, 60, 80]) {
+      const de = computeInitialClubBudgets(rep, 4, true, 500000);
+      const foreign = computeInitialClubBudgets(rep, 1, false, 15000000);
+      expect(de.rawTransferBudget).toBeGreaterThanOrEqual(0);
+      expect(foreign.rawTransferBudget).toBeGreaterThanOrEqual(0);
+      expect(de.transferBudget).toBeGreaterThan(0);
+      expect(foreign.transferBudget).toBeGreaterThan(0);
+    }
+    for (const group of Object.values(preview)) {
+      for (const c of group) {
+        expect(c.estimatedTransferBudget).toBeGreaterThanOrEqual(0);
+        expect(c.estimatedSalaryBudget).toBeGreaterThanOrEqual(0);
+      }
+    }
+  });
+
+  it('baut disjunkte Europapokal-Pools (48 Teams) und 64 DFB-Pokal-Clubs über Engine-Regel', () => {
+    const dfb = world.tournaments['dfb-pokal'];
+    expect(dfb.participantIds).toHaveLength(64);
+    expect(new Set(dfb.participantIds).size).toBe(64);
+    expect(dfb.participantIds).toContain(startClubId);
+
+    const cl = world.tournaments['ucl'].participantIds;
+    const el = world.tournaments['uel'].participantIds;
+    const ecl = world.tournaments['uecl'].participantIds;
+    expect(cl).toHaveLength(16);
+    expect(el).toHaveLength(16);
+    expect(ecl).toHaveLength(16);
+    expect(new Set([...cl, ...el, ...ecl]).size).toBe(48);
+
+    const wm = world.tournaments['wm'];
+    expect(wm.groups).toHaveLength(4);
+    expect(wm.rounds).toHaveLength(3);
+  });
+
+  it('erzeugt Scouting-Nebel für fremde Spieler & höhere Kosten im Ausland', () => {
+    const userClub = world.clubs[startClubId];
+    const ownPlayer = world.players[userClub.rosterIds[0]];
+    const ownCard = getDisplayedPlayerCard(ownPlayer, userClub.id);
+    expect(ownCard.overall.isFogged).toBe(false);
+    expect('potential' in ownCard).toBe(false);
+
+    const domesticOther = Object.values(world.players).find(
+      (p) => p.clubId && p.clubId !== userClub.id && world.clubs[p.clubId].countryCode === 'DE'
+    )!;
+    const foreignPlayer = Object.values(world.players).find(
+      (p) => p.clubId && world.clubs[p.clubId].countryCode !== 'DE'
+    )!;
+
+    const foggedCard = getDisplayedPlayerCard(domesticOther, userClub.id);
+    expect(foggedCard.overall.isFogged).toBe(true);
+    expect(foggedCard.overall.label).toMatch(/^\d+-\d+$/);
+    expect('potential' in foggedCard).toBe(false);
+
+    const deCost = calculateScoutingCost(domesticOther, userClub, world.clubs, world.countries);
+    const foreignCost = calculateScoutingCost(foreignPlayer, userClub, world.clubs, world.countries);
+    expect(foreignCost).toBeGreaterThan(deCost * 2);
+  });
+
+  it('bildet extreme Spielstärke-Unterschiede (Overall 90 vs. 30) deutlich in der Match-Engine ab', () => {
+    const homeId = world.leagues['de-bl1'].clubIds[0];
+    const awayId = world.leagues['de-bl1'].clubIds[1];
+    const clonedPlayers = { ...world.players };
+
+    for (const pid of world.clubs[homeId].rosterIds) {
+      const p = clonedPlayers[pid];
+      clonedPlayers[pid] = {
+        ...p,
+        form: 80,
+        freshness: 95,
+        morale: 85,
+        attributes: { overall: 90, pace: 90, shooting: 90, passing: 90, dribbling: 90, defending: 90, physical: 90 },
+      };
+    }
+    for (const pid of world.clubs[awayId].rosterIds) {
+      const p = clonedPlayers[pid];
+      clonedPlayers[pid] = {
+        ...p,
+        form: 50,
+        freshness: 85,
+        morale: 50,
+        attributes: { overall: 30, pace: 30, shooting: 30, passing: 30, dribbling: 30, defending: 30, physical: 30 },
+      };
+    }
+
+    const customState: GameState = { ...world, players: clonedPlayers };
+    let homeWins = 0;
+    let totalGoalDiff = 0;
+
+    for (let i = 0; i < 20; i++) {
+      const sim = simulateFixtureInstant(customState, {
+        id: `test-gap-${i}`,
+        competitionId: 'de-bl1',
+        matchday: 1,
+        date: '2026-08-08',
+        homeClubId: homeId,
+        awayClubId: awayId,
+        played: false,
+        homeScore: null,
+        awayScore: null,
+      });
+      if (sim.homeScore > sim.awayScore) homeWins++;
+      totalGoalDiff += sim.homeScore - sim.awayScore;
+    }
+
+    expect(homeWins).toBeGreaterThanOrEqual(19);
+    expect(totalGoalDiff / 20).toBeGreaterThanOrEqual(4.0);
+  });
+
+  it('führt automatische K.O.-Runden für DFB-Pokal (mit Heimrecht), UCL und WM bis zum Sieger fort', () => {
+    let s = world;
+    // DFB-Pokal: 64 -> 32 -> 16 -> 8 -> 4 -> 2 -> Sieger
+    for (let step = 0; step < 6; step++) {
+      s = advanceTournamentNextRound(s, 'dfb-pokal');
+    }
+    const dfb = s.tournaments['dfb-pokal'];
+    expect(dfb.stage).toBe('COMPLETED');
+    expect(dfb.winnerId).toBeTruthy();
+    expect(dfb.rounds).toHaveLength(6);
+
+    // Every non-final DFB-Pokal fixture between different tiers must grant home right to lower tier
+    for (let r = 0; r < dfb.rounds.length - 1; r++) {
+      for (const f of dfb.rounds[r].fixtures) {
+        const homeTier = s.clubs[f.homeClubId].tier;
+        const awayTier = s.clubs[f.awayClubId].tier;
+        if (homeTier !== awayTier) {
+          expect(homeTier).toBeGreaterThan(awayTier);
+          expect(f.isLowerTierHomeRightApplied).toBe(true);
+        }
+      }
+    }
+
+    // UCL: 3 Ligaphase-Runden -> VF -> HF -> Finale
+    for (let step = 0; step < 6; step++) {
+      s = advanceTournamentNextRound(s, 'ucl');
+    }
+    expect(s.tournaments['ucl'].stage).toBe('COMPLETED');
+    expect(s.tournaments['ucl'].winnerId).toBeTruthy();
+
+    // WM: 3 Gruppenrunden -> VF -> HF -> Finale
+    for (let step = 0; step < 6; step++) {
+      s = advanceTournamentNextRound(s, 'wm');
+    }
+    expect(s.tournaments['wm'].stage).toBe('COMPLETED');
+    expect(s.tournaments['wm'].winnerId).toBeTruthy();
+    expect(s.countries[s.tournaments['wm'].winnerId!]).toBeDefined();
+  });
+
+  it('unterstützt ausgehende KI-Transferangebote inkl. Gegenangebot, Raten, Weiterverkauf und Berater-Reaktion', () => {
+    const userClub = world.clubs[startClubId];
+    const targetPlayerId = userClub.rosterIds.find((id) => world.players[id].primaryPosition === 'ST')!;
+    const player = world.players[targetPlayerId];
+
+    // 1. Generate incoming AI offer
+    const withOffer = generateIncomingAiOffers(world, targetPlayerId, 'BUY');
+    expect(withOffer.incomingTransferOffers).toHaveLength(1);
+    const offer = withOffer.incomingTransferOffers[0];
+    expect(offer.agentReaction.length).toBeGreaterThan(10);
+
+    // 2. Counter with moderate demand (should be ACCEPTED or COUNTERED)
+    const counterRes = counterIncomingOffer(withOffer, offer.id, {
+      dealType: 'BUY',
+      upfrontFee: Math.round(player.marketValue * 0.8),
+      installmentsFee: Math.round(player.marketValue * 0.2),
+      installmentsYears: 2,
+      sellOnPercentage: 10,
+    });
+    expect(['ACCEPTED', 'COUNTERED']).toContain(counterRes.outcome);
+
+    // 3. Rejecting updates morale & dialogue
+    const afterReject = rejectIncomingOffer(withOffer, offer.id);
+    expect(afterReject.incomingTransferOffers[0].status).toBe('REJECTED');
+    expect(afterReject.incomingTransferOffers[0].dialogue.length).toBeGreaterThan(1);
+
+    // 4. Accepting moves player & credits budget
+    const budgetBefore = withOffer.clubs[startClubId].transferBudget;
+    const afterAccept = acceptIncomingOffer(withOffer, offer.id);
+    expect(afterAccept.error).toBeUndefined();
+    expect(afterAccept.state.clubs[startClubId].rosterIds).not.toContain(targetPlayerId);
+    expect(afterAccept.state.clubs[startClubId].transferBudget).toBeGreaterThan(budgetBefore);
+    expect(afterAccept.state.logbook[0].category).toBe('TRANSFER');
+  });
+
+  it('gibt im DFB-Pokal dem unterklassigen Verein immer Heimrecht', () => {
+    const bl1Club = world.clubs[world.leagues['de-bl1'].clubIds[0]];
+    const rlClub = world.clubs[startClubId];
+    const fix = createDfbPokalFixture(bl1Club, rlClub, 'test-dfb', '2026-08-15');
+    expect(fix.homeClubId).toBe(rlClub.id);
+    expect(fix.awayClubId).toBe(bl1Club.id);
+    expect(fix.isLowerTierHomeRightApplied).toBe(true);
+  });
+
+  it('löst unter 25% Vertrauen ein Ultimatum aus und bietet nach Entlassung nur deutsche Clubs', () => {
+    const crisisState = {
+      ...world,
+      board: { ...world.board, confidence: 26, consecutiveWinless: 5 },
+    };
+    const afterLoss = evaluateBoardAndChecks(crisisState, { points: 0, goalDiff: -2 });
+    expect(afterLoss.board.confidence).toBeLessThan(25);
+    expect(afterLoss.board.activeUltimatum).not.toBeNull();
+
+    const dismissed = triggerManualDismissal(afterLoss);
+    expect(dismissed.manager.currentClubId).toBeNull();
+    expect(dismissed.germanJobOffers.length).toBeGreaterThan(0);
+    for (const offer of dismissed.germanJobOffers) {
+      expect(dismissed.clubs[offer.clubId].countryCode).toBe('DE');
+      expect(offer.clubId).not.toBe(startClubId); // Sperrfrist beim Ex-Verein!
+    }
+  });
+
+  it('simuliert Live-Match bis Abpfiff und verarbeitet Live-Eingriffe', () => {
+    const fixture = world.leagues['de-rl-west'].fixtures[0];
+    let session = createLiveMatchSession(world, fixture, 'Regionalliga West');
+    session = applyLiveIntervention(session, fixture.homeClubId, 'ALL_OUT_ATTACK', world.players);
+    session = applyLiveIntervention(session, fixture.homeClubId, 'CAPTAIN_SPEECH', world.players);
+    expect(session.modifiers.homeMode).toBe('ALL_OUT_ATTACK');
+    expect(session.modifiers.homeMoraleBoostUsed).toBe(true);
+
+    session = stepLiveMatchMinute(world, session);
+    expect(session.minute).toBe(1);
+
+    const finished = simulateFixtureInstant(world, fixture, 'Regionalliga West');
+    expect(finished.isFinished).toBe(true);
+    expect(finished.minute).toBe(90);
+    expect(finished.events.some((e) => e.type === 'FULLTIME')).toBe(true);
+  });
+
+  it('berechnet Rückrunden-Termine sauber inkl. Winterpause für 18er- und 20er-Ligen', () => {
+    const md17 = computeMatchdayDate(2026, 17, 17);
+    const md18 = computeMatchdayDate(2026, 18, 17);
+    const gap18 = (Date.parse(md18) - Date.parse(md17)) / 86400000;
+    expect(md17.startsWith('2026-12')).toBe(true);
+    expect(md18.startsWith('2027-01')).toBe(true);
+    expect(gap18).toBeGreaterThanOrEqual(28);
+
+    const l3Md19 = computeMatchdayDate(2026, 19, 19);
+    const l3Md20 = computeMatchdayDate(2026, 20, 19);
+    const gap20 = (Date.parse(l3Md20) - Date.parse(l3Md19)) / 86400000;
+    expect(l3Md19.startsWith('2026-12')).toBe(true);
+    expect(l3Md20.startsWith('2027-01')).toBe(true);
+    expect(gap20).toBeGreaterThanOrEqual(21);
+  });
+
+  it('liefert konkrete Begründungen bei Transfer-Ablehnungen (Verein & Berater)', () => {
+    const target = Object.values(world.players).find((p) => p.clubId && p.clubId !== startClubId)!;
+    let s = openTransferNegotiation(world, target.id, 'BUY');
+    s = submitClubOffer(s, {
+      dealType: 'BUY',
+      upfrontFee: Math.round(target.marketValue * 0.2),
+      installmentsFee: 0,
+      installmentsYears: 2,
+      sellOnPercentage: 0,
+    });
+    const lastClubReply = s.activeNegotiation!.dialogue.at(-1)!;
+    expect(lastClubReply.reasons?.length).toBeGreaterThan(0);
+    expect(lastClubReply.reasons).toContain('Ablöse unter Forderung');
+
+    // Accept club fee to reach agent stage, then offer low salary & small role
+    s = submitClubOffer(s, {
+      dealType: 'BUY',
+      upfrontFee: Math.round(target.marketValue * 1.1),
+      installmentsFee: 0,
+      installmentsYears: 2,
+      sellOnPercentage: 10,
+    });
+    s = submitAgentContractOffer(s, {
+      salaryYearly: Math.round(target.salary * 0.5),
+      contractYears: 3,
+      signingBonus: 0,
+      releaseClause: null,
+      playingTime: 'Ergänzungsspieler',
+    });
+    const lastAgentReply = s.activeNegotiation!.dialogue.at(-1)!;
+    expect(lastAgentReply.reasons).toContain('Gehalt zu niedrig');
+    expect(lastAgentReply.reasons).toContain('Rolle im Kader zu klein');
+  });
+
+  it('speichert gewonnene Trophäen und erlaubt frei editierbare Custom-Namen', () => {
+    const trophy = createTrophyEntry({
+      competitionId: 'de-bl1',
+      competitionName: '1. Bundesliga',
+      season: '2026/27',
+      year: 2027,
+      wonDate: '2027-05-22',
+      clubId: startClubId,
+      clubName: world.clubs[startClubId].name,
+      icon: 'SCHALE',
+    });
+    expect(trophy.customName).toBe('Meister-Schale 2026/27');
+
+    const withTrophy = { ...world, trophies: [trophy] };
+    const renamed = renameTrophy(withTrophy, trophy.id, 'Wunder-Schale 26/27');
+    expect(renamed.trophies[0].customName).toBe('Wunder-Schale 26/27');
+  });
+});
