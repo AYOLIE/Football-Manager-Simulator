@@ -449,6 +449,131 @@ export function counterIncomingOffer(
   };
 }
 
+export function toggleWatchlistPlayer(state: GameState, playerId: string): GameState {
+  const existing = state.watchlistPlayerIds ?? [];
+  const next = existing.includes(playerId)
+    ? existing.filter((id) => id !== playerId)
+    : [playerId, ...existing];
+  return { ...state, watchlistPlayerIds: next };
+}
+
+export function isDeadlineDayMatchday(matchday: number): boolean {
+  return matchday === 3 || matchday === 19;
+}
+
+export function advanceAiTransferMarket(state: GameState): GameState {
+  const userClubId = state.manager.currentClubId;
+  const deadline = isDeadlineDayMatchday(state.currentMatchday);
+  const clubsList = Object.values(state.clubs).filter((c) => c.id !== userClubId);
+  if (clubsList.length < 2) return state;
+
+  const seed = hashStr(`mkt-${state.currentDate}-${state.currentMatchday}`);
+  const listedPool = Object.values(state.players).filter(
+    (p) => p.clubId && p.clubId !== userClubId && (p.transferListed || p.loanListed)
+  );
+  const pickPlayer = listedPool[seed % Math.max(1, listedPool.length)];
+  const nextRumors = [...(state.transferRumors ?? [])];
+
+  if (pickPlayer) {
+    const dest = clubsList[(seed >> 3) % clubsList.length];
+    const fromClub = pickPlayer.clubId ? state.clubs[pickPlayer.clubId] : null;
+    nextRumors.unshift({
+      id: `rum-${state.currentMatchday}-${pickPlayer.id}`,
+      date: state.currentDate,
+      playerId: pickPlayer.id,
+      fromClubId: pickPlayer.clubId,
+      toClubId: dest.id,
+      headline: deadline
+        ? `DEADLINE DAY: ${dest.name} arbeitet an Last-Minute-Deal für ${pickPlayer.firstName} ${pickPlayer.lastName} (${fromClub?.shortName ?? 'Frei'})`
+        : `Gerücht: ${dest.name} beobachtet ${pickPlayer.firstName} ${pickPlayer.lastName} (${pickPlayer.primaryPosition})`,
+      isDeadlineDay: deadline,
+    });
+  }
+
+  let nextState: GameState = {
+    ...state,
+    transferRumors: nextRumors.slice(0, 10),
+  };
+
+  // On Deadline Day, spawn a panic incoming AI offer for user's player
+  if (deadline && userClubId) {
+    nextState = generateIncomingAiOffers(nextState);
+  }
+  return nextState;
+}
+
+export function negotiateContractExtension(
+  state: GameState,
+  playerId: string,
+  terms: AgentContractTerms
+): { state: GameState; accepted: boolean; reasons: string[] } {
+  const player = state.players[playerId];
+  const clubId = state.manager.currentClubId;
+  if (!player || !clubId || player.clubId !== clubId) {
+    return { state, accepted: false, reasons: ['Spieler nicht im eigenen Kader'] };
+  }
+  const club = state.clubs[clubId];
+  const totalBonus = terms.signingBonus + (terms.agentFee ?? 0);
+  const reasons: string[] = [];
+
+  if (terms.salaryYearly < player.salary * 1.04) reasons.push('Jahresgehalt unter Erwartung');
+  if ((terms.agentFee ?? 0) < Math.round(player.salary * 0.04)) reasons.push('Berater-Gebühr zu niedrig');
+  if (terms.playingTime === 'Ergänzungsspieler' && player.attributes.overall >= 60) {
+    reasons.push('Rolle im Kader zu klein');
+  }
+  if (club.transferBudget < totalBonus) {
+    reasons.push('Nicht genug Budget für Handgeld & Berater-Gebühr');
+  }
+
+  const starterBonus = terms.guaranteedStarter ? 1.08 : 1.0;
+  const appBonusFactor = (terms.appearanceBonus ?? 0) >= 1000 ? 1.04 : 1.0;
+  const score = (terms.salaryYearly + terms.signingBonus * 0.35 + (terms.goalBonus ?? 0) * 8) * starterBonus * appBonusFactor;
+  const needed = player.salary * 1.08;
+
+  if (score >= needed && club.transferBudget >= totalBonus && reasons.length === 0) {
+    return {
+      accepted: true,
+      reasons: [],
+      state: {
+        ...state,
+        clubs: {
+          ...state.clubs,
+          [clubId]: { ...club, transferBudget: club.transferBudget - totalBonus },
+        },
+        players: {
+          ...state.players,
+          [playerId]: {
+            ...player,
+            salary: terms.salaryYearly,
+            contractUntil: state.seasonStartYear + terms.contractYears,
+            releaseClause: terms.releaseClause ?? undefined,
+            guaranteedStarter: terms.guaranteedStarter,
+            morale: Math.min(100, player.morale + 10),
+          },
+        },
+        logbook: [
+          {
+            id: `log-ext-${Date.now()}`,
+            date: state.currentDate,
+            season: `${state.seasonStartYear}/${String((state.seasonStartYear + 1) % 100).padStart(2, '0')}`,
+            category: 'TRANSFER',
+            title: `Vertrag verlängert: ${player.firstName} ${player.lastName}`,
+            description: `Bis ${state.seasonStartYear + terms.contractYears} • ${terms.salaryYearly.toLocaleString('de-DE')} €/J., Handgeld ${terms.signingBonus.toLocaleString('de-DE')} €, Berater ${(terms.agentFee ?? 0).toLocaleString('de-DE')} €.${terms.guaranteedStarter ? ' (Stammplatz-Garantie)' : ''}`,
+            clubId,
+          },
+          ...state.logbook,
+        ],
+      },
+    };
+  }
+
+  return {
+    state,
+    accepted: false,
+    reasons: reasons.length > 0 ? reasons : ['Gesamtpaket aus Gehalt & Prämien zu niedrig'],
+  };
+}
+
 export function openTransferNegotiation(
   state: GameState,
   playerId: string,
@@ -458,11 +583,36 @@ export function openTransferNegotiation(
   const player = state.players[playerId];
   if (!clubId || !player || player.clubId === clubId) return state;
 
+  if (state.finances && state.finances.transferBanUntilMatchday >= state.currentMatchday) {
+    return {
+      ...state,
+      activeNegotiation: {
+        id: `neg-ban-${Date.now()}`,
+        playerId,
+        sellingClubId: player.clubId,
+        buyingClubId: clubId,
+        stage: 'COLLAPSED',
+        patience: 0,
+        clubTerms: { dealType, upfrontFee: 0, installmentsFee: 0, installmentsYears: 0, sellOnPercentage: 0 },
+        agentTerms: { salaryYearly: player.salary, contractYears: 3, signingBonus: 0, releaseClause: null, playingTime: 'Stammspieler' },
+        dialogue: [
+          {
+            speaker: 'CLUB_REP',
+            mood: 'WALKOUT',
+            reasons: [`Transfersperre bis Spieltag ${state.finances.transferBanUntilMatchday}`],
+            text: `Wegen einer aktiven Verbandssperre (Schuldenfalle) dürfen bis Spieltag ${state.finances.transferBanUntilMatchday} keine Spieler verpflichtet werden.`,
+          },
+        ],
+      },
+    };
+  }
+
   const buyingClub = state.clubs[clubId];
   const sellingClub = player.clubId ? state.clubs[player.clubId] : null;
   const sportdirektor = buyingClub.staffIds
     .map((id) => state.staff[id])
     .find((s) => s?.role === 'Sportdirektor');
+  const isListed = Boolean(player.transferListed || (dealType === 'LOAN' && player.loanListed) || !sellingClub);
 
   const session: NegotiationSession = {
     id: `neg-${Date.now()}`,
@@ -484,15 +634,22 @@ export function openTransferNegotiation(
       salaryYearly: Math.round(player.salary * 1.1),
       contractYears: 3,
       signingBonus: Math.round(player.salary * 0.15),
+      agentFee: Math.round(player.salary * 0.06),
+      appearanceBonus: Math.round(player.salary * 0.015),
+      goalBonus: Math.round(player.salary * 0.01),
+      guaranteedStarter: true,
       releaseClause: player.releaseClause ?? null,
       playingTime: 'Stammspieler',
     },
     dialogue: [
       {
         speaker: 'CLUB_REP',
-        mood: 'NEUTRAL',
+        mood: isListed ? 'NEUTRAL' : 'ANNOYED',
+        reasons: isListed ? undefined : ['Spieler steht nicht auf der Transferliste'],
         text: sellingClub
-          ? `${sellingClub.name}: „Für ${player.firstName} ${player.lastName} stellen wir uns rund ${player.marketValue.toLocaleString('de-DE')} € vor.${sportdirektor ? ' Ihr Sportdirektor genießt bei uns einen guten Ruf.' : ''} Was bieten Sie?“`
+          ? isListed
+            ? `${sellingClub.name}: „${player.firstName} ${player.lastName} ist verfügbar (${dealType === 'LOAN' ? 'Leihliste' : 'Transferliste'}). Wir stellen uns rund ${player.marketValue.toLocaleString('de-DE')} € vor.${sportdirektor ? ' Ihr Sportdirektor genießt bei uns einen guten Ruf.' : ''}“`
+            : `${sellingClub.name}: „${player.firstName} ${player.lastName} steht NICHT auf der Transferliste. Nur ein deutliches Über-Angebot (ab 160% Marktwert) oder die Ausstiegsklausel überzeugt uns.“`
           : `Berater von ${player.firstName} ${player.lastName}: „Mein Klient ist vertragslos und offen für Gespräche.“`,
       },
     ],
@@ -578,9 +735,13 @@ export function submitClubOffer(state: GameState, terms: ClubTransferTerms): Gam
     terms.upfrontFee +
     terms.installmentsFee * (1 - terms.installmentsYears * 0.04) +
     player.marketValue * (terms.sellOnPercentage / 100) * 0.55;
-  const required = player.marketValue * (0.94 - discount);
+  const isNotListed = !player.transferListed && !player.loanListed;
+  const releaseTriggered = Boolean(player.releaseClause && terms.upfrontFee >= player.releaseClause);
+  const required = isNotListed && !releaseTriggered
+    ? player.marketValue * 1.6
+    : player.marketValue * (0.94 - discount);
 
-  if (totalEffective >= required) {
+  if (totalEffective >= required || releaseTriggered) {
     return {
       ...state,
       activeNegotiation: {
@@ -605,6 +766,7 @@ export function submitClubOffer(state: GameState, terms: ClubTransferTerms): Gam
   }
 
   const clubReasons: string[] = [];
+  if (isNotListed && !releaseTriggered) clubReasons.push('Spieler steht nicht auf der Transferliste');
   if (terms.upfrontFee + terms.installmentsFee < required) clubReasons.push('Ablöse unter Forderung');
   if (terms.installmentsFee > terms.upfrontFee * 0.8) clubReasons.push('Sofortzahlung zu gering / Ratenanteil zu hoch');
   if (terms.sellOnPercentage < 10 && totalEffective >= required * 0.88) clubReasons.push('Weiterverkaufsbeteiligung zu niedrig');
@@ -672,14 +834,21 @@ export function submitAgentContractOffer(state: GameState, terms: AgentContractT
           ? 0.96
           : 0.85;
   const clauseBonus = terms.releaseClause && terms.releaseClause <= player.marketValue * 1.4 ? 1.08 : 1.0;
-  const packageScore = (terms.salaryYearly + terms.signingBonus * 0.45) * promisedBonus * clauseBonus;
+  const starterBonus = terms.guaranteedStarter ? 1.07 : 1.0;
+  const agentBonus = (terms.agentFee ?? 0) >= player.salary * 0.05 ? 1.04 : 0.97;
+  const packageScore =
+    (terms.salaryYearly + terms.signingBonus * 0.45 + (terms.appearanceBonus ?? 0) * 12 + (terms.goalBonus ?? 0) * 6) *
+    promisedBonus *
+    clauseBonus *
+    starterBonus *
+    agentBonus;
   const expected = player.salary * 1.06;
 
   if (packageScore >= expected) {
     const immediateCost =
       neg.clubTerms.dealType === 'LOAN'
-        ? (neg.clubTerms.loanFee ?? 0) + terms.signingBonus
-        : neg.clubTerms.upfrontFee + terms.signingBonus;
+        ? (neg.clubTerms.loanFee ?? 0) + terms.signingBonus + (terms.agentFee ?? 0)
+        : neg.clubTerms.upfrontFee + terms.signingBonus + (terms.agentFee ?? 0);
 
     const sellingClub = neg.sellingClubId ? state.clubs[neg.sellingClubId] : null;
     const clubs = { ...state.clubs };
@@ -707,6 +876,9 @@ export function submitAgentContractOffer(state: GameState, terms: AgentContractT
       salary: terms.salaryYearly,
       contractUntil: state.seasonStartYear + terms.contractYears,
       releaseClause: terms.releaseClause ?? undefined,
+      guaranteedStarter: terms.guaranteedStarter,
+      transferListed: false,
+      loanListed: false,
       morale: Math.min(95, player.morale + 10),
       scoutingByClub: {
         ...player.scoutingByClub,
@@ -780,6 +952,7 @@ export function submitAgentContractOffer(state: GameState, terms: AgentContractT
     agentReasons.push('Rolle im Kader zu klein');
   }
   if (terms.signingBonus < player.salary * 0.1) agentReasons.push('Handgeld zu gering');
+  if ((terms.agentFee ?? 0) < player.salary * 0.04) agentReasons.push('Berater-Gebühr zu niedrig');
   if (terms.releaseClause !== null && terms.releaseClause > player.marketValue * 1.6) {
     agentReasons.push('Ausstiegsklausel zu hoch');
   }

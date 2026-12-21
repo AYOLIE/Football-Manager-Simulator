@@ -1,0 +1,568 @@
+import type {
+  Club,
+  ClubPartnership,
+  GameState,
+  Player,
+  PlayerPosition,
+  ReserveTeamState,
+  YouthAcademyState,
+  YouthProspect,
+} from '../types';
+import { autoPickLineup } from './tactics';
+
+const YOUTH_FIRST = ['Noah', 'Ben', 'Leon', 'Elias', 'Lukas', 'Jonas', 'Felix', 'Mika', 'Emil', 'Paul', 'Theo', 'Liam', 'Jannik', 'Kilian', 'Tariq', 'Kenji'];
+const YOUTH_LAST = ['Bauer', 'Klein', 'Wolf', 'Neumann', 'Schulz', 'Krämer', 'Hartmann', 'Vogel', 'Berger', 'Seidel', 'Franke', 'Köhler', 'Sommer', 'Lindner', 'Brandt', 'Winkler'];
+const POS_LIST: readonly PlayerPosition[] = ['TW', 'LV', 'IV', 'RV', 'ZDM', 'ZM', 'ZOM', 'LM', 'RM', 'LF', 'RF', 'ST'];
+
+function hash(str: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function nextRand(seed: { v: number }): number {
+  seed.v = (seed.v * 1664525 + 1013904223) >>> 0;
+  return seed.v / 4294967296;
+}
+
+function getSecondaryPos(pos: PlayerPosition): PlayerPosition[] {
+  if (pos === 'TW') return ['TW'];
+  if (pos === 'IV') return ['IV', 'ZDM'];
+  if (pos === 'LV') return ['LV', 'LM'];
+  if (pos === 'RV') return ['RV', 'RM'];
+  if (pos === 'ZDM') return ['ZDM', 'ZM'];
+  if (pos === 'ZM') return ['ZM', 'ZDM', 'ZOM'];
+  if (pos === 'ZOM') return ['ZOM', 'ZM', 'LF'];
+  if (pos === 'LM') return ['LM', 'LF'];
+  if (pos === 'RM') return ['RM', 'RF'];
+  if (pos === 'LF') return ['LF', 'ST'];
+  if (pos === 'RF') return ['RF', 'ST'];
+  return ['ST', 'LF', 'RF'];
+}
+
+export function createInitialReserveTeam(club: Club): ReserveTeamState {
+  return {
+    unlocked: club.tier <= 2,
+    playerIds: [],
+    played: 0,
+    points: 0,
+    goalsFor: 0,
+    goalsAgainst: 0,
+    lastResult: undefined,
+    focus: 'Spielpraxis',
+  };
+}
+
+export function generateYouthProspectsForSeason(
+  club: Club,
+  seasonStartYear: number,
+  jugendSkill: number,
+  focus: YouthAcademyState['scoutingFocus'],
+  isGoldenGeneration: boolean
+): YouthProspect[] {
+  const s = { v: hash(`youth-${club.id}-${seasonStartYear}-${jugendSkill}`) };
+  const baseOvr = club.tier === 1 ? 58 : club.tier === 2 ? 53 : club.tier === 3 ? 49 : 44;
+  const focusPosPool: readonly PlayerPosition[] =
+    focus === 'Defensiv'
+      ? ['TW', 'LV', 'IV', 'IV', 'RV', 'ZDM']
+      : focus === 'Mittelfeld'
+        ? ['ZDM', 'ZM', 'ZM', 'ZOM', 'LM', 'RM']
+        : focus === 'Offensiv'
+          ? ['ZOM', 'LF', 'RF', 'ST', 'ST']
+          : POS_LIST;
+
+  const prospects: YouthProspect[] = [];
+  for (let i = 0; i < 8; i++) {
+    const team: 'U17' | 'U19' = i < 4 ? 'U17' : 'U19';
+    const pos =
+      i % 2 === 0
+        ? focusPosPool[Math.floor(nextRand(s) * focusPosPool.length)]
+        : POS_LIST[Math.floor(nextRand(s) * POS_LIST.length)];
+    const goldenBoost = isGoldenGeneration && i < 3 ? 8 : 0;
+    const ovr = Math.max(
+      40,
+      Math.min(72, Math.round(baseOvr + (team === 'U19' ? 4 : 0) + (jugendSkill - 50) * 0.12 + (nextRand(s) - 0.45) * 8 + goldenBoost * 0.4))
+    );
+    const pot = Math.max(
+      ovr + 5,
+      Math.min(94, Math.round(ovr + 9 + (jugendSkill - 45) * 0.18 + nextRand(s) * 14 + goldenBoost))
+    );
+    const talentLabel: YouthProspect['talentLabel'] =
+      isGoldenGeneration && i < 2
+        ? 'Goldenes Talent'
+        : pot >= 80
+          ? 'Top-Talent'
+          : pot >= 70
+            ? 'Talentiert'
+            : 'Solid';
+    const natRoll = nextRand(s);
+    const nationalityCode =
+      natRoll < 0.72 ? 'DE' : natRoll < 0.86 ? 'TR' : natRoll < 0.93 ? 'AT' : 'NL';
+
+    prospects.push({
+      id: `yp-${seasonStartYear}-${club.id}-${i + 1}`,
+      firstName: YOUTH_FIRST[Math.floor(nextRand(s) * YOUTH_FIRST.length)],
+      lastName: YOUTH_LAST[Math.floor(nextRand(s) * YOUTH_LAST.length)],
+      age: team === 'U17' ? 15 + Math.floor(nextRand(s) * 2) : 17 + Math.floor(nextRand(s) * 2),
+      team,
+      nationalityCode,
+      position: pos,
+      overall: ovr,
+      potential: pot,
+      talentLabel,
+      form: 62 + Math.floor(nextRand(s) * 20),
+    });
+  }
+  return prospects;
+}
+
+export function createInitialYouthAcademy(
+  club: Club,
+  seasonStartYear: number,
+  jugendSkill = 52
+): YouthAcademyState {
+  const s = { v: hash(`golden-${club.id}-${seasonStartYear}`) };
+  const goldenChance = 0.08 + Math.max(0, (jugendSkill - 50) * 0.004);
+  const isGoldenGeneration = nextRand(s) < goldenChance;
+  const seasonLabel = `${seasonStartYear}/${String((seasonStartYear + 1) % 100).padStart(2, '0')}`;
+  return {
+    u17Rank: 6 + (hash(club.id) % 8),
+    u19Rank: 5 + (hash(club.id + 'u19') % 9),
+    youthCupStage: 'Gruppenphase',
+    isGoldenGeneration,
+    goldenGenSeason: isGoldenGeneration ? seasonLabel : undefined,
+    scoutingFocus: 'Ausgewogen',
+    prospects: generateYouthProspectsForSeason(
+      club,
+      seasonStartYear,
+      jugendSkill,
+      'Ausgewogen',
+      isGoldenGeneration
+    ),
+  };
+}
+
+export function unlockReserveTeam(state: GameState): { state: GameState; error?: string } {
+  const clubId = state.manager.currentClubId;
+  if (!clubId) return { state, error: 'Kein Verein aktiv.' };
+  const club = state.clubs[clubId];
+  if (state.reserveTeam.unlocked) return { state, error: 'Zweite Mannschaft / U23 ist bereits aktiv.' };
+  const cost = 120000;
+  if (club.transferBudget < cost) {
+    return { state, error: `Benötigt ${cost.toLocaleString('de-DE')} € Budget für U23-Förderbetrieb.` };
+  }
+  return {
+    state: {
+      ...state,
+      clubs: { ...state.clubs, [clubId]: { ...club, transferBudget: club.transferBudget - cost } },
+      reserveTeam: { ...state.reserveTeam, unlocked: true },
+      logbook: [
+        {
+          id: `log-u23-open-${Date.now()}`,
+          date: state.currentDate,
+          season: `${state.seasonStartYear}/${String((state.seasonStartYear + 1) % 100).padStart(2, '0')}`,
+          category: 'KARRIERE',
+          title: 'Zweite Mannschaft (U23) eröffnet',
+          description: `${club.name} richtet eine eigene U23-Förderrunde ein (ohne Blockierung der Regionalligen).`,
+          clubId,
+        },
+        ...state.logbook,
+      ],
+    },
+  };
+}
+
+export function setReserveFocus(state: GameState, focus: ReserveTeamState['focus']): GameState {
+  return { ...state, reserveTeam: { ...state.reserveTeam, focus } };
+}
+
+export function movePlayerToReserve(state: GameState, playerId: string): { state: GameState; error?: string } {
+  const clubId = state.manager.currentClubId;
+  if (!clubId) return { state, error: 'Kein Verein aktiv.' };
+  if (!state.reserveTeam.unlocked) {
+    return { state, error: 'Eigene U23 noch nicht freigeschaltet (ab 2. BL oder per Antrag).' };
+  }
+  const club = state.clubs[clubId];
+  const player = state.players[playerId];
+  if (!player || player.clubId !== clubId) return { state, error: 'Spieler nicht im eigenen Kader.' };
+  if (state.reserveTeam.playerIds.includes(playerId)) return { state };
+
+  const activeFirstTeamCount = club.rosterIds.filter((id) => !state.reserveTeam.playerIds.includes(id)).length;
+  if (activeFirstTeamCount <= 14) {
+    return { state, error: 'Mindestens 14 Spieler müssen im Profikader bleiben.' };
+  }
+
+  const nextReserveIds = [...state.reserveTeam.playerIds, playerId];
+  const nextLineup = { ...club.tactics.lineup };
+  for (const k of Object.keys(nextLineup)) {
+    if (nextLineup[k] === playerId) nextLineup[k] = null;
+  }
+  const nextBench = club.tactics.bench.filter((id) => id !== playerId);
+
+  return {
+    state: {
+      ...state,
+      reserveTeam: { ...state.reserveTeam, playerIds: nextReserveIds },
+      clubs: {
+        ...state.clubs,
+        [clubId]: {
+          ...club,
+          tactics: autoPickLineup(
+            { ...club, rosterIds: club.rosterIds.filter((id) => !nextReserveIds.includes(id)), tactics: { ...club.tactics, lineup: nextLineup, bench: nextBench } },
+            state.players,
+            club.tactics.formation
+          ),
+        },
+      },
+    },
+  };
+}
+
+export function recallPlayerFromReserve(state: GameState, playerId: string): GameState {
+  return {
+    ...state,
+    reserveTeam: {
+      ...state.reserveTeam,
+      playerIds: state.reserveTeam.playerIds.filter((id) => id !== playerId),
+    },
+  };
+}
+
+export function promoteYouthProspect(
+  state: GameState,
+  prospectId: string,
+  target: 'PROFI' | 'U23'
+): { state: GameState; error?: string } {
+  const clubId = state.manager.currentClubId;
+  if (!clubId) return { state, error: 'Kein Verein aktiv.' };
+  const club = state.clubs[clubId];
+  const prospect = state.youthAcademy.prospects.find((p) => p.id === prospectId);
+  if (!prospect) return { state, error: 'Talent nicht gefunden.' };
+  if (target === 'U23' && !state.reserveTeam.unlocked) {
+    return { state, error: 'U23 ist noch nicht freigeschaltet.' };
+  }
+
+  const newId = `p-youth-${Date.now()}-${prospect.id.slice(-3)}`;
+  const ovr = prospect.overall;
+  const newPlayer: Player = {
+    id: newId,
+    firstName: prospect.firstName,
+    lastName: prospect.lastName,
+    age: prospect.age,
+    nationalityCode: prospect.nationalityCode,
+    clubId,
+    primaryPosition: prospect.position,
+    positions: getSecondaryPos(prospect.position),
+    attributes: {
+      overall: ovr,
+      pace: Math.min(92, ovr + (prospect.position === 'TW' ? -18 : 3)),
+      shooting: Math.max(25, ovr + (prospect.position === 'ST' ? 4 : -10)),
+      passing: Math.max(30, ovr + (prospect.position === 'ZM' || prospect.position === 'ZOM' ? 3 : -2)),
+      dribbling: Math.max(30, ovr + (prospect.position === 'TW' ? -16 : 2)),
+      defending: Math.max(25, ovr + (prospect.position === 'IV' || prospect.position === 'TW' ? 3 : -14)),
+      physical: Math.max(35, ovr - 2),
+    },
+    potential: prospect.potential,
+    isWonderkid: prospect.talentLabel === 'Goldenes Talent',
+    marketValue: Math.max(20000, Math.round((ovr - 38) * 14000)),
+    salary: club.tier === 1 ? 85000 : club.tier === 2 ? 42000 : 22000,
+    contractUntil: state.seasonStartYear + 3,
+    form: prospect.form,
+    freshness: 92,
+    morale: 82,
+    injuryDaysRemaining: 0,
+    suspensionMatches: 0,
+    matchRust: 10,
+    seasonStats: {
+      appearances: 0,
+      goals: 0,
+      assists: 0,
+      cleanSheets: 0,
+      yellowCards: 0,
+      yellowRedCards: 0,
+      redCards: 0,
+      minutesPlayed: 0,
+    },
+    scoutingByClub: {
+      [clubId]: {
+        status: 'SCOUTED',
+        progress: 100,
+        assignedScoutId: null,
+        estimatedRanges: {
+          overall: [ovr, ovr],
+          pace: [ovr, ovr],
+          shooting: [ovr, ovr],
+          passing: [ovr, ovr],
+          dribbling: [ovr, ovr],
+          defending: [ovr, ovr],
+          physical: [ovr, ovr],
+        },
+        potentialAssessment:
+          prospect.talentLabel === 'Goldenes Talent'
+            ? 'Wunderkind'
+            : prospect.talentLabel === 'Top-Talent'
+              ? 'Top-Talent'
+              : 'Gutes Entwicklungspotenzial',
+        lastUpdatedDate: state.currentDate,
+      },
+    },
+  };
+
+  return {
+    state: {
+      ...state,
+      players: { ...state.players, [newId]: newPlayer },
+      clubs: { ...state.clubs, [clubId]: { ...club, rosterIds: [...club.rosterIds, newId] } },
+      reserveTeam:
+        target === 'U23'
+          ? { ...state.reserveTeam, playerIds: [...state.reserveTeam.playerIds, newId] }
+          : state.reserveTeam,
+      youthAcademy: {
+        ...state.youthAcademy,
+        prospects: state.youthAcademy.prospects.filter((p) => p.id !== prospectId),
+      },
+      logbook: [
+        {
+          id: `log-yp-${Date.now()}`,
+          date: state.currentDate,
+          season: `${state.seasonStartYear}/${String((state.seasonStartYear + 1) % 100).padStart(2, '0')}`,
+          category: 'KARRIERE',
+          title: `Talent hochgezogen: ${prospect.firstName} ${prospect.lastName}`,
+          description: `${prospect.team}-Spieler (${prospect.position}, ${prospect.talentLabel}) wurde in ${target === 'U23' ? 'die U23' : 'den Profikader'} befördert.`,
+          clubId,
+        },
+        ...state.logbook,
+      ],
+    },
+  };
+}
+
+export function setYouthScoutingFocus(state: GameState, focus: YouthAcademyState['scoutingFocus']): GameState {
+  return { ...state, youthAcademy: { ...state.youthAcademy, scoutingFocus: focus } };
+}
+
+export function releaseYouthProspect(state: GameState, prospectId: string): GameState {
+  return {
+    ...state,
+    youthAcademy: {
+      ...state.youthAcademy,
+      prospects: state.youthAcademy.prospects.filter((p) => p.id !== prospectId),
+    },
+  };
+}
+
+export function getAvailablePartnerClubs(state: GameState): Club[] {
+  const userClubId = state.manager.currentClubId;
+  if (!userClubId) return [];
+  const userClub = state.clubs[userClubId];
+  const existingIds = new Set(state.partnerships.map((p) => p.partnerClubId));
+  return Object.values(state.clubs)
+    .filter((c) => c.id !== userClubId && !existingIds.has(c.id))
+    .filter((c) => (c.countryCode === 'DE' && c.tier >= Math.min(4, userClub.tier)) || (c.countryCode !== 'DE' && c.reputation <= userClub.reputation + 15))
+    .sort((a, b) => Math.abs(a.reputation - (userClub.reputation - 5)) - Math.abs(b.reputation - (userClub.reputation - 5)))
+    .slice(0, 12);
+}
+
+export function establishPartnership(
+  state: GameState,
+  partnerClubId: string
+): { state: GameState; error?: string } {
+  const userClubId = state.manager.currentClubId;
+  if (!userClubId) return { state, error: 'Kein Verein aktiv.' };
+  const userClub = state.clubs[userClubId];
+  const partner = state.clubs[partnerClubId];
+  if (!partner) return { state, error: 'Partnerverein nicht gefunden.' };
+  if (state.partnerships.length >= 3) {
+    return { state, error: 'Maximal 3 aktive Kooperationen / Farmteams möglich.' };
+  }
+  if (state.partnerships.some((p) => p.partnerClubId === partnerClubId)) {
+    return { state, error: 'Kooperation besteht bereits.' };
+  }
+  const type: ClubPartnership['type'] = partner.countryCode === 'DE' ? 'FARMTEAM_INLAND' : 'KOOPERATION_AUSLAND';
+  const annualFee = type === 'KOOPERATION_AUSLAND' ? 75000 : 35000;
+  if (userClub.transferBudget < annualFee) {
+    return { state, error: `Kooperationsgebühr beträgt ${annualFee.toLocaleString('de-DE')} €.` };
+  }
+  const pEntry: ClubPartnership = {
+    id: `part-${Date.now()}`,
+    partnerClubId,
+    type,
+    annualFee,
+    maxLoans: 3,
+    loanedPlayerIds: [],
+  };
+  return {
+    state: {
+      ...state,
+      clubs: { ...state.clubs, [userClubId]: { ...userClub, transferBudget: userClub.transferBudget - annualFee } },
+      partnerships: [...state.partnerships, pEntry],
+      logbook: [
+        {
+          id: `log-part-${Date.now()}`,
+          date: state.currentDate,
+          season: `${state.seasonStartYear}/${String((state.seasonStartYear + 1) % 100).padStart(2, '0')}`,
+          category: 'KARRIERE',
+          title: `Kooperation: ${partner.name}`,
+          description: `Neue ${type === 'FARMTEAM_INLAND' ? 'Farmteam-Partnerschaft' : 'Auslands-Kooperation'} mit ${partner.name} geschlossen (${annualFee.toLocaleString('de-DE')} €/Jahr).`,
+          clubId: userClubId,
+        },
+        ...state.logbook,
+      ],
+    },
+  };
+}
+
+export function terminatePartnership(state: GameState, partnershipId: string): GameState {
+  return {
+    ...state,
+    partnerships: state.partnerships.filter((p) => p.id !== partnershipId),
+  };
+}
+
+export function sendPlayerToFarmteamLoan(
+  state: GameState,
+  playerId: string,
+  partnershipId: string
+): { state: GameState; error?: string } {
+  const userClubId = state.manager.currentClubId;
+  if (!userClubId) return { state, error: 'Kein Verein aktiv.' };
+  const userClub = state.clubs[userClubId];
+  const part = state.partnerships.find((p) => p.id === partnershipId);
+  if (!part) return { state, error: 'Partnerschaft nicht gefunden.' };
+  const partner = state.clubs[part.partnerClubId];
+  const player = state.players[playerId];
+  if (!partner || !player || player.clubId !== userClubId) {
+    return { state, error: 'Spieler nicht verfügbar.' };
+  }
+  if (part.loanedPlayerIds.length >= part.maxLoans) {
+    return { state, error: `Maximal ${part.maxLoans} Leihspieler pro Partnerverein.` };
+  }
+  if (userClub.rosterIds.length <= 15) {
+    return { state, error: 'Kader würde unter 15 Spieler fallen.' };
+  }
+
+  const returnDate = `${state.seasonStartYear + 1}-06-30`;
+  const updatedPlayer: Player = {
+    ...player,
+    clubId: partner.id,
+    loanedFromClubId: userClubId,
+    loanReturnDate: returnDate,
+    morale: Math.min(95, player.morale + 6),
+    matchRust: Math.max(0, (player.matchRust ?? 0) - 20),
+  };
+  const updatedSeller: Club = {
+    ...userClub,
+    rosterIds: userClub.rosterIds.filter((id) => id !== playerId),
+  };
+  const updatedPartner: Club = {
+    ...partner,
+    rosterIds: [...partner.rosterIds, playerId],
+  };
+
+  return {
+    state: {
+      ...state,
+      players: { ...state.players, [playerId]: updatedPlayer },
+      clubs: {
+        ...state.clubs,
+        [userClubId]: {
+          ...updatedSeller,
+          tactics: autoPickLineup(updatedSeller, { ...state.players, [playerId]: updatedPlayer }, updatedSeller.tactics.formation),
+        },
+        [partner.id]: updatedPartner,
+      },
+      reserveTeam: {
+        ...state.reserveTeam,
+        playerIds: state.reserveTeam.playerIds.filter((id) => id !== playerId),
+      },
+      partnerships: state.partnerships.map((p) =>
+        p.id === partnershipId ? { ...p, loanedPlayerIds: [...p.loanedPlayerIds, playerId] } : p
+      ),
+      logbook: [
+        {
+          id: `log-farm-loan-${Date.now()}`,
+          date: state.currentDate,
+          season: `${state.seasonStartYear}/${String((state.seasonStartYear + 1) % 100).padStart(2, '0')}`,
+          category: 'TRANSFER',
+          title: `Farmteam-Leihe: ${player.firstName} ${player.lastName}`,
+          description: `${player.lastName} wird bis ${returnDate} an Partnerklub ${partner.name} verliehen.`,
+          clubId: userClubId,
+        },
+        ...state.logbook,
+      ],
+    },
+  };
+}
+
+/**
+ * Wöchentlicher Fortschritt für U23-Förderrunde, Jugend-Akademie (U17/U19)
+ * und verliehene Spieler.
+ */
+export function advanceWeeklyYouthAndReserve(state: GameState): GameState {
+  const userClubId = state.manager.currentClubId;
+  if (!userClubId) return state;
+  const seed = { v: hash(`wyr-${userClubId}-${state.currentMatchday}-${state.seasonStartYear}`) };
+  const players = { ...state.players };
+
+  // 1. U23 match simulation (gives match practice & reduces matchRust)
+  let reserveTeam = state.reserveTeam;
+  if (reserveTeam.unlocked) {
+    const gf = Math.floor(nextRand(seed) * 4);
+    const ga = Math.floor(nextRand(seed) * 3);
+    const pts = gf > ga ? 3 : gf === ga ? 1 : 0;
+    reserveTeam = {
+      ...reserveTeam,
+      played: reserveTeam.played + 1,
+      points: reserveTeam.points + pts,
+      goalsFor: reserveTeam.goalsFor + gf,
+      goalsAgainst: reserveTeam.goalsAgainst + ga,
+      lastResult: `${gf}:${ga} (${pts === 3 ? 'Sieg' : pts === 1 ? 'Remis' : 'Niederlage'})`,
+    };
+    for (const pid of reserveTeam.playerIds) {
+      const p = players[pid];
+      if (!p || p.injuryDaysRemaining > 0) continue;
+      const attrs = { ...p.attributes };
+      if (p.age <= 23 && attrs.overall < p.potential && nextRand(seed) < 0.08) {
+        attrs.overall = Math.min(p.potential, attrs.overall + 1);
+      }
+      players[pid] = {
+        ...p,
+        attributes: attrs,
+        matchRust: Math.max(0, (p.matchRust ?? 0) - (reserveTeam.focus === 'Spielpraxis' ? 35 : 22)),
+        form: Math.min(92, p.form + (pts === 3 ? 2 : 0)),
+        freshness: Math.max(55, p.freshness - (reserveTeam.focus === 'Physis' ? 5 : 2)),
+      };
+    }
+  }
+
+  // 2. U17 / U19 ranks & growth
+  const youth = state.youthAcademy;
+  const u17Shift = nextRand(seed) < 0.35 ? -1 : nextRand(seed) < 0.65 ? 1 : 0;
+  const u19Shift = nextRand(seed) < 0.35 ? -1 : nextRand(seed) < 0.65 ? 1 : 0;
+  const nextProspects = youth.prospects.map((pr) => {
+    const grow = pr.overall < pr.potential - 4 && nextRand(seed) < (youth.isGoldenGeneration ? 0.14 : 0.07) ? 1 : 0;
+    return {
+      ...pr,
+      overall: pr.overall + grow,
+      form: Math.max(48, Math.min(92, pr.form + Math.round((nextRand(seed) - 0.45) * 4))),
+    };
+  });
+  const cupStages = ['Gruppenphase', 'Achtelfinale', 'Viertelfinale', 'Halbfinale', 'Finale', 'Pokalsieger'];
+  const cupIdx = Math.min(cupStages.length - 1, Math.floor(state.currentMatchday / 6));
+
+  return {
+    ...state,
+    players,
+    reserveTeam,
+    youthAcademy: {
+      ...youth,
+      u17Rank: Math.max(1, Math.min(18, youth.u17Rank + u17Shift)),
+      u19Rank: Math.max(1, Math.min(18, youth.u19Rank + u19Shift)),
+      youthCupStage: cupStages[cupIdx],
+      prospects: nextProspects,
+    },
+  };
+}

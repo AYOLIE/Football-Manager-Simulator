@@ -25,11 +25,31 @@ export type TacticalStyle =
   | 'Gegenpressing'
   | 'Ballbesitz'
   | 'Konter'
-  | 'Abwehrriegel';
+  | 'Abwehrriegel'
+  | 'Flügelspiel';
+
+export type PressingIntensity = 'Niedrig' | 'Normal' | 'Hoch' | 'Extrem';
+export type TempoSetting = 'Geduldig' | 'Normal' | 'Schnell';
+export type PassingRisk = 'Sicher' | 'Ausgewogen' | 'Direkt';
+export type DefensiveLine = 'Tief' | 'Normal' | 'Hoch';
+export type TacklingIntensity = 'Vorsichtig' | 'Normal' | 'Hart';
+
+export type ClubPhilosophy =
+  | 'Keine Vorgabe'
+  | 'Gegenpressing'
+  | 'Ballbesitz'
+  | 'Konter'
+  | 'Jugendforderung'
+  | 'Defensivkultur';
 
 export interface TacticsSetup {
   formation: FormationName;
   style: TacticalStyle;
+  pressing?: PressingIntensity;
+  tempo?: TempoSetting;
+  passingRisk?: PassingRisk;
+  defensiveLine?: DefensiveLine;
+  tackling?: TacklingIntensity;
   lineup: Record<string, string | null>;
   bench: string[];
   captainId: string | null;

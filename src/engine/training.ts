@@ -217,8 +217,32 @@ export function applyWeeklyTraining(state: GameState, clubId: string): GameState
     const p = players[pid];
     if (!p) continue;
 
-    // Heal injuries
-    let injuryDays = Math.max(0, p.injuryDaysRemaining - (doctor && doctor.skill >= 65 ? 8 : 7));
+    // Heal injuries based on rehabIntensity (Konservativ / Standard / Forciert)
+    const rehab = p.rehabIntensity ?? 'Standard';
+    const baseHeal = doctor && (doctor.attributes?.fitness ?? doctor.skill) >= 65 ? 8 : 7;
+    const healDays =
+      rehab === 'Forciert'
+        ? Math.round(baseHeal * 1.4)
+        : rehab === 'Konservativ'
+          ? Math.max(4, baseHeal - 2)
+          : baseHeal;
+
+    let injuryDays = p.injuryDaysRemaining;
+    let matchRust = p.matchRust ?? 0;
+    let injuryProneUntil = p.recentInjuryProneUntilMatchday;
+
+    if (injuryDays > 0) {
+      injuryDays = Math.max(0, injuryDays - healDays);
+      matchRust = Math.min(100, matchRust + (rehab === 'Konservativ' ? 5 : 9));
+      if (injuryDays === 0 && rehab === 'Forciert') {
+        injuryProneUntil = state.currentMatchday + 4;
+        if (nextRand() < 0.18) {
+          injuryDays = 10; // Rückfall!
+        }
+      }
+    } else {
+      matchRust = Math.max(0, matchRust - 10);
+    }
     let suspension = p.suspensionMatches;
 
     // Apply energy delta (blocked days count as Frei!)
@@ -268,6 +292,8 @@ export function applyWeeklyTraining(state: GameState, clubId: string): GameState
       ...p,
       attributes: attrs,
       freshness,
+      matchRust,
+      recentInjuryProneUntilMatchday: injuryProneUntil,
       injuryDaysRemaining: injuryDays,
       suspensionMatches: suspension,
       form: Math.max(40, Math.min(95, Math.round(p.form + (nextRand() - 0.48) * 3))),

@@ -1,12 +1,147 @@
 import type {
   Club,
+  ClubPhilosophy,
   FormationName,
   FormationSlot,
   Player,
   PlayerPosition,
   StaffMember,
+  TacticalStyle,
   TacticsSetup,
 } from '../types';
+
+export const ALL_TACTICAL_STYLES: readonly TacticalStyle[] = [
+  'Ausgewogen',
+  'Gegenpressing',
+  'Ballbesitz',
+  'Konter',
+  'Abwehrriegel',
+  'Flügelspiel',
+] as const;
+
+export const DEFAULT_TACTICS_INSTRUCTIONS = {
+  pressing: 'Normal' as const,
+  tempo: 'Normal' as const,
+  passingRisk: 'Ausgewogen' as const,
+  defensiveLine: 'Normal' as const,
+  tackling: 'Normal' as const,
+};
+
+export interface TacticsImpactSummary {
+  attackMod: number;
+  midfieldMod: number;
+  defenseMod: number;
+  energyDrainMult: number;
+  cardRiskMult: number;
+  dnaMatchBonus: number;
+  chips: Array<{ label: string; tone: 'positive' | 'warning' | 'neutral' }>;
+  summary: string;
+}
+
+export function getTacticsImpactSummary(
+  tactics: TacticsSetup,
+  philosophy: ClubPhilosophy = 'Keine Vorgabe'
+): TacticsImpactSummary {
+  const pressing = tactics.pressing ?? 'Normal';
+  const tempo = tactics.tempo ?? 'Normal';
+  const passing = tactics.passingRisk ?? 'Ausgewogen';
+  const line = tactics.defensiveLine ?? 'Normal';
+  const tackling = tactics.tackling ?? 'Normal';
+
+  let a = 0;
+  let m = 0;
+  let d = 0;
+  let energyDrainMult = 1.0;
+  let cardRiskMult = 1.0;
+  const chips: TacticsImpactSummary['chips'] = [];
+
+  if (tactics.style === 'Gegenpressing') {
+    a += 2.2; m += 1.4; d -= 1.0; energyDrainMult += 0.14;
+    chips.push({ label: 'Hohe Ballgewinne', tone: 'positive' });
+    chips.push({ label: 'Energieverbrauch +', tone: 'warning' });
+  } else if (tactics.style === 'Ballbesitz') {
+    a += 0.6; m += 2.4; d += 0.4;
+    chips.push({ label: 'Spielkontrolle +', tone: 'positive' });
+  } else if (tactics.style === 'Konter') {
+    a += 1.8; m -= 0.7; d += 1.6;
+    chips.push({ label: 'Stark im Umschalten', tone: 'positive' });
+  } else if (tactics.style === 'Abwehrriegel') {
+    a -= 2.2; m -= 0.5; d += 3.1;
+    chips.push({ label: 'Kompakter Block', tone: 'positive' });
+    chips.push({ label: 'Weniger Chancen', tone: 'warning' });
+  } else if (tactics.style === 'Flügelspiel') {
+    a += 1.7; m += 0.5; d -= 0.3;
+    chips.push({ label: 'Viele Flanken / Breite', tone: 'positive' });
+  }
+
+  if (pressing === 'Extrem') {
+    a += 1.3; m += 1.0; d -= 0.9; energyDrainMult += 0.22; cardRiskMult += 0.18;
+    chips.push({ label: 'Extremes Pressing', tone: 'warning' });
+  } else if (pressing === 'Hoch') {
+    a += 0.7; m += 0.6; d -= 0.4; energyDrainMult += 0.1;
+  } else if (pressing === 'Niedrig') {
+    d += 0.8; m -= 0.6; energyDrainMult -= 0.12;
+    chips.push({ label: 'Energiesparend', tone: 'positive' });
+  }
+
+  if (tempo === 'Schnell') {
+    a += 1.0; m -= 0.3; energyDrainMult += 0.1;
+    chips.push({ label: 'Hohes Tempo', tone: 'neutral' });
+  } else if (tempo === 'Geduldig') {
+    m += 0.9; a -= 0.4; energyDrainMult -= 0.08;
+  }
+
+  if (passing === 'Direkt') {
+    a += 0.8; m -= 0.5;
+  } else if (passing === 'Sicher') {
+    m += 0.9; a -= 0.3;
+  }
+
+  if (line === 'Hoch') {
+    a += 0.6; m += 0.5; d -= 1.0;
+    chips.push({ label: 'Konteranfällig', tone: 'warning' });
+  } else if (line === 'Tief') {
+    d += 1.2; a -= 0.7;
+  }
+
+  if (tackling === 'Hart') {
+    d += 1.0; cardRiskMult += 0.35;
+    chips.push({ label: 'Kartenrisiko ++', tone: 'warning' });
+  } else if (tackling === 'Vorsichtig') {
+    d -= 0.7; cardRiskMult -= 0.25;
+    chips.push({ label: 'Weniger Fouls', tone: 'positive' });
+  }
+
+  const dnaMatchBonus =
+    philosophy !== 'Keine Vorgabe' && philosophy === tactics.style ? 1.0 : 0;
+  if (dnaMatchBonus > 0) {
+    chips.push({ label: `DNA-Bonus (${philosophy})`, tone: 'positive' });
+  }
+
+  const summary =
+    tactics.style === 'Abwehrriegel'
+      ? 'Sehr stabil in der Defensive, setzt auf wenige klare Konterchancen.'
+      : tactics.style === 'Gegenpressing'
+        ? 'Aggressives Anlaufen erzeugt viele Chancen, belastet aber die Energie stark.'
+        : tactics.style === 'Ballbesitz'
+          ? 'Maximiert Passkontrolle und Mittelfeldüberlegenheit bei ruhigem Aufbau.'
+          : tactics.style === 'Konter'
+            ? 'Steht kompakt und schaltet nach Ballgewinn blitzschnell in die Spitze.'
+            : tactics.style === 'Flügelspiel'
+              ? 'Zieht das Spiel breit über Außenbahnen und Flanken in den Strafraum.'
+              : 'Ausbalancierte Grundausrichtung ohne extreme Risiken.';
+
+  return {
+    attackMod: Math.round((a + dnaMatchBonus * 0.4) * 10) / 10,
+    midfieldMod: Math.round((m + dnaMatchBonus * 0.4) * 10) / 10,
+    defenseMod: Math.round((d + dnaMatchBonus * 0.4) * 10) / 10,
+    energyDrainMult: Math.max(0.7, Math.round(energyDrainMult * 100) / 100),
+    cardRiskMult: Math.max(0.6, Math.round(cardRiskMult * 100) / 100),
+    dnaMatchBonus,
+    chips,
+    summary,
+  };
+}
 
 export const ALL_FORMATIONS: readonly FormationName[] = [
   '4-3-3',
@@ -216,6 +351,11 @@ export function autoPickLineup(
   return {
     formation: safeFormation,
     style: club.tactics?.style ?? 'Ausgewogen',
+    pressing: club.tactics?.pressing ?? DEFAULT_TACTICS_INSTRUCTIONS.pressing,
+    tempo: club.tactics?.tempo ?? DEFAULT_TACTICS_INSTRUCTIONS.tempo,
+    passingRisk: club.tactics?.passingRisk ?? DEFAULT_TACTICS_INSTRUCTIONS.passingRisk,
+    defensiveLine: club.tactics?.defensiveLine ?? DEFAULT_TACTICS_INSTRUCTIONS.defensiveLine,
+    tackling: club.tactics?.tackling ?? DEFAULT_TACTICS_INSTRUCTIONS.tackling,
     lineup,
     bench,
     captainId,
@@ -252,20 +392,11 @@ export function calculateTeamMatchRatings(
   const coachBonus = trainer ? (trainerTaktik - 50) * 0.08 : 0;
 
   const avg = (arr: number[]) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 50);
-  const styleBonus =
-    club.tactics.style === 'Gegenpressing'
-      ? { a: 2.0, m: 1.5, d: -1.2 }
-      : club.tactics.style === 'Ballbesitz'
-        ? { a: 0.5, m: 2.2, d: 0.2 }
-        : club.tactics.style === 'Konter'
-          ? { a: 1.8, m: -0.8, d: 1.5 }
-          : club.tactics.style === 'Abwehrriegel'
-            ? { a: -2.2, m: -0.4, d: 3.0 }
-            : { a: 0, m: 0, d: 0 };
+  const impact = getTacticsImpactSummary(club.tactics, club.philosophy);
 
-  const attack = Math.round((avg(atk.length ? atk : mid) + coachBonus + styleBonus.a) * 10) / 10;
-  const midfield = Math.round((avg(mid) + coachBonus + styleBonus.m) * 10) / 10;
-  const defense = Math.round((avg(def) + coachBonus + styleBonus.d) * 10) / 10;
+  const attack = Math.round((avg(atk.length ? atk : mid) + coachBonus + impact.attackMod) * 10) / 10;
+  const midfield = Math.round((avg(mid) + coachBonus + impact.midfieldMod) * 10) / 10;
+  const defense = Math.round((avg(def) + coachBonus + impact.defenseMod) * 10) / 10;
   const goalkeeper = Math.round((gk + coachBonus * 0.5) * 10) / 10;
   const overall = Math.round(((attack + midfield + defense + goalkeeper) / 4) * 10) / 10;
 

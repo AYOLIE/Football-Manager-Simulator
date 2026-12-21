@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import type { GameState, LiveMatchSession, NavigationTab, SaveMetadata } from '../types';
-import { generateWorld, type GenerateWorldOptions } from '../data/generator';
+import { ensureSaveCompatibility, generateWorld, type GenerateWorldOptions } from '../data/generator';
 import { advanceMatchdayOrchestrator, createLiveMatchSession } from '../engine';
 import {
   deleteSaveFromStorage,
@@ -101,7 +101,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         showToast('Savegame konnte nicht geladen werden.', 'error');
         return;
       }
-      setGameState(loaded);
+      const compatible = ensureSaveCompatibility(loaded);
+      setGameState(compatible);
       setUndoStack([]);
       setActiveTab('dashboard');
       showToast(`Savegame "${loaded.saveName}" geladen.`, 'success');
@@ -136,10 +137,11 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (!parsed.clubs || !parsed.leagues || !parsed.players || !parsed.manager) {
           throw new Error('Kein gültiges Savegame-Format');
         }
-        setGameState(parsed);
+        const compatible = ensureSaveCompatibility(parsed);
+        setGameState(compatible);
         setUndoStack([]);
         setActiveTab('dashboard');
-        await persist(parsed, true);
+        await persist(compatible, true);
         showToast(`Savegame "${parsed.saveName}" importiert!`, 'success');
       } catch (e) {
         showToast(`Import fehlgeschlagen: ${e instanceof Error ? e.message : String(e)}`, 'error');

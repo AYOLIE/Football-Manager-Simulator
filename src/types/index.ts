@@ -8,4 +8,5 @@ export * from './competition';
 export * from './match';
 export * from './transfer';
 export * from './career';
+export * from './features';
 export * from './savegame';

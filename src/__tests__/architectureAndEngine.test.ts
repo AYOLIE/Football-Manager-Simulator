@@ -14,27 +14,46 @@ import { applyImportPreview, parseImportPreview } from '../data/importer';
 import { ALL_STAFF_ROLES, ALL_TRAINING_FOCUSES, type GameState } from '../types';
 import {
   acceptIncomingOffer,
+  acceptInvestorOffer,
   advanceTournamentNextRound,
   ALL_FORMATIONS,
   applyLiveIntervention,
+  buildSeasonAwards,
   calculateScoutingCost,
+  computeDressingRoom,
   computeMatchdayDate,
   counterIncomingOffer,
   createDfbPokalFixture,
   createLiveMatchSession,
   createTrophyEntry,
+  establishPartnership,
   evaluateBoardAndChecks,
+  evaluateWeeklyFinancesAndDebt,
   generateIncomingAiOffers,
+  generateWeatherForFixture,
+  getAvailablePartnerClubs,
   getDisplayedPlayerCard,
+  getTacticsImpactSummary,
+  isDeadlineDayMatchday,
+  movePlayerToReserve,
+  negotiateContractExtension,
   openTransferNegotiation,
+  pickRefereeForFixture,
+  promoteYouthProspect,
+  reallocateEuroSlotsFromCoefficients,
+  recordMatchForRivalryAndRecords,
   rejectIncomingOffer,
   renameTrophy,
+  sendPlayerToFarmteamLoan,
+  signSponsorDeal,
   simulateFixtureInstant,
   STANDARD_TROPHIES_CATALOG,
   stepLiveMatchMinute,
   submitAgentContractOffer,
   submitClubOffer,
+  toggleWatchlistPlayer,
   triggerManualDismissal,
+  unlockReserveTeam,
   updateTrophyDetails,
 } from '../engine';
 
@@ -407,7 +426,17 @@ describe('World-Generator, Seeds & Spiellogik', () => {
   });
 
   it('liefert konkrete Begründungen bei Transfer-Ablehnungen (Verein & Berater)', () => {
-    const target = Object.values(world.players).find((p) => p.clubId && p.clubId !== startClubId)!;
+    const nonListed = Object.values(world.players).find(
+      (p) => p.clubId && p.clubId !== startClubId && !p.transferListed && !p.loanListed
+    )!;
+    const nonListedState = openTransferNegotiation(world, nonListed.id, 'BUY');
+    expect(nonListedState.activeNegotiation?.dialogue[0].reasons).toContain(
+      'Spieler steht nicht auf der Transferliste'
+    );
+
+    const target = Object.values(world.players).find(
+      (p) => p.clubId && p.clubId !== startClubId && p.transferListed
+    )!;
     let s = openTransferNegotiation(world, target.id, 'BUY');
     s = submitClubOffer(s, {
       dealType: 'BUY',
@@ -507,5 +536,180 @@ describe('World-Generator, Seeds & Spiellogik', () => {
     });
     expect(csvPreview.badgeMappingsCount).toBe(1);
     expect(csvPreview.clubUpdates[0].badgeUrl).toBe('./badges/custom-logo.png');
+  });
+
+  it('berechnet Taktik-Effekte inkl. DNA sowie Wetter & Schiedsrichter im Live-Match', () => {
+    const club = world.clubs[startClubId];
+    const wingImpact = getTacticsImpactSummary({
+      ...club.tactics,
+      style: 'Flügelspiel',
+      pressing: 'Normal',
+    });
+    expect(wingImpact.attackMod).toBeGreaterThan(0);
+
+    const impact = getTacticsImpactSummary(
+      {
+        ...club.tactics,
+        style: 'Gegenpressing',
+        pressing: 'Extrem',
+      },
+      'Gegenpressing'
+    );
+    expect(impact.attackMod).toBeGreaterThan(0);
+    expect(impact.energyDrainMult).toBeGreaterThan(1.0);
+    expect(impact.dnaMatchBonus).toBeGreaterThan(0);
+
+    const fixture = world.leagues['de-rl-west'].fixtures[0];
+    const ref = pickRefereeForFixture(fixture.id);
+    const weather = generateWeatherForFixture(fixture.id, fixture.date);
+    expect(ref.name.length).toBeGreaterThan(3);
+    expect(weather.type.length).toBeGreaterThan(3);
+
+    const session = createLiveMatchSession(world, fixture, 'Regionalliga West');
+    expect(session.weather).toBeDefined();
+    expect(session.referee).toBeDefined();
+  });
+
+  it('unterstützt Watchlist, Deadline Day und Vertrags-Poker mit Berater-Gebühr', () => {
+    const foreignTarget = Object.values(world.players).find((p) => p.clubId && p.clubId !== startClubId)!;
+    const watched = toggleWatchlistPlayer(world, foreignTarget.id);
+    expect(watched.watchlistPlayerIds).toContain(foreignTarget.id);
+    const unwatched = toggleWatchlistPlayer(watched, foreignTarget.id);
+    expect(unwatched.watchlistPlayerIds).not.toContain(foreignTarget.id);
+
+    expect(isDeadlineDayMatchday(3)).toBe(true);
+    expect(isDeadlineDayMatchday(19)).toBe(true);
+    expect(isDeadlineDayMatchday(5)).toBe(false);
+
+    const ownPlayerId = world.clubs[startClubId].rosterIds[0];
+    const ownPlayer = world.players[ownPlayerId];
+    const richerState: GameState = {
+      ...world,
+      clubs: {
+        ...world.clubs,
+        [startClubId]: {
+          ...world.clubs[startClubId],
+          transferBudget: world.clubs[startClubId].transferBudget + 200000,
+        },
+      },
+    };
+    const ext = negotiateContractExtension(richerState, ownPlayerId, {
+      salaryYearly: Math.round(ownPlayer.salary * 1.15),
+      contractYears: 3,
+      signingBonus: Math.round(ownPlayer.salary * 0.25),
+      agentFee: Math.round(ownPlayer.salary * 0.12),
+      appearanceBonus: Math.round(ownPlayer.salary * 0.02),
+      goalBonus: Math.round(ownPlayer.salary * 0.01),
+      guaranteedStarter: true,
+      releaseClause: null,
+      playingTime: 'Stammspieler',
+    });
+    expect(ext.accepted).toBe(true);
+    expect(ext.state.players[ownPlayerId].guaranteedStarter).toBe(true);
+  });
+
+  it('verwaltet U23-Reserve, Jugend-Akademie (U17/U19) und Farmteam-Leihen ohne Liga-Blockade', () => {
+    const leagueCountsBefore = Object.values(world.leagues).map((l) => l.clubIds.length);
+    const fundedState: GameState = {
+      ...world,
+      clubs: {
+        ...world.clubs,
+        [startClubId]: {
+          ...world.clubs[startClubId],
+          transferBudget: Math.max(world.clubs[startClubId].transferBudget, 400000),
+        },
+      },
+    };
+
+    const unlocked = unlockReserveTeam(fundedState);
+    expect(unlocked.error).toBeUndefined();
+    expect(unlocked.state.reserveTeam.unlocked).toBe(true);
+
+    const movePid = unlocked.state.clubs[startClubId].rosterIds[0];
+    const moved = movePlayerToReserve(unlocked.state, movePid);
+    expect(moved.error).toBeUndefined();
+    expect(moved.state.reserveTeam.playerIds).toContain(movePid);
+
+    const prospect = moved.state.youthAcademy.prospects[0];
+    const promotedU23 = promoteYouthProspect(moved.state, prospect.id, 'U23');
+    expect(promotedU23.error).toBeUndefined();
+    expect(promotedU23.state.reserveTeam.playerIds.length).toBe(2);
+
+    const prospect2 = promotedU23.state.youthAcademy.prospects[0];
+    const promotedPro = promoteYouthProspect(promotedU23.state, prospect2.id, 'PROFI');
+    expect(promotedPro.error).toBeUndefined();
+
+    // Liga-Teamzahlen bleiben strikt unverändert (keine blockierenden II/U23-Teams!)
+    const leagueCountsAfter = Object.values(promotedPro.state.leagues).map((l) => l.clubIds.length);
+    expect(leagueCountsAfter).toEqual(leagueCountsBefore);
+
+    const partnerCandidates = getAvailablePartnerClubs(promotedPro.state);
+    expect(partnerCandidates.length).toBeGreaterThan(0);
+    const withPart = establishPartnership(promotedPro.state, partnerCandidates[0].id);
+    expect(withPart.error).toBeUndefined();
+    const partnershipId = withPart.state.partnerships[0].id;
+    const loanPid = withPart.state.clubs[startClubId].rosterIds[1];
+    const loaned = sendPlayerToFarmteamLoan(withPart.state, loanPid, partnershipId);
+    expect(loaned.error).toBeUndefined();
+    expect(loaned.state.players[loanPid].loanReturnDate).toMatch(/^\d{4}-06-30$/);
+  });
+
+  it('steuert Sponsoren, Investoren, Transfersperre und Punktabzug bei Schuldenfalle', () => {
+    const sponsorOffer = world.sponsors.availableOffers[0];
+    const signed = signSponsorDeal(world, sponsorOffer.id);
+    expect(signed.error).toBeUndefined();
+    expect(signed.state.clubs[startClubId].transferBudget).toBeGreaterThan(
+      world.clubs[startClubId].transferBudget
+    );
+
+    const invOffer = world.finances.availableInvestors[0];
+    const invested = acceptInvestorOffer(world, invOffer.id);
+    expect(invested.error).toBeUndefined();
+    expect(invested.state.finances.activeInvestor?.name).toBe(invOffer.name);
+
+    const midDebtState: GameState = {
+      ...world,
+      clubs: { ...world.clubs, [startClubId]: { ...world.clubs[startClubId], transferBudget: -320000 } },
+    };
+    const banned = evaluateWeeklyFinancesAndDebt(midDebtState);
+    expect(banned.finances.insolvencyRisk).toBe('ERHÖHT');
+    expect(banned.finances.transferBanUntilMatchday).toBeGreaterThan(world.currentMatchday);
+
+    const severeDebtState: GameState = {
+      ...world,
+      clubs: { ...world.clubs, [startClubId]: { ...world.clubs[startClubId], transferBudget: -900000 } },
+    };
+    const deducted = evaluateWeeklyFinancesAndDebt(severeDebtState);
+    expect(deducted.finances.insolvencyRisk).toBe('AKUT');
+    expect(deducted.finances.pointsDeductedThisSeason).toBe(3);
+    const leagueId = deducted.clubs[startClubId].leagueId;
+    expect(deducted.leagues[leagueId].pointsDeductions?.[startClubId]).toBe(3);
+  });
+
+  it('hält 5-Jahres-Wertung (16/16/16), Rivalitäten, Kabine, Awards und MD1-Datum konsistent', () => {
+    const reallocated = reallocateEuroSlotsFromCoefficients(world.leagues, world.uefaCoefficients);
+    const clSum = reallocated.coefficients.reduce((s, c) => s + c.slots.cl, 0);
+    const elSum = reallocated.coefficients.reduce((s, c) => s + c.slots.el, 0);
+    const eclSum = reallocated.coefficients.reduce((s, c) => s + c.slots.ecl, 0);
+    expect(clSum).toBe(16);
+    expect(elSum).toBe(16);
+    expect(eclSum).toBe(16);
+
+    const oppId = world.leagues[world.clubs[startClubId].leagueId].clubIds.find((id) => id !== startClubId)!;
+    const afterCupWin = recordMatchForRivalryAndRecords(world, oppId, 4, 0, true);
+    expect(afterCupWin.rivalries[oppId].wins).toBe(1);
+    expect(afterCupWin.clubRecords.biggestWin?.score).toBe('4:0');
+
+    const dressing = computeDressingRoom(world.clubs[startClubId], world);
+    expect(dressing.cohesion).toBeGreaterThanOrEqual(25);
+    expect(dressing.leaderIds.length).toBeGreaterThan(0);
+
+    const { award, hallEntry } = buildSeasonAwards(world, '2026/27');
+    expect(award.teamOfTheYearPlayerIds).toHaveLength(11);
+    expect(hallEntry.season).toBe('2026/27');
+
+    const userLeague = world.leagues[world.clubs[startClubId].leagueId];
+    const md1Date = userLeague.fixtures.find((f) => f.matchday === 1)?.date;
+    expect(world.currentDate).toBe(md1Date);
   });
 });

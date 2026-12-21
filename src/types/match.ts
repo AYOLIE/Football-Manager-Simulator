@@ -1,3 +1,5 @@
+import type { MatchWeatherInfo, RefereeProfile } from './features';
+
 export type MatchSpeed = '1x' | '2x' | '5x' | 'Sofort';
 
 export type MatchEventType =
@@ -62,4 +64,6 @@ export interface LiveMatchSession {
   activeAwayLineup: string[];
   sentOffPlayerIds: string[];
   yellowCardedPlayerIds: string[];
+  weather?: MatchWeatherInfo;
+  referee?: RefereeProfile;
 }

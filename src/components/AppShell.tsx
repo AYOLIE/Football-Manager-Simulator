@@ -8,8 +8,10 @@ import {
   Briefcase,
   Calendar,
   Download,
+  GraduationCap,
   Home,
   Info,
+  Landmark,
   LayoutDashboard,
   Play,
   Save,
@@ -23,7 +25,7 @@ import {
 } from 'lucide-react';
 import type { NavigationTab } from '../types';
 import { useGame } from '../store/gameStore';
-import { acceptGermanJobOffer } from '../engine';
+import { acceptGermanJobOffer, isDeadlineDayMatchday } from '../engine';
 import { AppLogo, ClubBadge, ImportDataModal, formatEuro } from './Shared';
 
 const NAV_ITEMS: {
@@ -34,12 +36,14 @@ const NAV_ITEMS: {
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'kader', label: 'Kader', icon: Users },
   { id: 'taktik', label: 'Taktik', icon: Shield },
+  { id: 'nachwuchs', label: 'Nachwuchs & U23', icon: GraduationCap },
   { id: 'training', label: 'Training', icon: Activity },
   { id: 'transfers', label: 'Transfers', icon: ArrowLeftRight },
-  { id: 'staff', label: 'Staff', icon: UserCog },
+  { id: 'finanzen', label: 'Finanzen', icon: Landmark },
+  { id: 'staff', label: 'Staff & Karriere', icon: UserCog },
   { id: 'tabellen', label: 'Tabellen / Stats', icon: Trophy },
   { id: 'kalender', label: 'Kalender', icon: Calendar },
-  { id: 'trophaeen', label: 'Trophäenraum', icon: Award },
+  { id: 'trophaeen', label: 'Trophäen & Historie', icon: Award },
   { id: 'logbuch', label: 'Logbuch', icon: BookOpen },
 ];
 
@@ -72,33 +76,36 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const league = club ? gameState.leagues[club.leagueId] : null;
   const boardColor =
     gameState.board.confidence >= 60
-      ? 'bg-emerald-600'
+      ? 'bg-emerald-500'
       : gameState.board.confidence >= 30
         ? 'bg-amber-500'
-        : 'bg-rose-600';
+        : 'bg-rose-500';
 
   const seasonLabel = `${gameState.seasonStartYear}/${String((gameState.seasonStartYear + 1) % 100).padStart(2, '0')}`;
   const isLiveOpen = Boolean(
     gameState.activeLiveMatch && !gameState.activeLiveMatch.isFinished
   );
+  const isDeadlineDay = isDeadlineDayMatchday(gameState.currentMatchday);
+  const hasTransferBan =
+    (gameState.finances?.transferBanUntilMatchday ?? 0) >= gameState.currentMatchday;
 
   return (
-    <div className="h-screen flex bg-[#f8f9fa] text-slate-900 overflow-hidden">
+    <div className="h-screen flex bg-[#0b0d10] text-zinc-100 overflow-hidden">
       {/* Sidebar */}
-      <aside className="w-60 shrink-0 bg-white border-r border-slate-200 flex flex-col">
-        <div className="px-4 py-3.5 border-b border-slate-200 flex items-center gap-2.5">
+      <aside className="w-60 shrink-0 bg-[#12151a] border-r border-zinc-800/90 flex flex-col">
+        <div className="px-4 py-3.5 border-b border-zinc-800/90 flex items-center gap-2.5">
           <AppLogo size="sm" />
           <div className="min-w-0">
-            <div className="text-[13px] font-semibold text-slate-900 leading-tight truncate">
+            <div className="text-[13px] font-semibold text-zinc-100 leading-tight truncate">
               Football Manager Simulator
             </div>
-            <div className="text-[11px] text-slate-500 truncate">
+            <div className="text-[11px] text-zinc-400 truncate">
               {club ? club.name : 'Vereinslos'}
             </div>
           </div>
         </div>
 
-        <nav className="flex-1 p-2.5 space-y-0.5 overflow-y-auto">
+        <nav className="flex-1 p-2 space-y-0.5 overflow-y-auto">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -108,15 +115,20 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 onClick={() => setActiveTab(item.id)}
                 className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium transition ${
                   active
-                    ? 'bg-slate-100 text-slate-900 border border-slate-200'
-                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 border border-transparent'
+                    ? 'bg-zinc-800/90 text-zinc-100 border border-zinc-700/80'
+                    : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100 border border-transparent'
                 }`}
               >
-                <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-slate-900' : 'text-slate-400'}`} />
+                <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-zinc-100' : 'text-zinc-500'}`} />
                 <span className="truncate">{item.label}</span>
                 {item.id === 'trophaeen' && (gameState.trophies?.length ?? 0) > 0 && (
-                  <span className="ml-auto px-1.5 py-0.5 text-[10px] font-semibold rounded bg-amber-50 text-amber-800 border border-amber-200">
+                  <span className="ml-auto px-1.5 py-0.5 text-[10px] font-semibold rounded bg-amber-950 text-amber-300 border border-amber-800/70">
                     {gameState.trophies.length}
+                  </span>
+                )}
+                {item.id === 'transfers' && isDeadlineDay && (
+                  <span className="ml-auto px-1.5 py-0.5 text-[9px] font-semibold rounded bg-rose-950 text-rose-300 border border-rose-800/70">
+                    DD
                   </span>
                 )}
               </button>
@@ -124,7 +136,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           })}
         </nav>
 
-        <div className="p-3 border-t border-slate-200 space-y-2.5 text-xs">
+        <div className="p-3 border-t border-zinc-800/90 space-y-2.5 text-xs">
           <div className="flex items-center gap-2.5">
             {club ? (
               <ClubBadge
@@ -135,13 +147,13 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 size="sm"
               />
             ) : (
-              <div className="w-7 h-7 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-center shrink-0">
-                <Briefcase className="w-3.5 h-3.5 text-amber-700" />
+              <div className="w-7 h-7 rounded bg-amber-950 border border-amber-800 flex items-center justify-center shrink-0">
+                <Briefcase className="w-3.5 h-3.5 text-amber-300" />
               </div>
             )}
             <div className="min-w-0 flex-1">
-              <div className="font-medium text-slate-900 truncate">{gameState.manager.name}</div>
-              <div className="text-[11px] text-slate-500 truncate">
+              <div className="font-medium text-zinc-100 truncate">{gameState.manager.name}</div>
+              <div className="text-[11px] text-zinc-500 truncate">
                 {league ? league.name : 'Deutsche Jobbörse'} • Rep {gameState.manager.reputation}
               </div>
             </div>
@@ -151,40 +163,40 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             <button
               onClick={saveNow}
               disabled={isSaving}
-              className="py-1.5 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 flex items-center justify-center"
+              className="py-1.5 rounded border border-zinc-800 bg-[#0b0d10] hover:bg-zinc-800 text-zinc-300 flex items-center justify-center"
               title="Speichern"
             >
               <Save className="w-3.5 h-3.5" />
             </button>
             <button
               onClick={exportCurrentSave}
-              className="py-1.5 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 flex items-center justify-center"
+              className="py-1.5 rounded border border-zinc-800 bg-[#0b0d10] hover:bg-zinc-800 text-zinc-300 flex items-center justify-center"
               title="Savegame als JSON exportieren"
             >
               <Download className="w-3.5 h-3.5" />
             </button>
             <button
               onClick={() => setAboutOpen(true)}
-              className="py-1.5 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 flex items-center justify-center"
+              className="py-1.5 rounded border border-zinc-800 bg-[#0b0d10] hover:bg-zinc-800 text-zinc-300 flex items-center justify-center"
               title="Über Football Manager Simulator"
             >
               <Info className="w-3.5 h-3.5" />
             </button>
             <button
               onClick={exitToMenu}
-              className="py-1.5 rounded-md border border-slate-200 bg-white hover:bg-rose-50 text-slate-700 hover:text-rose-700 flex items-center justify-center"
+              className="py-1.5 rounded border border-zinc-800 bg-[#0b0d10] hover:bg-rose-950 text-zinc-300 hover:text-rose-200 flex items-center justify-center"
               title="Zum Hauptmenü"
             >
               <Home className="w-3.5 h-3.5" />
             </button>
           </div>
 
-          <label className="flex items-center gap-1.5 text-[11px] text-slate-500 cursor-pointer">
+          <label className="flex items-center gap-1.5 text-[11px] text-zinc-500 cursor-pointer">
             <input
               type="checkbox"
               checked={gameState.settings.autosaveAfterMatchday}
               onChange={toggleAutosave}
-              className="rounded border-slate-300 text-slate-900"
+              className="rounded border-zinc-700 bg-zinc-900"
             />
             Autosave {lastSavedAt ? `(${lastSavedAt})` : ''}
           </label>
@@ -193,38 +205,37 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Top Bar */}
-        <header className="h-14 shrink-0 bg-white border-b border-slate-200 px-5 flex items-center justify-between gap-4">
+        <header className="h-14 shrink-0 bg-[#12151a] border-b border-zinc-800/90 px-5 flex items-center justify-between gap-4">
           <div className="flex items-center gap-4 text-xs min-w-0">
             <div className="shrink-0">
-              <div className="text-[11px] text-slate-500">Saison {seasonLabel}</div>
-              <div className="font-semibold text-slate-900">
+              <div className="text-[11px] text-zinc-500">Saison {seasonLabel}</div>
+              <div className="font-semibold text-zinc-100">
                 Spieltag {gameState.currentMatchday} • {gameState.currentDate}
               </div>
             </div>
 
             {club && (
               <>
-                <div className="h-6 w-px bg-slate-200 shrink-0" />
+                <div className="h-6 w-px bg-zinc-800 shrink-0" />
                 <div className="shrink-0">
-                  <div className="text-[11px] text-slate-500">Transferbudget</div>
+                  <div className="text-[11px] text-zinc-500">Transferbudget</div>
                   <div
                     className={`font-semibold ${
-                      club.transferBudget < 0 ? 'text-rose-700' : 'text-slate-900'
+                      club.transferBudget < 0 ? 'text-rose-400' : 'text-zinc-100'
                     }`}
                   >
                     {formatEuro(club.transferBudget)}
                   </div>
                 </div>
-                <div className="h-6 w-px bg-slate-200 shrink-0 hidden sm:block" />
-                <div className="w-32 shrink-0 hidden sm:block">
+                <div className="h-6 w-px bg-zinc-800 shrink-0 hidden sm:block" />
+                <div className="w-28 shrink-0 hidden sm:block">
                   <div className="flex justify-between text-[11px] mb-1">
-                    <span className="text-slate-500">Vorstand</span>
-                    <span className="font-semibold text-slate-900">
+                    <span className="text-zinc-500">Vorstand</span>
+                    <span className="font-semibold text-zinc-200">
                       {gameState.board.confidence}%
                     </span>
                   </div>
-                  <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                  <div className="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden">
                     <div
                       className={`h-full ${boardColor} transition-all`}
                       style={{ width: `${gameState.board.confidence}%` }}
@@ -234,9 +245,15 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               </>
             )}
 
+            {hasTransferBan && (
+              <span className="px-2 py-0.5 rounded bg-rose-950 border border-rose-800 text-rose-200 text-[11px] font-medium shrink-0">
+                Transfersperre bis ST {gameState.finances.transferBanUntilMatchday}
+              </span>
+            )}
+
             {gameState.board.activeUltimatum && (
-              <div className="px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 flex items-center gap-1.5 font-medium shrink-0">
-                <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
+              <div className="px-2.5 py-1 rounded-lg bg-rose-950 border border-rose-800 text-rose-200 flex items-center gap-1.5 font-medium shrink-0">
+                <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />
                 Ultimatum: {gameState.board.activeUltimatum.pointsCollected}/
                 {gameState.board.activeUltimatum.requiredPoints} Pkt (
                 {gameState.board.activeUltimatum.matchesRemaining} Sp.)
@@ -247,7 +264,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={() => setImportOpen(true)}
-              className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 flex items-center gap-1.5"
+              className="px-2.5 py-1.5 rounded-lg border border-zinc-800 bg-[#0b0d10] hover:bg-zinc-800 text-xs font-medium text-zinc-300 flex items-center gap-1.5"
               title="Excel, CSV oder JSON importieren (Vereine, Spieler, Wappen)"
             >
               <Upload className="w-3.5 h-3.5" /> Import
@@ -256,7 +273,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             <button
               onClick={undo}
               disabled={!canUndo}
-              className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-xs font-medium text-slate-700 flex items-center gap-1"
+              className="px-2.5 py-1.5 rounded-lg border border-zinc-800 bg-[#0b0d10] hover:bg-zinc-800 disabled:opacity-40 text-xs font-medium text-zinc-300 flex items-center gap-1"
               title="Letzte Planungs-Aktion rückgängig machen"
             >
               <Undo2 className="w-3.5 h-3.5" /> Undo
@@ -265,25 +282,24 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             <button
               onClick={startMatchdayLive}
               disabled={!club}
-              className="px-4 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-white text-xs font-medium flex items-center gap-1.5"
+              className="px-4 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 disabled:opacity-40 text-white text-xs font-semibold flex items-center gap-1.5"
             >
               <Play className="w-3.5 h-3.5 fill-current" />
-              {isLiveOpen ? 'Live-Spiel fortsetzen' : 'Zum Spieltag'}
+              {isLiveOpen ? 'Live-Spiel öffnen' : 'Zum Spieltag'}
             </button>
           </div>
         </header>
 
-        {/* Scrollable Workspace */}
-        <main className="flex-1 overflow-y-auto p-6">
+        <main className="flex-1 overflow-y-auto p-5">
           {!club && gameState.germanJobOffers.length > 0 ? (
             <div className="max-w-4xl mx-auto space-y-4">
-              <div className="bg-amber-50 border border-amber-200 rounded-2xl p-5">
-                <h2 className="text-lg font-semibold text-amber-950 flex items-center gap-2">
-                  <Briefcase className="w-5 h-5 text-amber-700" /> Deutsche Jobbörse (Kein Game Over)
+              <div className="bg-amber-950/50 border border-amber-800/70 rounded-xl p-5">
+                <h2 className="text-base font-semibold text-amber-200 flex items-center gap-2">
+                  <Briefcase className="w-5 h-5" /> Deutsche Jobbörse (Kein Game Over)
                 </h2>
-                <p className="text-sm text-amber-900/80 mt-1">
-                  Sie sind aktuell vereinslos. Wählen Sie ein neues Engagement bei einem deutschen
-                  Club (Ex-Verein ggf. mit Sperrfrist gesperrt).
+                <p className="text-xs text-amber-100/80 mt-1">
+                  Wählen Sie ein neues Engagement bei einem deutschen Club (Ex-Verein ggf. mit
+                  Sperrfrist).
                 </p>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -294,7 +310,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                   return (
                     <div
                       key={offer.id}
-                      className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col justify-between gap-3"
+                      className="bg-[#12151a] border border-zinc-800 rounded-xl p-4 flex flex-col justify-between gap-3"
                     >
                       <div className="flex items-center gap-3">
                         <ClubBadge
@@ -304,17 +320,17 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                           badgeUrl={oc.badgeUrl}
                         />
                         <div>
-                          <div className="font-semibold text-slate-900">{oc.name}</div>
-                          <div className="text-xs text-slate-500">
+                          <div className="font-semibold text-zinc-100 text-sm">{oc.name}</div>
+                          <div className="text-xs text-zinc-400">
                             {ol?.name} • Ziel: {offer.expectation}
                           </div>
                         </div>
                       </div>
-                      <p className="text-xs text-slate-600">{offer.message}</p>
-                      <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-100">
-                        <span className="text-slate-600">
+                      <p className="text-xs text-zinc-400">{offer.message}</p>
+                      <div className="flex items-center justify-between text-xs pt-2 border-t border-zinc-800">
+                        <span className="text-zinc-400">
                           Budget:{' '}
-                          <strong className="text-slate-900">
+                          <strong className="text-zinc-100">
                             {formatEuro(offer.offeredTransferBudget)}
                           </strong>
                         </span>
@@ -322,7 +338,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                           onClick={() =>
                             updateState((prev) => acceptGermanJobOffer(prev, offer.id), false)
                           }
-                          className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-medium"
+                          className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-medium"
                         >
                           Angebot annehmen
                         </button>
@@ -340,38 +356,38 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
       {/* About Dialog */}
       {aboutOpen && (
-        <div className="fixed inset-0 bg-slate-900/35 z-50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-5 space-y-4 shadow-lg">
+        <div className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4">
+          <div className="bg-[#12151a] border border-zinc-800 rounded-xl max-w-md w-full p-5 space-y-4 shadow-2xl">
             <div className="flex items-start justify-between">
               <div className="flex items-center gap-3">
                 <AppLogo size="lg" />
                 <div>
-                  <h3 className="text-base font-semibold text-slate-900">
+                  <h3 className="text-base font-semibold text-zinc-100">
                     Football Manager Simulator
                   </h3>
-                  <p className="text-xs text-slate-500">Version 0.1.0 • Desktop (Windows)</p>
+                  <p className="text-xs text-zinc-500">Version 0.2.0 • Desktop (Windows)</p>
                 </div>
               </div>
               <button
                 onClick={() => setAboutOpen(false)}
-                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                className="p-1.5 rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              Schlichter, klar strukturierter Fußball-Manager mit Fokus auf Deutschland
+            <p className="text-xs text-zinc-400 leading-relaxed">
+              Ruhiger, faktenorientierter Fußball-Manager im Dark Mode mit Fokus auf Deutschland
               (1. Bundesliga bis alle 5 Regionalligen), inklusive DFB-Pokal, Europapokal,
-              Nationalmannschafts-Turnieren, Scouting-Nebel und Excel-/CSV-/JSON-Datenimport.
+              U17/U19-Akademie, eigener U23, Sponsoren, 5-Jahres-Wertung und Excel-/CSV-/JSON-Import.
             </p>
-            <div className="text-[11px] text-slate-500 bg-[#f8f9fa] border border-slate-200 rounded-lg p-3">
-              Eigene Vereinswappen können im Ordner <code>public/badges/</code> abgelegt und über
-              den Import-Dialog zugeordnet werden.
+            <div className="text-[11px] text-zinc-400 bg-[#0b0d10] border border-zinc-800 rounded-lg p-3">
+              Eigene Vereinswappen können in <code>public/badges/</code> abgelegt und über{' '}
+              <strong>Import</strong> zugeordnet werden.
             </div>
             <div className="flex justify-end">
               <button
                 onClick={() => setAboutOpen(false)}
-                className="px-4 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium"
+                className="px-4 py-1.5 rounded-lg bg-zinc-200 hover:bg-white text-zinc-950 text-xs font-semibold"
               >
                 Schließen
               </button>
@@ -380,7 +396,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         </div>
       )}
 
-      {/* Import Modal */}
       <ImportDataModal
         open={importOpen}
         onClose={() => setImportOpen(false)}

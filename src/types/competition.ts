@@ -70,6 +70,7 @@ export interface League {
   rules: PromotionRelegationRule;
   table: LeagueStandingRow[];
   fixtures: Fixture[];
+  pointsDeductions?: Record<string, number>;
   euroSlots: {
     cl: number;
     el: number;

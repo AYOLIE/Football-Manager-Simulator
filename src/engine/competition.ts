@@ -10,6 +10,8 @@ import type {
   TrophyEntry,
   TrophyIconType,
 } from '../types';
+import { buildSeasonAwards, reallocateEuroSlotsFromCoefficients } from './historyCoefficientsAwards';
+import { generateYouthProspectsForSeason } from './youthAndReserve';
 
 /**
  * Berechnet ein sauberes Spieltagsdatum anhand der tatsächlichen Hinrunden-Länge
@@ -302,7 +304,11 @@ export function createDfbPokalFixture(
   };
 }
 
-export function recalculateLeagueTable(clubIds: string[], fixtures: Fixture[]): LeagueStandingRow[] {
+export function recalculateLeagueTable(
+  clubIds: string[],
+  fixtures: Fixture[],
+  pointsDeductions?: Record<string, number>
+): LeagueStandingRow[] {
   const rows: Record<string, LeagueStandingRow> = {};
   for (const id of clubIds) {
     rows[id] = {
@@ -360,7 +366,11 @@ export function recalculateLeagueTable(clubIds: string[], fixtures: Fixture[]): 
   }
 
   return Object.values(rows)
-    .map((r) => ({ ...r, goalDifference: r.goalsFor - r.goalsAgainst }))
+    .map((r) => ({
+      ...r,
+      points: Math.max(0, r.points - (pointsDeductions?.[r.clubId] ?? 0)),
+      goalDifference: r.goalsFor - r.goalsAgainst,
+    }))
     .sort((a, b) => {
       if (b.points !== a.points) return b.points - a.points;
       if (b.goalDifference !== a.goalDifference) return b.goalDifference - a.goalDifference;
@@ -569,6 +579,18 @@ export function resolveSeasonPromotionAndRelegation(state: GameState): {
     }
   }
 
+  // Season Awards & Hall of Fame (vor Tabellen-Reset)
+  const { award, hallEntry } = buildSeasonAwards(state, prevSeasonLabel);
+  const seasonAwards = [award, ...(state.seasonAwards ?? [])];
+  const hallOfFame = [hallEntry, ...(state.hallOfFame ?? [])];
+
+  // UEFA 5-Jahres-Wertung & Startplatz-Neuverteilung (16 / 16 / 16)
+  const uefaRes = reallocateEuroSlotsFromCoefficients(leagues, state.uefaCoefficients ?? []);
+  const reallocatedLeagues = uefaRes.leagues;
+  Object.keys(reallocatedLeagues).forEach((lid) => {
+    leagues[lid] = reallocatedLeagues[lid];
+  });
+
   // Rebuild empty fixtures & tables for next season (with proper Winterpause dates)
   for (const leagueId of Object.keys(leagues)) {
     const lg = leagues[leagueId];
@@ -613,18 +635,45 @@ export function resolveSeasonPromotionAndRelegation(state: GameState): {
     leagues[leagueId] = {
       ...lg,
       fixtures,
+      pointsDeductions: {},
       table: recalculateLeagueTable(lg.clubIds, []),
     };
   }
 
-  // Age players by 1 and reset season stats
+  // Age players by 1, return loans, and reset season stats
   const players = { ...state.players };
   for (const pid of Object.keys(players)) {
     const p = players[pid];
+    let nextClubId = p.clubId;
+    let loanedFrom = p.loanedFromClubId;
+    let loanReturn = p.loanReturnDate;
+    if (p.loanedFromClubId && clubs[p.loanedFromClubId] && p.clubId && clubs[p.clubId]) {
+      // Return player to parent club
+      const oldClub = clubs[p.clubId];
+      const parentClub = clubs[p.loanedFromClubId];
+      clubs[oldClub.id] = {
+        ...oldClub,
+        rosterIds: oldClub.rosterIds.filter((id) => id !== pid),
+      };
+      if (!parentClub.rosterIds.includes(pid)) {
+        clubs[parentClub.id] = {
+          ...parentClub,
+          rosterIds: [...parentClub.rosterIds, pid],
+        };
+      }
+      nextClubId = parentClub.id;
+      loanedFrom = undefined;
+      loanReturn = undefined;
+    }
+
     players[pid] = {
       ...p,
+      clubId: nextClubId,
+      loanedFromClubId: loanedFrom,
+      loanReturnDate: loanReturn,
       age: p.age + 1,
       freshness: 92,
+      matchRust: 10,
       suspensionMatches: 0,
       seasonStats: {
         appearances: 0,
@@ -639,22 +688,63 @@ export function resolveSeasonPromotionAndRelegation(state: GameState): {
     };
   }
 
+  // Fresh Youth Academy Intake (with chance of Goldene Generation)
+  const userClubNow = manager.currentClubId ? clubs[manager.currentClubId] : null;
+  const youthStaffSkill = userClubNow
+    ? Math.max(
+        50,
+        ...userClubNow.staffIds
+          .map((id) => state.staff[id])
+          .filter((s) => s && (s.role === 'Jugendleiter' || s.role === 'Jugendscout'))
+          .map((s) => s.attributes?.jugend ?? s.skill)
+      )
+    : 52;
+  const isGolden = ((nextSeasonStart * 31 + (userClubNow?.reputation ?? 40)) % 10) === 0;
+  const nextYouth = userClubNow
+    ? {
+        ...state.youthAcademy,
+        isGoldenGeneration: isGolden,
+        goldenGenSeason: isGolden ? seasonLabel : undefined,
+        u17Rank: 6,
+        u19Rank: 6,
+        youthCupStage: 'Gruppenphase',
+        prospects: generateYouthProspectsForSeason(
+          userClubNow,
+          nextSeasonStart,
+          youthStaffSkill,
+          state.youthAcademy.scoutingFocus,
+          isGolden
+        ),
+      }
+    : state.youthAcademy;
+
+  const userStartDate = userClubNow
+    ? leagues[userClubNow.leagueId]?.fixtures.find((f) => f.matchday === 1)?.date
+    : undefined;
+  const newSeasonStartDate = userStartDate ?? `${nextSeasonStart}-08-22`;
+
   const nextState: GameState = {
     ...state,
     seasonStartYear: nextSeasonStart,
     currentMatchday: 1,
-    currentDate: `${nextSeasonStart}-07-25`,
+    currentDate: newSeasonStartDate,
     manager,
     leagues,
     clubs,
     players,
     trophies,
+    uefaCoefficients: uefaRes.coefficients,
+    seasonAwards,
+    hallOfFame,
+    youthAcademy: nextYouth,
+    partnerships: (state.partnerships ?? []).map((pt) => ({ ...pt, loanedPlayerIds: [] })),
+    finances: { ...state.finances, pointsDeductedThisSeason: 0 },
     updatedAt: new Date().toISOString(),
     logbook: [
       ...extraLogs,
       {
         id: `log-season-${nextSeasonStart}`,
-        date: `${nextSeasonStart}-07-25`,
+        date: newSeasonStartDate,
         season: seasonLabel,
         category: 'KARRIERE',
         title: `Saisonwechsel ${seasonLabel}`,

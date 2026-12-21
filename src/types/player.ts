@@ -82,6 +82,12 @@ export interface Player {
   releaseClause?: number;
   loanedFromClubId?: string;
   loanReturnDate?: string;
+  transferListed?: boolean;
+  loanListed?: boolean;
+  matchRust?: number;
+  rehabIntensity?: 'Konservativ' | 'Standard' | 'Forciert';
+  recentInjuryProneUntilMatchday?: number;
+  guaranteedStarter?: boolean;
   form: number;
   freshness: number;
   morale: number;

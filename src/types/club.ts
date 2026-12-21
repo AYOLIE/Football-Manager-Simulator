@@ -1,4 +1,4 @@
-import type { TacticsSetup } from './tactics';
+import type { ClubPhilosophy, TacticsSetup } from './tactics';
 import type { WeeklyTrainingPlan, WeeklyTrainingTimetable } from './training';
 
 export interface Club {
@@ -22,6 +22,7 @@ export interface Club {
   rosterIds: string[];
   staffIds: string[];
   tactics: TacticsSetup;
+  philosophy?: ClubPhilosophy;
   trainingPlan: WeeklyTrainingPlan;
   trainingTimetable?: WeeklyTrainingTimetable;
 }

@@ -13,6 +13,23 @@ import type {
   PressConference,
   TrophyEntry,
 } from './career';
+import type {
+  ClubFinanceState,
+  ClubHistoryRecords,
+  ClubPartnership,
+  CupRoundSummary,
+  DressingRoomState,
+  HallOfFameEntry,
+  MediaScandalEvent,
+  ProactiveCareerOffer,
+  ReserveTeamState,
+  RivalryEntry,
+  SeasonAwardSummary,
+  SponsorState,
+  TransferRumor,
+  UefaCountryCoefficient,
+  YouthAcademyState,
+} from './features';
 
 export interface GameSettings {
   autosaveAfterMatchday: boolean;
@@ -56,14 +73,32 @@ export interface GameState {
   germanJobOffers: JobOffer[];
   logbook: LogbookEntry[];
   trophies: TrophyEntry[];
+  watchlistPlayerIds: string[];
+  recentCupResults: CupRoundSummary[];
+  reserveTeam: ReserveTeamState;
+  youthAcademy: YouthAcademyState;
+  partnerships: ClubPartnership[];
+  rivalries: Record<string, RivalryEntry>;
+  clubRecords: ClubHistoryRecords;
+  dressingRoom: DressingRoomState;
+  activeMediaEvent: MediaScandalEvent | null;
+  finances: ClubFinanceState;
+  sponsors: SponsorState;
+  transferRumors: TransferRumor[];
+  uefaCoefficients: UefaCountryCoefficient[];
+  careerOffers: ProactiveCareerOffer[];
+  seasonAwards: SeasonAwardSummary[];
+  hallOfFame: HallOfFameEntry[];
 }
 
 export type NavigationTab =
   | 'dashboard'
   | 'kader'
   | 'taktik'
+  | 'nachwuchs'
   | 'training'
   | 'transfers'
+  | 'finanzen'
   | 'staff'
   | 'tabellen'
   | 'kalender'

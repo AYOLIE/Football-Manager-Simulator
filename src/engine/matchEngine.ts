@@ -7,7 +7,13 @@ import type {
   Player,
   PlayerPosition,
 } from '../types';
-import { FORMATIONS } from './tactics';
+import { FORMATIONS, getTacticsImpactSummary } from './tactics';
+import {
+  generateWeatherForFixture,
+  getRefereeModifiers,
+  getWeatherModifiers,
+  pickRefereeForFixture,
+} from './matchEnvironment';
 
 function hashSeed(input: string): number {
   let h = 2166136261;
@@ -121,8 +127,11 @@ export function calculateLineupMatchRatings(
     if (!p) continue;
     const assignedSlotPos = slotByPlayerId.get(pid) ?? p.primaryPosition;
     const fit = positionFitFactor(p, assignedSlotPos);
-    const readiness = 0.86 + (p.freshness - 60) / 360 + (p.morale - 65) / 500 + (p.form - 65) / 480;
-    const eff = p.attributes.overall * fit * clamp(readiness, 0.72, 1.12);
+    const rustPenalty = Math.min(0.07, ((p.matchRust ?? 0) / 100) * 0.07);
+    const readiness =
+      (0.86 + (p.freshness - 60) / 360 + (p.morale - 65) / 500 + (p.form - 65) / 480) *
+      (1 - rustPenalty);
+    const eff = p.attributes.overall * fit * clamp(readiness, 0.7, 1.12);
     allVals.push(eff);
     shotVals.push(p.attributes.shooting * fit);
 
@@ -142,26 +151,22 @@ export function calculateLineupMatchRatings(
 
   const overallBase = avg(allVals, 45);
   const trainer = club.staffIds.map((id) => state.staff[id]).find((s) => s?.role === 'Trainer');
-  const coachBonus = trainer ? (trainer.skill - 50) * 0.08 : -0.5;
+  const trainerTaktik = trainer?.attributes?.taktik ?? trainer?.skill ?? 50;
+  const coachBonus = trainer ? (trainerTaktik - 50) * 0.08 : -0.5;
 
-  const styleBonus =
-    club.tactics.style === 'Gegenpressing'
-      ? { a: 2.2, m: 1.4, d: -1.2 }
-      : club.tactics.style === 'Ballbesitz'
-        ? { a: 0.6, m: 2.3, d: 0.2 }
-        : club.tactics.style === 'Konter'
-          ? { a: 1.8, m: -0.7, d: 1.6 }
-          : club.tactics.style === 'Abwehrriegel'
-            ? { a: -2.2, m: -0.4, d: 3.1 }
-            : { a: 0, m: 0, d: 0 };
+  const impact = getTacticsImpactSummary(club.tactics, club.philosophy);
+  const cohesionMod =
+    state.manager.currentClubId === teamId && state.dressingRoom
+      ? (state.dressingRoom.cohesion - 65) * 0.035
+      : 0;
 
   // Massive penalty for playing short-handed after red cards
   const missingPlayers = Math.max(0, 11 - onPitchIds.length);
   const redPenalty = missingPlayers * 5.5;
 
-  const attack = Math.max(10, avg(atkVals, overallBase) + coachBonus + styleBonus.a - redPenalty * 0.8);
-  const midfield = Math.max(10, avg(midVals, overallBase) + coachBonus + styleBonus.m - redPenalty * 0.9);
-  const defense = Math.max(10, avg(defVals, overallBase) + coachBonus + styleBonus.d - redPenalty * 1.15);
+  const attack = Math.max(10, avg(atkVals, overallBase) + coachBonus + impact.attackMod + cohesionMod - redPenalty * 0.8);
+  const midfield = Math.max(10, avg(midVals, overallBase) + coachBonus + impact.midfieldMod + cohesionMod - redPenalty * 0.9);
+  const defense = Math.max(10, avg(defVals, overallBase) + coachBonus + impact.defenseMod + cohesionMod - redPenalty * 1.15);
   const goalkeeper = Math.max(10, (gkVal > 0 ? gkVal : overallBase * 0.85) + coachBonus * 0.4);
   const overall = Math.max(10, (attack * 0.3 + midfield * 0.3 + defense * 0.28 + goalkeeper * 0.12));
 
@@ -204,6 +209,8 @@ export function createLiveMatchSession(
 ): LiveMatchSession {
   const home = getTeamDisplay(state, fixture.homeClubId);
   const away = getTeamDisplay(state, fixture.awayClubId);
+  const weather = generateWeatherForFixture(fixture.id, fixture.date);
+  const referee = pickRefereeForFixture(fixture.id);
 
   return {
     fixtureId: fixture.id,
@@ -223,7 +230,7 @@ export function createLiveMatchSession(
         id: `${fixture.id}-kickoff`,
         minute: 0,
         type: 'KICKOFF',
-        text: `Anstoß in ${home.stadiumName}: ${home.name} gegen ${away.name}!${fixture.isLowerTierHomeRightApplied ? ' (Heimrecht für den unterklassigen Verein)' : ''}`,
+        text: `Anstoß in ${home.stadiumName}: ${home.name} gegen ${away.name}. Wetter: ${weather.type} (${weather.temperatureC}°C) • SR: ${referee.name} (${referee.cardTendency}).${fixture.isLowerTierHomeRightApplied ? ' [Heimrecht unterklassig]' : ''}`,
       },
     ],
     modifiers: {
@@ -238,6 +245,8 @@ export function createLiveMatchSession(
     activeAwayLineup: getStartingLineupForTeam(state, fixture.awayClubId),
     sentOffPlayerIds: [],
     yellowCardedPlayerIds: [],
+    weather,
+    referee,
   };
 }
 
@@ -276,15 +285,17 @@ export function stepLiveMatchMinute(
   const homeDailyForm = (splitmix32(matchHash + 101) - 0.5) * 3.6;
   const awayDailyForm = (splitmix32(matchHash + 202) - 0.5) * 3.6;
 
-  const hAdv = options?.isNeutralVenue ? 0 : 1.8;
+  const refMod = getRefereeModifiers(session.referee);
+  const weatherMod = getWeatherModifiers(session.weather);
+  const hAdv = options?.isNeutralVenue ? 0 : 1.8 + refMod.homeAdvantageDelta * 0.5;
   let homeAtk = homeRating.attack + homeDailyForm + hAdv;
-  let homeMid = homeRating.midfield + homeDailyForm + hAdv * 0.7;
+  let homeMid = homeRating.midfield + homeDailyForm + hAdv * 0.7 + weatherMod.shortPassMod * 0.4;
   let homeDef = homeRating.defense + homeDailyForm + hAdv * 0.7;
   let homeGk = homeRating.goalkeeper + homeDailyForm * 0.5;
   let homeOvr = homeRating.overall + homeDailyForm + hAdv * 0.75;
 
   let awayAtk = awayRating.attack + awayDailyForm;
-  let awayMid = awayRating.midfield + awayDailyForm;
+  let awayMid = awayRating.midfield + awayDailyForm + weatherMod.shortPassMod * 0.4;
   let awayDef = awayRating.defense + awayDailyForm;
   let awayGk = awayRating.goalkeeper + awayDailyForm * 0.5;
   let awayOvr = awayRating.overall + awayDailyForm;
@@ -359,7 +370,11 @@ export function stepLiveMatchMinute(
 
     // Logistic goal conversion probability per attacking event:
     // Equal (~0): ~12% | -25: ~2.5% | -60: ~0.6% | +20: ~26% | +50: ~35%
-    const goalProb = clamp(0.005 + 0.365 / (1 + Math.exp(-(attVsDef - 10.5) * 0.105)), 0.005, 0.365);
+    const goalProb = clamp(
+      (0.005 + 0.365 / (1 + Math.exp(-(attVsDef - 10.5) * 0.105))) * weatherMod.goalRateMult,
+      0.005,
+      0.38
+    );
 
     if (r3 < goalProb) {
       const scorer = pickPlayer(state.players, attLineup, ['ST', 'LF', 'RF', 'ZOM', 'LM', 'RM'], r4);
@@ -409,7 +424,7 @@ export function stepLiveMatchMinute(
         primaryPlayerId: attacker?.id,
         text: `Abseits! Der Assistent hebt die Fahne gegen ${attacker ? `${attacker.firstName} ${attacker.lastName}` : attDisplay.shortName}.`,
       });
-    } else if (r3 < goalProb + 0.40) {
+    } else if (r3 < goalProb + 0.24 + 0.16 * refMod.cardMultiplier) {
       const fouler = pickPlayer(state.players, defLineup, ['IV', 'ZDM', 'LV', 'RV', 'ZM'], r4);
       if (fouler) {
         if (yellowCardedPlayerIds.includes(fouler.id)) {
@@ -434,7 +449,7 @@ export function stepLiveMatchMinute(
           });
         }
       }
-    } else if (r3 < goalProb + 0.415) {
+    } else if (r3 < goalProb + 0.24 + 0.16 * refMod.cardMultiplier + 0.015 * refMod.cardMultiplier) {
       const fouler = pickPlayer(state.players, defLineup, ['IV', 'ZDM'], r4);
       if (fouler && !sentOffPlayerIds.includes(fouler.id)) {
         sentOffPlayerIds.push(fouler.id);
@@ -447,7 +462,7 @@ export function stepLiveMatchMinute(
           text: `ROTE KARTE! Notbremse von ${fouler.firstName} ${fouler.lastName} (${defDisplay.shortName}) – glatt Rot!`,
         });
       }
-    } else if (r3 < goalProb + 0.44) {
+    } else if (r3 < goalProb + 0.24 + 0.16 * refMod.cardMultiplier + 0.015 * refMod.cardMultiplier + 0.025 * weatherMod.injuryRiskMult) {
       const injured = pickPlayer(state.players, attLineup, ['ST', 'ZM', 'LV', 'RV', 'IV'], r4);
       if (injured) {
         events.push({
@@ -704,30 +719,62 @@ export function applyMatchStatsToPlayers(
     players[pid] = fn(players[pid]);
   };
 
+  const weatherMod = getWeatherModifiers(session.weather);
+  const homeClub = state.clubs[session.homeClubId];
+  const awayClub = state.clubs[session.awayClubId];
+  const homeEnergyDrain = Math.round(
+    (session.modifiers.homeMode === 'ALL_OUT_ATTACK' ? 14 : 9) *
+      weatherMod.tempoEnergyMult *
+      (homeClub ? getTacticsImpactSummary(homeClub.tactics, homeClub.philosophy).energyDrainMult : 1)
+  );
+  const awayEnergyDrain = Math.round(
+    (session.modifiers.awayMode === 'ALL_OUT_ATTACK' ? 14 : 9) *
+      weatherMod.tempoEnergyMult *
+      (awayClub ? getTacticsImpactSummary(awayClub.tactics, awayClub.philosophy).energyDrainMult : 1)
+  );
+
   for (const pid of session.activeHomeLineup) {
-    bump(pid, (p) => ({
-      ...p,
-      freshness: Math.max(25, p.freshness - (session.modifiers.homeMode === 'ALL_OUT_ATTACK' ? 14 : 9)),
-      seasonStats: {
-        ...p.seasonStats,
-        appearances: p.seasonStats.appearances + 1,
-        minutesPlayed: p.seasonStats.minutesPlayed + (session.minute > 90 ? 120 : 90),
-        cleanSheets: session.awayScore === 0 ? p.seasonStats.cleanSheets + 1 : p.seasonStats.cleanSheets,
-      },
-    }));
+    bump(pid, (p) => {
+      const prevRust = p.matchRust ?? 0;
+      const relapseRisk =
+        (p.recentInjuryProneUntilMatchday ?? 0) >= state.currentMatchday || prevRust >= 65;
+      const relapseDays =
+        relapseRisk && splitmix32(hashSeed(`${session.fixtureId}-rel-${pid}`)) < 0.07 ? 10 : 0;
+      return {
+        ...p,
+        freshness: Math.max(25, p.freshness - homeEnergyDrain),
+        matchRust: Math.max(0, prevRust - 30),
+        injuryDaysRemaining: Math.max(p.injuryDaysRemaining, relapseDays),
+        seasonStats: {
+          ...p.seasonStats,
+          appearances: p.seasonStats.appearances + 1,
+          minutesPlayed: p.seasonStats.minutesPlayed + (session.minute > 90 ? 120 : 90),
+          cleanSheets: session.awayScore === 0 ? p.seasonStats.cleanSheets + 1 : p.seasonStats.cleanSheets,
+        },
+      };
+    });
   }
 
   for (const pid of session.activeAwayLineup) {
-    bump(pid, (p) => ({
-      ...p,
-      freshness: Math.max(25, p.freshness - (session.modifiers.awayMode === 'ALL_OUT_ATTACK' ? 14 : 9)),
-      seasonStats: {
-        ...p.seasonStats,
-        appearances: p.seasonStats.appearances + 1,
-        minutesPlayed: p.seasonStats.minutesPlayed + (session.minute > 90 ? 120 : 90),
-        cleanSheets: session.homeScore === 0 ? p.seasonStats.cleanSheets + 1 : p.seasonStats.cleanSheets,
-      },
-    }));
+    bump(pid, (p) => {
+      const prevRust = p.matchRust ?? 0;
+      const relapseRisk =
+        (p.recentInjuryProneUntilMatchday ?? 0) >= state.currentMatchday || prevRust >= 65;
+      const relapseDays =
+        relapseRisk && splitmix32(hashSeed(`${session.fixtureId}-rel-${pid}`)) < 0.07 ? 10 : 0;
+      return {
+        ...p,
+        freshness: Math.max(25, p.freshness - awayEnergyDrain),
+        matchRust: Math.max(0, prevRust - 30),
+        injuryDaysRemaining: Math.max(p.injuryDaysRemaining, relapseDays),
+        seasonStats: {
+          ...p.seasonStats,
+          appearances: p.seasonStats.appearances + 1,
+          minutesPlayed: p.seasonStats.minutesPlayed + (session.minute > 90 ? 120 : 90),
+          cleanSheets: session.homeScore === 0 ? p.seasonStats.cleanSheets + 1 : p.seasonStats.cleanSheets,
+        },
+      };
+    });
   }
 
   for (const ev of session.events) {
@@ -762,6 +809,8 @@ export function applyMatchStatsToPlayers(
       bump(ev.primaryPlayerId, (p) => ({
         ...p,
         injuryDaysRemaining: Math.max(p.injuryDaysRemaining, 7),
+        matchRust: Math.min(100, (p.matchRust ?? 0) + 35),
+        recentInjuryProneUntilMatchday: state.currentMatchday + 4,
       }));
     }
   }

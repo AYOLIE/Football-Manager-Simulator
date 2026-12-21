@@ -40,7 +40,7 @@ function createWindow() {
     height: 900,
     minWidth: 1180,
     minHeight: 740,
-    backgroundColor: '#f8f9fa',
+    backgroundColor: '#0b0d10',
     title: 'Football Manager Simulator',
     icon: path.join(__dirname, '../build/icon.ico'),
     autoHideMenuBar: true,

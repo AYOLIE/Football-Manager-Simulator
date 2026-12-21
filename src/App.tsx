@@ -6,8 +6,10 @@ import { StartMenuPage } from './pages/StartMenuPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { SquadPage } from './pages/SquadPage';
 import { TacticsPage } from './pages/TacticsPage';
+import { YouthReservePage } from './pages/YouthReservePage';
 import { TrainingPage } from './pages/TrainingPage';
 import { TransfersPage } from './pages/TransfersPage';
+import { FinanceSponsorsPage } from './pages/FinanceSponsorsPage';
 import { StaffPage } from './pages/StaffPage';
 import { TablesStatsPage } from './pages/TablesStatsPage';
 import { CalendarPage } from './pages/CalendarPage';
@@ -35,10 +37,14 @@ const AppContent: React.FC = () => {
         return <SquadPage />;
       case 'taktik':
         return <TacticsPage />;
+      case 'nachwuchs':
+        return <YouthReservePage />;
       case 'training':
         return <TrainingPage />;
       case 'transfers':
         return <TransfersPage />;
+      case 'finanzen':
+        return <FinanceSponsorsPage />;
       case 'staff':
         return <StaffPage />;
       case 'tabellen':

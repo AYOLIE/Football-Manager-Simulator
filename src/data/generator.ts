@@ -26,6 +26,14 @@ import { autoPickLineup } from '../engine/tactics';
 import { computeMatchdayDate } from '../engine/competition';
 import { buildAllSeasonTournaments } from '../engine/tournaments';
 import { buildTimetableFromPlan } from '../engine/training';
+import { createInitialReserveTeam, createInitialYouthAcademy } from '../engine/youthAndReserve';
+import { createInitialFinances, createInitialSponsors } from '../engine/financeAndSponsors';
+import { computeDressingRoom } from '../engine/dressingRoomAndMedia';
+import {
+  createInitialClubRecords,
+  createInitialRivalries,
+  createInitialUefaCoefficients,
+} from '../engine/historyCoefficientsAwards';
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -584,6 +592,9 @@ export function generateWorld(options: GenerateWorldOptions): GameState {
         form: 60 + Math.floor(rng() * 25),
         freshness: 84 + Math.floor(rng() * 14),
         morale: 68 + Math.floor(rng() * 20),
+        matchRust: 0,
+        transferListed: !isOwnStartClub && rng() < 0.2,
+        loanListed: !isOwnStartClub && age <= 23 && rng() < 0.22,
         injuryDaysRemaining: 0,
         suspensionMatches: 0,
         seasonStats: {
@@ -658,10 +669,16 @@ export function generateWorld(options: GenerateWorldOptions): GameState {
       tactics: {
         formation: '4-2-3-1',
         style: 'Ausgewogen',
+        pressing: 'Normal',
+        tempo: 'Normal',
+        passingRisk: 'Ausgewogen',
+        defensiveLine: 'Normal',
+        tackling: 'Normal',
         lineup: {},
         bench: [],
         captainId: null,
       },
+      philosophy: 'Keine Vorgabe',
       trainingPlan: { ...DEFAULT_TRAINING_PLAN },
       trainingTimetable: buildTimetableFromPlan(DEFAULT_TRAINING_PLAN),
     };
@@ -744,16 +761,18 @@ export function generateWorld(options: GenerateWorldOptions): GameState {
           : 'Klassenerhalt';
 
   const startLeague = leagues[startClub.leagueId];
+  const initialDate =
+    startLeague.fixtures.find((f) => f.matchday === 1)?.date ?? `${seasonStartYear}-08-22`;
   const safeManagerName = options.managerName.trim() || 'Max Mustermann';
   const safeNat = COUNTRIES_MAP[options.managerNationality] ? options.managerNationality : 'DE';
 
-  return {
-    version: '1.0.0',
+  const baseState: GameState = {
+    version: '2.0.0',
     saveId,
     saveName: options.saveName?.trim() || `${safeManagerName} – ${startClub.shortName}`,
     createdAt: nowIso,
     updatedAt: nowIso,
-    currentDate: `${seasonStartYear}-07-25`,
+    currentDate: initialDate,
     seasonStartYear,
     currentMatchday: 1,
     settings: {
@@ -831,10 +850,26 @@ export function generateWorld(options: GenerateWorldOptions): GameState {
     },
     germanJobOffers: [],
     trophies: [],
+    watchlistPlayerIds: [],
+    recentCupResults: [],
+    reserveTeam: createInitialReserveTeam(startClub),
+    youthAcademy: createInitialYouthAcademy(startClub, seasonStartYear, 52),
+    partnerships: [],
+    rivalries: createInitialRivalries(startClub, clubs),
+    clubRecords: createInitialClubRecords(),
+    dressingRoom: { cohesion: 76, leaderIds: [], troublemakerIds: [], cliques: [] },
+    activeMediaEvent: null,
+    finances: createInitialFinances(startClub),
+    sponsors: createInitialSponsors(startClub, seasonStartYear),
+    transferRumors: [],
+    uefaCoefficients: createInitialUefaCoefficients(),
+    careerOffers: [],
+    seasonAwards: [],
+    hallOfFame: [],
     logbook: [
       {
         id: `log-start-${seasonStartYear}`,
-        date: `${seasonStartYear}-07-25`,
+        date: initialDate,
         season: `${seasonStartYear}/${String((seasonStartYear + 1) % 100).padStart(2, '0')}`,
         category: 'KARRIERE',
         title: `Vertrag als Manager bei ${startClub.name}`,
@@ -843,4 +878,41 @@ export function generateWorld(options: GenerateWorldOptions): GameState {
       },
     ],
   };
+
+  baseState.dressingRoom = computeDressingRoom(startClub, baseState, 76);
+  return baseState;
+}
+
+export function ensureSaveCompatibility(raw: GameState): GameState {
+  const club = raw.manager.currentClubId ? raw.clubs[raw.manager.currentClubId] : null;
+  if (!club) return raw;
+  const fallbackDate =
+    raw.leagues[club.leagueId]?.fixtures.find((f) => f.matchday === raw.currentMatchday)?.date ??
+    raw.currentDate;
+  const base: GameState = {
+    ...raw,
+    currentDate: raw.currentDate || fallbackDate,
+    trophies: raw.trophies ?? [],
+    incomingTransferOffers: raw.incomingTransferOffers ?? [],
+    watchlistPlayerIds: raw.watchlistPlayerIds ?? [],
+    recentCupResults: raw.recentCupResults ?? [],
+    reserveTeam: raw.reserveTeam ?? createInitialReserveTeam(club),
+    youthAcademy: raw.youthAcademy ?? createInitialYouthAcademy(club, raw.seasonStartYear),
+    partnerships: raw.partnerships ?? [],
+    rivalries: raw.rivalries ?? createInitialRivalries(club, raw.clubs),
+    clubRecords: raw.clubRecords ?? createInitialClubRecords(),
+    dressingRoom: raw.dressingRoom ?? { cohesion: 75, leaderIds: [], troublemakerIds: [], cliques: [] },
+    activeMediaEvent: raw.activeMediaEvent ?? null,
+    finances: raw.finances ?? createInitialFinances(club),
+    sponsors: raw.sponsors ?? createInitialSponsors(club, raw.seasonStartYear),
+    transferRumors: raw.transferRumors ?? [],
+    uefaCoefficients: raw.uefaCoefficients ?? createInitialUefaCoefficients(),
+    careerOffers: raw.careerOffers ?? [],
+    seasonAwards: raw.seasonAwards ?? [],
+    hallOfFame: raw.hallOfFame ?? [],
+  };
+  if (base.dressingRoom.leaderIds.length === 0) {
+    base.dressingRoom = computeDressingRoom(club, base, base.dressingRoom.cohesion);
+  }
+  return base;
 }

@@ -23,6 +23,10 @@ export interface AgentContractTerms {
   signingBonus: number;
   releaseClause: number | null;
   playingTime: PlayingTimePromise;
+  agentFee?: number;
+  appearanceBonus?: number;
+  goalBonus?: number;
+  guaranteedStarter?: boolean;
 }
 
 export interface NegotiationDialogueEntry {

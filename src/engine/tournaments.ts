@@ -1,5 +1,6 @@
 import type {
   Club,
+  CupRoundSummary,
   Fixture,
   GameState,
   League,
@@ -14,6 +15,7 @@ import {
   simulateFixtureInstant,
   simulateKnockoutResolutionIfDraw,
 } from './matchEngine';
+import { addUefaCoefficientPoints, recordMatchForRivalryAndRecords } from './historyCoefficientsAwards';
 
 function createEmptyTable(ids: string[]): LeagueStandingRow[] {
   return ids.map((clubId) => ({
@@ -611,6 +613,32 @@ export function advanceTournamentNextRound(inputState: GameState, tournamentId: 
 
     if (!t.isNationalTeam) {
       state = applyMatchStatsToPlayers(state, session);
+      // Award UEFA 5-year coefficient points for European club competitions
+      if (t.type === 'CHAMPIONS_LEAGUE' || t.type === 'EUROPA_LEAGUE' || t.type === 'CONFERENCE_LEAGUE') {
+        const hCountry = state.clubs[f.homeClubId]?.countryCode;
+        const aCountry = state.clubs[f.awayClubId]?.countryCode;
+        if (hCountry && aCountry && state.uefaCoefficients) {
+          if (session.homeScore > session.awayScore) {
+            state.uefaCoefficients = addUefaCoefficientPoints(state.uefaCoefficients, hCountry, 0.4);
+          } else if (session.awayScore > session.homeScore) {
+            state.uefaCoefficients = addUefaCoefficientPoints(state.uefaCoefficients, aCountry, 0.4);
+          } else {
+            state.uefaCoefficients = addUefaCoefficientPoints(state.uefaCoefficients, hCountry, 0.2);
+            state.uefaCoefficients = addUefaCoefficientPoints(state.uefaCoefficients, aCountry, 0.2);
+          }
+        }
+      }
+      // Update rivalry intensity on knockout cup matches involving user club
+      if (isKnockoutRound && state.manager.currentClubId && (f.homeClubId === state.manager.currentClubId || f.awayClubId === state.manager.currentClubId)) {
+        const isHome = f.homeClubId === state.manager.currentClubId;
+        state = recordMatchForRivalryAndRecords(
+          state,
+          isHome ? f.awayClubId : f.homeClubId,
+          isHome ? session.homeScore : session.awayScore,
+          isHome ? session.awayScore : session.homeScore,
+          true
+        );
+      }
     }
 
     updatedFixtures.push({
@@ -806,6 +834,27 @@ export function advanceTournamentNextRound(inputState: GameState, tournamentId: 
 
   t.currentRoundIndex = Math.max(0, t.rounds.findIndex((r) => !r.completed));
   state.tournaments[tournamentId] = t;
+
+  // Compact summary for Dashboard / Cup Results overview
+  const userClubId = state.manager.currentClubId;
+  const userFx = userClubId
+    ? updatedFixtures.find((fx) => fx.homeClubId === userClubId || fx.awayClubId === userClubId)
+    : undefined;
+  const nameOf = (id: string) =>
+    t.isNationalTeam ? state.countries[id]?.code ?? id : state.clubs[id]?.shortName ?? id;
+  const fmtFx = (fx: Fixture) =>
+    `${nameOf(fx.homeClubId)} ${fx.homeScore}:${fx.awayScore} ${nameOf(fx.awayClubId)}${fx.decidedBy === 'PENALTIES' ? ' i.E.' : fx.decidedBy === 'EXTRA_TIME' ? ' n.V.' : ''}`;
+  const summary: CupRoundSummary = {
+    id: `cs-${t.id}-${round.id}-${Date.now()}`,
+    tournamentId: t.id,
+    tournamentName: t.name,
+    roundName: round.name,
+    date: round.date,
+    headlines: updatedFixtures.slice(0, 3).map(fmtFx),
+    userMatchLine: userFx ? fmtFx(userFx) : undefined,
+  };
+  state.recentCupResults = [summary, ...(state.recentCupResults ?? [])].slice(0, 12);
+
   return state;
 }
 

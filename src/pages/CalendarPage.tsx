@@ -1,21 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, FastForward } from 'lucide-react';
 import { useGame } from '../store/gameStore';
 import { resolveSeasonPromotionAndRelegation } from '../engine';
 
 const MONTH_NAMES = [
-  'Januar',
-  'Februar',
-  'März',
-  'April',
-  'Mai',
-  'Juni',
-  'Juli',
-  'August',
-  'September',
-  'Oktober',
-  'November',
-  'Dezember',
+  'Januar', 'Februar', 'März', 'April', 'Mai', 'Juni',
+  'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember',
 ];
 const WEEKDAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 
@@ -24,16 +14,24 @@ interface DayEvent {
   date: string;
   label: string;
   sublabel?: string;
-  kind: 'MATCH' | 'CUP' | 'LOAN_RETURN' | 'CONTRACT_END';
+  kind: 'MATCH' | 'CUP' | 'LOAN_RETURN' | 'CONTRACT_END' | 'DEADLINE_DAY';
   outcome?: 'WIN' | 'DRAW' | 'LOSS' | 'NEXT' | 'UPCOMING';
   score?: string;
 }
 
 export const CalendarPage: React.FC = () => {
   const { gameState, updateState, startMatchdayLive, showToast } = useGame();
-  const initialDate = gameState ? new Date(`${gameState.currentDate}T12:00:00Z`) : new Date();
-  const [viewYear, setViewYear] = useState(initialDate.getUTCFullYear());
-  const [viewMonth, setViewMonth] = useState(initialDate.getUTCMonth()); // 0..11
+  const [viewYear, setViewYear] = useState(2026);
+  const [viewMonth, setViewMonth] = useState(7);
+
+  useEffect(() => {
+    if (!gameState?.currentDate) return;
+    const d = new Date(`${gameState.currentDate}T12:00:00Z`);
+    if (!Number.isNaN(d.getTime())) {
+      setViewYear(d.getUTCFullYear());
+      setViewMonth(d.getUTCMonth());
+    }
+  }, [gameState?.currentDate]);
 
   if (!gameState || !gameState.manager.currentClubId) return null;
   const club = gameState.clubs[gameState.manager.currentClubId];
@@ -80,9 +78,10 @@ export const CalendarPage: React.FC = () => {
       });
     }
 
-    const dfbCup = gameState.tournaments['dfb-pokal'];
-    if (dfbCup) {
-      for (const r of dfbCup.rounds) {
+    // DFB-Pokal & Europapokal Termine
+    for (const t of Object.values(gameState.tournaments)) {
+      if (t.isNationalTeam) continue;
+      for (const r of t.rounds) {
         for (const f of r.fixtures) {
           if (f.homeClubId !== club.id && f.awayClubId !== club.id) continue;
           const isHome = f.homeClubId === club.id;
@@ -98,7 +97,7 @@ export const CalendarPage: React.FC = () => {
           push({
             id: f.id,
             date: f.date,
-            label: `Pokal: ${opp?.shortName ?? '?'}`,
+            label: `${t.id === 'dfb-pokal' ? 'Pokal' : t.id.toUpperCase()}: ${opp?.shortName ?? '?'}`,
             sublabel: `${r.name}${f.isLowerTierHomeRightApplied ? ' • Heimrecht' : ''}`,
             kind: 'CUP',
             outcome,
@@ -108,19 +107,33 @@ export const CalendarPage: React.FC = () => {
       }
     }
 
-    // Leih-Rückkehr & Vertragsende Marker
-    for (const pid of club.rosterIds) {
-      const p = gameState.players[pid];
-      if (!p) continue;
-      if (p.loanReturnDate) {
+    // Deadline Days
+    push({
+      id: `dd-sum-${gameState.seasonStartYear}`,
+      date: `${gameState.seasonStartYear}-08-31`,
+      label: 'Deadline Day (Sommer)',
+      kind: 'DEADLINE_DAY',
+    });
+    push({
+      id: `dd-win-${gameState.seasonStartYear + 1}`,
+      date: `${gameState.seasonStartYear + 1}-01-31`,
+      label: 'Deadline Day (Winter)',
+      kind: 'DEADLINE_DAY',
+    });
+
+    // Alle Leih-Rückkehrer (eigene geliehene + an Farmteams/Klubs verliehene) & Vertragsenden
+    for (const p of Object.values(gameState.players)) {
+      const isMine = p.clubId === club.id;
+      const isLoanedOutByMe = p.loanedFromClubId === club.id;
+      if ((isMine || isLoanedOutByMe) && p.loanReturnDate) {
         push({
           id: `loan-${p.id}`,
           date: p.loanReturnDate,
-          label: `Leih-Rückkehr: ${p.lastName}`,
+          label: `${isLoanedOutByMe ? 'Rückkehr' : 'Leihende'}: ${p.lastName}`,
           kind: 'LOAN_RETURN',
         });
       }
-      if (p.contractUntil === gameState.seasonStartYear + 1) {
+      if (isMine && p.contractUntil === gameState.seasonStartYear + 1) {
         push({
           id: `ctr-${p.id}`,
           date: `${gameState.seasonStartYear + 1}-06-30`,
@@ -131,11 +144,11 @@ export const CalendarPage: React.FC = () => {
     }
 
     return map;
-  }, [myFixtures, gameState.tournaments, gameState.clubs, gameState.players, gameState.currentMatchday, gameState.seasonStartYear, club.id, club.rosterIds]);
+  }, [myFixtures, gameState.tournaments, gameState.clubs, gameState.players, gameState.currentMatchday, gameState.seasonStartYear, club.id]);
 
   const monthGrid = useMemo(() => {
     const first = new Date(Date.UTC(viewYear, viewMonth, 1));
-    const startWeekday = (first.getUTCDay() + 6) % 7; // Mo=0..So=6
+    const startWeekday = (first.getUTCDay() + 6) % 7;
     const daysInMonth = new Date(Date.UTC(viewYear, viewMonth + 1, 0)).getUTCDate();
     const cells: Array<{ iso: string | null; dayNum: number | null }> = [];
     for (let i = 0; i < startWeekday; i++) cells.push({ iso: null, dayNum: null });
@@ -153,55 +166,68 @@ export const CalendarPage: React.FC = () => {
     setViewMonth(d.getUTCMonth());
   };
 
+  const jumpToCurrent = () => {
+    const d = new Date(`${gameState.currentDate}T12:00:00Z`);
+    setViewYear(d.getUTCFullYear());
+    setViewMonth(d.getUTCMonth());
+  };
+
   const handleSeasonTransition = () => {
     const res = resolveSeasonPromotionAndRelegation(gameState);
     updateState(() => res.nextState, false);
-    showToast('Saisonwechsel mit Auf-/Abstieg durchgeführt.', 'success');
+    showToast('Saisonwechsel mit Auf-/Abstieg, Awards & 5-Jahres-Wertung abgeschlossen.', 'success');
   };
 
   const getEventStyle = (ev: DayEvent) => {
-    if (ev.kind === 'LOAN_RETURN') return 'bg-sky-50 border-sky-200 text-sky-900';
-    if (ev.kind === 'CONTRACT_END') return 'bg-slate-100 border-slate-300 text-slate-700';
-    // Ergebnis-Farben für vergangene eigene Spiele: Grün = Sieg, Braun = Unentschieden, Rot = Niederlage
-    if (ev.outcome === 'WIN') return 'bg-emerald-600 border-emerald-700 text-white';
-    if (ev.outcome === 'DRAW') return 'bg-[#8d6e63] border-[#6d4c41] text-white';
-    if (ev.outcome === 'LOSS') return 'bg-rose-600 border-rose-700 text-white';
-    if (ev.outcome === 'NEXT') return 'bg-slate-900 border-slate-900 text-white cursor-pointer hover:bg-slate-800';
-    return 'bg-[#f8f9fa] border-slate-200 text-slate-800';
+    if (ev.kind === 'DEADLINE_DAY') return 'bg-rose-950 border-rose-800 text-rose-200';
+    if (ev.kind === 'LOAN_RETURN') return 'bg-sky-950 border-sky-800 text-sky-200';
+    if (ev.kind === 'CONTRACT_END') return 'bg-zinc-900 border-zinc-700 text-zinc-300';
+    if (ev.outcome === 'WIN') return 'bg-emerald-700 border-emerald-600 text-white';
+    if (ev.outcome === 'DRAW') return 'bg-[#795548] border-[#5d4037] text-white';
+    if (ev.outcome === 'LOSS') return 'bg-rose-700 border-rose-600 text-white';
+    if (ev.outcome === 'NEXT') return 'bg-zinc-100 border-white text-zinc-950 cursor-pointer hover:bg-white font-semibold';
+    return 'bg-[#0b0d10] border-zinc-800 text-zinc-300';
   };
 
   return (
     <div className="max-w-6xl mx-auto space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold text-slate-900 flex items-center gap-2">
-            <CalendarIcon className="w-5 h-5 text-slate-700" /> Kalender & Termine
+          <h2 className="text-base font-semibold text-zinc-100 flex items-center gap-2">
+            <CalendarIcon className="w-4 h-4 text-zinc-400" /> Kalender & Termine
           </h2>
-          <p className="text-xs text-slate-500">
-            Aktuelles Datum: {gameState.currentDate} • {league.name}
+          <p className="text-xs text-zinc-500">
+            Aktuelles Datum: <strong className="text-zinc-300">{gameState.currentDate}</strong> •{' '}
+            {league.name}
           </p>
         </div>
 
         <div className="flex items-center gap-2">
           <button
+            onClick={jumpToCurrent}
+            className="px-2.5 py-1.5 rounded-lg border border-zinc-800 bg-[#12151a] hover:bg-zinc-800 text-[11px] text-zinc-300"
+          >
+            Aktueller Monat
+          </button>
+          <button
             onClick={() => shiftMonth(-1)}
-            className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700"
+            className="p-1.5 rounded-lg border border-zinc-800 bg-[#12151a] hover:bg-zinc-800 text-zinc-300"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
-          <div className="min-w-[140px] text-center text-sm font-semibold text-slate-900">
+          <div className="min-w-[130px] text-center text-xs font-semibold text-zinc-100">
             {MONTH_NAMES[viewMonth]} {viewYear}
           </div>
           <button
             onClick={() => shiftMonth(1)}
-            className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700"
+            className="p-1.5 rounded-lg border border-zinc-800 bg-[#12151a] hover:bg-zinc-800 text-zinc-300"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
           {allLeagueDone && (
             <button
               onClick={handleSeasonTransition}
-              className="ml-2 px-3.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium flex items-center gap-1.5"
+              className="ml-2 px-3.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold flex items-center gap-1.5"
             >
               <FastForward className="w-3.5 h-3.5" /> Saisonwechsel
             </button>
@@ -209,31 +235,34 @@ export const CalendarPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Month Grid */}
-      <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-        <div className="grid grid-cols-7 bg-[#f8f9fa] border-b border-slate-200">
+      <div className="bg-[#12151a] border border-zinc-800 rounded-xl overflow-hidden">
+        <div className="grid grid-cols-7 bg-[#0b0d10] border-b border-zinc-800">
           {WEEKDAYS.map((wd) => (
-            <div key={wd} className="py-2 text-center text-[11px] font-semibold text-slate-500">
+            <div key={wd} className="py-2 text-center text-[11px] font-semibold text-zinc-500">
               {wd}
             </div>
           ))}
         </div>
 
-        <div className="grid grid-cols-7 divide-x divide-y divide-slate-100">
+        <div className="grid grid-cols-7 divide-x divide-y divide-zinc-800/80">
           {monthGrid.map((cell, idx) => {
             const evs = cell.iso ? eventsByDate[cell.iso] ?? [] : [];
             const isToday = cell.iso === gameState.currentDate;
             return (
               <div
                 key={idx}
-                className={`min-h-[96px] p-1.5 flex flex-col gap-1 ${
-                  cell.iso ? (isToday ? 'bg-slate-50 ring-1 ring-inset ring-slate-900' : 'bg-white') : 'bg-[#f8f9fa]/60'
+                className={`min-h-[92px] p-1.5 flex flex-col gap-1 ${
+                  cell.iso
+                    ? isToday
+                      ? 'bg-zinc-900/90 ring-1 ring-inset ring-zinc-400'
+                      : 'bg-[#12151a]'
+                    : 'bg-[#0b0d10]/70'
                 }`}
               >
                 {cell.dayNum !== null && (
                   <div
-                    className={`text-[11px] font-medium px-1 ${
-                      isToday ? 'text-slate-900 font-semibold' : 'text-slate-500'
+                    className={`text-[11px] px-1 ${
+                      isToday ? 'text-zinc-100 font-bold' : 'text-zinc-500'
                     }`}
                   >
                     {cell.dayNum}
@@ -251,7 +280,7 @@ export const CalendarPage: React.FC = () => {
                     </div>
                   ))}
                   {evs.length > 3 && (
-                    <div className="text-[10px] text-slate-400 px-1">+{evs.length - 3} weitere</div>
+                    <div className="text-[10px] text-zinc-500 px-1">+{evs.length - 3} weitere</div>
                   )}
                 </div>
               </div>
@@ -259,25 +288,24 @@ export const CalendarPage: React.FC = () => {
           })}
         </div>
 
-        {/* Legend */}
-        <div className="px-4 py-2.5 bg-[#f8f9fa] border-t border-slate-200 flex flex-wrap gap-4 text-[11px] text-slate-600">
+        <div className="px-4 py-2.5 bg-[#0b0d10] border-t border-zinc-800 flex flex-wrap gap-4 text-[11px] text-zinc-400">
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm bg-emerald-600" /> Sieg
+            <span className="w-2.5 h-2.5 rounded-sm bg-emerald-700" /> Sieg
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm bg-[#8d6e63]" /> Unentschieden
+            <span className="w-2.5 h-2.5 rounded-sm bg-[#795548]" /> Unentschieden
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm bg-rose-600" /> Niederlage
+            <span className="w-2.5 h-2.5 rounded-sm bg-rose-700" /> Niederlage
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm bg-slate-900" /> Nächstes Spiel (klickbar)
+            <span className="w-2.5 h-2.5 rounded-sm bg-zinc-100" /> Nächstes Spiel
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm bg-sky-100 border border-sky-300" /> Leih-Rückkehr
+            <span className="w-2.5 h-2.5 rounded-sm bg-sky-900 border border-sky-700" /> Leih-Rückkehr
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm bg-slate-200 border border-slate-300" /> Vertragsende
+            <span className="w-2.5 h-2.5 rounded-sm bg-rose-950 border border-rose-800" /> Deadline Day
           </span>
         </div>
       </div>

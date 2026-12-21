@@ -9,8 +9,12 @@ import { applyWeeklyTraining } from './training';
 import { recalculateLeagueTable } from './competition';
 import { applyMatchStatsToPlayers, simulateFixtureInstant } from './matchEngine';
 import { advanceScheduledTournamentsForMatchday } from './tournaments';
-import { generateIncomingAiOffers } from './transfers';
+import { advanceAiTransferMarket, generateIncomingAiOffers } from './transfers';
 import { autoPickLineup } from './tactics';
+import { advanceWeeklyYouthAndReserve } from './youthAndReserve';
+import { evaluateWeeklyFinancesAndDebt } from './financeAndSponsors';
+import { computeDressingRoom, maybeGenerateMediaEvent } from './dressingRoomAndMedia';
+import { generateProactiveCareerOffers, recordMatchForRivalryAndRecords } from './historyCoefficientsAwards';
 
 function formatSeasonLabel(year: number): string {
   return `${year}/${String((year + 1) % 100).padStart(2, '0')}`;
@@ -123,8 +127,9 @@ export function evaluateBoardAndChecks(
     });
   }
 
-  // Threshold < 25 -> Ultimatum
-  if (confidence < 25 && !activeUltimatum) {
+  // Threshold < floor (investor condition or 25) -> Ultimatum
+  const ultimatumFloor = state.finances?.activeInvestor?.boardUltimatumFloor ?? 25;
+  if (confidence < ultimatumFloor && !activeUltimatum) {
     activeUltimatum = {
       issuedDate: state.currentDate,
       reason: massiveOverrun
@@ -399,6 +404,9 @@ export function advanceMatchdayOrchestrator(
   const matchday = state.currentMatchday;
   const userClubId = state.manager.currentClubId;
   let userResult: { points: number; goalDiff: number } | undefined;
+  let userOpponentId: string | undefined;
+  let userMyGoals = 0;
+  let userOppGoals = 0;
 
   for (const leagueId of Object.keys(state.leagues)) {
     const league = state.leagues[leagueId];
@@ -425,6 +433,9 @@ export function advanceMatchdayOrchestrator(
             points: myGoals > oppGoals ? 3 : myGoals === oppGoals ? 1 : 0,
             goalDiff: myGoals - oppGoals,
           };
+          userOpponentId = isHome ? f.awayClubId : f.homeClubId;
+          userMyGoals = myGoals;
+          userOppGoals = oppGoals;
         }
         updatedAny = true;
       } else {
@@ -443,6 +454,9 @@ export function advanceMatchdayOrchestrator(
             points: myGoals > oppGoals ? 3 : myGoals === oppGoals ? 1 : 0,
             goalDiff: myGoals - oppGoals,
           };
+          userOpponentId = isHome ? f.awayClubId : f.homeClubId;
+          userMyGoals = myGoals;
+          userOppGoals = oppGoals;
         }
         state = applyMatchStatsToPlayers(state, sim);
         updatedAny = true;
@@ -453,34 +467,46 @@ export function advanceMatchdayOrchestrator(
       state.leagues[leagueId] = {
         ...league,
         fixtures,
-        table: recalculateLeagueTable(league.clubIds, fixtures),
+        table: recalculateLeagueTable(league.clubIds, fixtures, league.pointsDeductions),
       };
     }
   }
 
-  // Training & Scouting progression
+  // Rivalry & club history records update
+  if (userClubId && userOpponentId) {
+    state = recordMatchForRivalryAndRecords(state, userOpponentId, userMyGoals, userOppGoals, false);
+  }
+
+  // Training, Youth/U23, Finance & Sponsors, Scouting progression
   if (userClubId) {
     state = applyWeeklyTraining(state, userClubId);
-    // Keep lineup valid after injuries/suspensions
+    state = advanceWeeklyYouthAndReserve(state);
+    state = evaluateWeeklyFinancesAndDebt(state);
     const userClub = state.clubs[userClubId];
     if (userClub) {
       const needsFix = Object.values(userClub.tactics.lineup).some(
         (pid) => !pid || (state.players[pid]?.injuryDaysRemaining ?? 0) > 0 || (state.players[pid]?.suspensionMatches ?? 0) > 0
       );
       if (needsFix) {
+        const eligibleClub = {
+          ...userClub,
+          rosterIds: userClub.rosterIds.filter((id) => !state.reserveTeam?.playerIds.includes(id)),
+        };
         state.clubs[userClubId] = {
           ...userClub,
-          tactics: autoPickLineup(userClub, state.players, userClub.tactics.formation),
+          tactics: autoPickLineup(eligibleClub, state.players, userClub.tactics.formation),
         };
       }
+      state.dressingRoom = computeDressingRoom(state.clubs[userClubId], state, state.dressingRoom?.cohesion);
     }
   }
   state = advanceScoutingProgress(state);
 
-  // Advance scheduled cup / European / international tournaments
+  // Advance scheduled cup / European / international tournaments automatically
   state = advanceScheduledTournamentsForMatchday(state, matchday);
 
-  // Occasionally spawn incoming AI transfer offer for a player on user's roster
+  // Dynamic AI transfer market, rumors & Deadline Day
+  state = advanceAiTransferMarket(state);
   if (userClubId && matchday % 3 === 1) {
     state = generateIncomingAiOffers(state);
   }
@@ -495,6 +521,8 @@ export function advanceMatchdayOrchestrator(
   state.currentDate = userLeagueDate ?? addDays(state.currentDate, 7);
   state.activeLiveMatch = null;
   state.activePressConference = generatePressConference(state);
+  state.activeMediaEvent = maybeGenerateMediaEvent(state);
+  state.careerOffers = generateProactiveCareerOffers(state);
   state.updatedAt = new Date().toISOString();
 
   // Board confidence & ultimatum checks

@@ -5,7 +5,13 @@ import { COUNTRIES_LIST } from '../data/countries';
 import { getRegionalligaStartClubsPreview } from '../data/generator';
 import { useGame } from '../store/gameStore';
 import { openImportFile } from '../store/storage';
-import { AppLogo, ClubBadge, formatEuro } from '../components/Shared';
+import {
+  AppLogo,
+  ClubBadge,
+  CountryFlag,
+  formatCountryOptionLabel,
+  formatEuro,
+} from '../components/Shared';
 
 const RL_GROUPS: readonly RegionalligaGroup[] = ['Nord', 'Nordost', 'West', 'Südwest', 'Bayern'];
 
@@ -62,16 +68,16 @@ export const StartMenuPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#f8f9fa] text-slate-900 flex flex-col">
+    <div className="min-h-screen bg-[#0b0d10] text-zinc-100 flex flex-col">
       {/* Header */}
-      <header className="bg-white border-b border-slate-200 px-8 py-4 flex flex-wrap items-center justify-between gap-4">
+      <header className="bg-[#12151a] border-b border-zinc-800 px-8 py-4 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3.5">
           <AppLogo size="lg" />
           <div>
-            <h1 className="text-xl font-semibold tracking-tight text-slate-900">
+            <h1 className="text-lg font-semibold tracking-tight text-zinc-100">
               Football Manager Simulator
             </h1>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-zinc-400">
               1. Bundesliga bis 5 Regionalligen • DFB-Pokal • Europapokal • Nationalmannschaften
             </p>
           </div>
@@ -82,8 +88,8 @@ export const StartMenuPage: React.FC = () => {
             onClick={() => setMode('new')}
             className={`px-3.5 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5 border transition ${
               mode === 'new'
-                ? 'bg-slate-900 text-white border-slate-900'
-                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                ? 'bg-zinc-100 text-zinc-950 border-zinc-100'
+                : 'bg-[#0b0d10] text-zinc-300 border-zinc-800 hover:bg-zinc-900'
             }`}
           >
             <Plus className="w-3.5 h-3.5" /> Neues Save
@@ -92,15 +98,15 @@ export const StartMenuPage: React.FC = () => {
             onClick={() => setMode('load')}
             className={`px-3.5 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5 border transition ${
               mode === 'load'
-                ? 'bg-slate-900 text-white border-slate-900'
-                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                ? 'bg-zinc-100 text-zinc-950 border-zinc-100'
+                : 'bg-[#0b0d10] text-zinc-300 border-zinc-800 hover:bg-zinc-900'
             }`}
           >
             <FolderOpen className="w-3.5 h-3.5" /> Spielstände ({savedGames.length})
           </button>
           <button
             onClick={handleImportSave}
-            className="px-3.5 py-2 rounded-lg text-xs font-medium bg-white text-slate-700 hover:bg-slate-50 flex items-center gap-1.5 border border-slate-200"
+            className="px-3.5 py-2 rounded-lg text-xs font-medium bg-[#0b0d10] text-zinc-300 hover:bg-zinc-900 flex items-center gap-1.5 border border-zinc-800"
           >
             <Upload className="w-3.5 h-3.5" /> Save JSON laden
           </button>
@@ -109,9 +115,9 @@ export const StartMenuPage: React.FC = () => {
 
       {mode === 'load' ? (
         <main className="flex-1 max-w-4xl w-full mx-auto p-8">
-          <h2 className="text-base font-semibold text-slate-900 mb-4">Gespeicherte Karrieren</h2>
+          <h2 className="text-sm font-semibold text-zinc-200 mb-4">Gespeicherte Karrieren</h2>
           {savedGames.length === 0 ? (
-            <div className="bg-white border border-slate-200 rounded-2xl p-12 text-center text-sm text-slate-500">
+            <div className="bg-[#12151a] border border-zinc-800 rounded-xl p-12 text-center text-xs text-zinc-500">
               Noch keine lokalen Spielstände vorhanden. Starte eine neue Karriere in einer der 5
               Regionalligen.
             </div>
@@ -120,29 +126,29 @@ export const StartMenuPage: React.FC = () => {
               {savedGames.map((s) => (
                 <div
                   key={s.saveId}
-                  className="bg-white border border-slate-200 rounded-xl p-4 flex items-center justify-between hover:border-slate-300 transition"
+                  className="bg-[#12151a] border border-zinc-800 rounded-xl p-4 flex items-center justify-between hover:border-zinc-700 transition"
                 >
                   <div>
-                    <div className="font-semibold text-sm text-slate-900 flex items-center gap-2">
+                    <div className="font-semibold text-sm text-zinc-100 flex items-center gap-2">
                       {s.saveName}
-                      <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                      <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-zinc-900 text-zinc-300 border border-zinc-800">
                         Saison {s.seasonLabel} • ST {s.matchday}
                       </span>
                     </div>
-                    <div className="text-xs text-slate-500 mt-1">
-                      Manager: {s.managerName} • {s.clubName} ({s.leagueName}) • {s.currentDate}
+                    <div className="text-xs text-zinc-500 mt-1">
+                      {s.managerName} • {s.clubName} ({s.leagueName}) • {s.currentDate}
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
                     <button
                       onClick={() => loadSave(s.saveId)}
-                      className="px-4 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium flex items-center gap-1.5"
+                      className="px-4 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-medium flex items-center gap-1.5"
                     >
                       <Play className="w-3.5 h-3.5" /> Laden
                     </button>
                     <button
                       onClick={() => deleteSave(s.saveId)}
-                      className="p-2 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 text-slate-500 hover:text-rose-700 transition"
+                      className="p-2 rounded-lg border border-zinc-800 bg-[#0b0d10] hover:bg-rose-950 text-zinc-400 hover:text-rose-300 transition"
                       title="Savegame löschen"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -155,68 +161,66 @@ export const StartMenuPage: React.FC = () => {
         </main>
       ) : (
         <main className="flex-1 max-w-6xl w-full mx-auto p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Left: Manager profile */}
+          {/* Left: Manager Profile (OHNE redundantes "Rolle: Manager") */}
           <section className="lg:col-span-4 space-y-4">
-            <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-semibold text-slate-900">Manager-Profil</h2>
-                <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
-                  Rolle: Manager
-                </span>
-              </div>
+            <div className="bg-[#12151a] border border-zinc-800 rounded-xl p-5 space-y-4">
+              <h2 className="text-sm font-semibold text-zinc-100">Manager-Profil</h2>
 
               <div>
-                <label className="block text-xs text-slate-600 mb-1">Manager-Name</label>
+                <label className="block text-xs text-zinc-400 mb-1">Name</label>
                 <input
                   type="text"
                   value={managerName}
                   onChange={(e) => setManagerName(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg bg-[#f8f9fa] border border-slate-200 text-slate-900 text-sm focus:outline-none focus:border-slate-400"
+                  className="w-full px-3 py-2 rounded-lg bg-[#0b0d10] border border-zinc-800 text-zinc-100 text-sm focus:outline-none focus:border-zinc-600"
                   placeholder="z. B. Lukas Bergmann"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs text-slate-600 mb-1">Alter</label>
+                  <label className="block text-xs text-zinc-400 mb-1">Alter</label>
                   <input
                     type="number"
                     min={25}
                     max={75}
                     value={managerAge}
                     onChange={(e) => setManagerAge(Number(e.target.value))}
-                    className="w-full px-3 py-2 rounded-lg bg-[#f8f9fa] border border-slate-200 text-slate-900 text-sm focus:outline-none focus:border-slate-400"
+                    className="w-full px-3 py-2 rounded-lg bg-[#0b0d10] border border-zinc-800 text-zinc-100 text-sm focus:outline-none focus:border-zinc-600"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-slate-600 mb-1">Nationalität</label>
-                  <select
-                    value={managerNationality}
-                    onChange={(e) => setManagerNationality(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg bg-[#f8f9fa] border border-slate-200 text-slate-900 text-sm focus:outline-none focus:border-slate-400"
-                  >
-                    {COUNTRIES_LIST.map((c) => (
-                      <option key={c.code} value={c.code}>
-                        {c.flagEmoji} {c.name}
-                      </option>
-                    ))}
-                  </select>
+                  <label className="block text-xs text-zinc-400 mb-1">Nationalität</label>
+                  <div className="flex items-center gap-2 px-2.5 py-2 rounded-lg bg-[#0b0d10] border border-zinc-800">
+                    <CountryFlag code={managerNationality} size="sm" />
+                    <select
+                      value={managerNationality}
+                      onChange={(e) => setManagerNationality(e.target.value)}
+                      className="flex-1 bg-transparent text-zinc-100 text-xs focus:outline-none min-w-0"
+                    >
+                      {COUNTRIES_LIST.map((c) => (
+                        <option key={c.code} value={c.code}>
+                          {formatCountryOptionLabel(c)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
               </div>
 
-              <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer pt-1">
+              <label className="flex items-center gap-2 text-xs text-zinc-400 cursor-pointer pt-1">
                 <input
                   type="checkbox"
                   checked={autosave}
                   onChange={(e) => setAutosave(e.target.checked)}
-                  className="rounded border-slate-300 text-slate-900"
+                  className="rounded border-zinc-700 bg-zinc-900"
                 />
                 Autosave nach jedem Spieltag aktivieren
               </label>
             </div>
 
             {/* Selected Club Preview */}
-            <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+            <div className="bg-[#12151a] border border-zinc-800 rounded-xl p-5 space-y-4">
               <div className="flex items-center gap-3">
                 <ClubBadge
                   shortName={selectedClub.shortName}
@@ -225,41 +229,41 @@ export const StartMenuPage: React.FC = () => {
                   size="lg"
                 />
                 <div className="min-w-0">
-                  <div className="text-[11px] font-medium text-slate-500">
+                  <div className="text-[11px] font-medium text-zinc-400">
                     Regionalliga {selectedClub.regionalligaGroup}
                   </div>
-                  <h3 className="text-base font-semibold text-slate-900 truncate">
+                  <h3 className="text-base font-semibold text-zinc-100 truncate">
                     {selectedClub.name}
                   </h3>
-                  <div className="text-xs text-slate-500 flex items-center gap-1 truncate">
+                  <div className="text-xs text-zinc-500 flex items-center gap-1 truncate">
                     <MapPin className="w-3 h-3 shrink-0" /> {selectedClub.city} •{' '}
                     {selectedClub.stadiumName}
                   </div>
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5 text-xs">
-                <div className="bg-[#f8f9fa] rounded-lg p-2.5 border border-slate-200">
-                  <div className="text-slate-500">Transferbudget</div>
-                  <div className="font-semibold text-slate-900 text-sm">
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <div className="bg-[#0b0d10] rounded-lg p-2.5 border border-zinc-800">
+                  <div className="text-zinc-500">Transferbudget</div>
+                  <div className="font-semibold text-zinc-100 text-sm">
                     {formatEuro(selectedClub.estimatedTransferBudget)}
                   </div>
                 </div>
-                <div className="bg-[#f8f9fa] rounded-lg p-2.5 border border-slate-200">
-                  <div className="text-slate-500">Gehaltsbudget / J.</div>
-                  <div className="font-semibold text-slate-900 text-sm">
+                <div className="bg-[#0b0d10] rounded-lg p-2.5 border border-zinc-800">
+                  <div className="text-zinc-500">Gehaltsbudget / J.</div>
+                  <div className="font-semibold text-zinc-100 text-sm">
                     {formatEuro(selectedClub.estimatedSalaryBudget)}
                   </div>
                 </div>
-                <div className="bg-[#f8f9fa] rounded-lg p-2.5 border border-slate-200">
-                  <div className="text-slate-500">Stadionkapazität</div>
-                  <div className="font-semibold text-slate-900 text-sm">
+                <div className="bg-[#0b0d10] rounded-lg p-2.5 border border-zinc-800">
+                  <div className="text-zinc-500">Stadionkapazität</div>
+                  <div className="font-semibold text-zinc-100 text-sm">
                     {selectedClub.stadiumCapacity.toLocaleString('de-DE')}
                   </div>
                 </div>
-                <div className="bg-[#f8f9fa] rounded-lg p-2.5 border border-slate-200">
-                  <div className="text-slate-500">Saisonziel</div>
-                  <div className="font-semibold text-slate-900 text-sm">
+                <div className="bg-[#0b0d10] rounded-lg p-2.5 border border-zinc-800">
+                  <div className="text-zinc-500">Saisonziel</div>
+                  <div className="font-semibold text-zinc-100 text-sm">
                     {selectedClub.objective}
                   </div>
                 </div>
@@ -268,27 +272,27 @@ export const StartMenuPage: React.FC = () => {
               <button
                 onClick={handleStart}
                 disabled={isGenerating}
-                className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white font-medium text-sm flex items-center justify-center gap-2 transition"
+                className="w-full py-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 disabled:opacity-50 text-white font-semibold text-sm flex items-center justify-center gap-2 transition"
               >
                 <Play className="w-4 h-4 fill-current" />
                 {isGenerating
                   ? 'Welt wird generiert…'
                   : `Karriere starten (${selectedClub.shortName})`}
               </button>
-              <p className="text-[11px] text-slate-500 text-center">
+              <p className="text-[11px] text-zinc-500 text-center">
                 Start immer in einer der 5 deutschen Regionalligen (ohne II/U23-Teams).
               </p>
             </div>
           </section>
 
           {/* Right: 5 Regionalligen Selector */}
-          <section className="lg:col-span-8 bg-white border border-slate-200 rounded-2xl p-5 flex flex-col">
+          <section className="lg:col-span-8 bg-[#12151a] border border-zinc-800 rounded-xl p-5 flex flex-col">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
               <div>
-                <h2 className="text-sm font-semibold text-slate-900">
+                <h2 className="text-sm font-semibold text-zinc-100">
                   Startverein wählen (Regionalliga)
                 </h2>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-zinc-500">
                   90 wählbare Vereine – verteilt auf alle 5 Staffeln.
                 </p>
               </div>
@@ -302,8 +306,8 @@ export const StartMenuPage: React.FC = () => {
                     }}
                     className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition ${
                       activeGroup === group
-                        ? 'bg-slate-900 text-white border-slate-900'
-                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                        ? 'bg-zinc-100 text-zinc-950 border-zinc-100'
+                        : 'bg-[#0b0d10] text-zinc-400 border-zinc-800 hover:text-zinc-100'
                     }`}
                   >
                     RL {group}
@@ -319,10 +323,10 @@ export const StartMenuPage: React.FC = () => {
                   <button
                     key={club.id}
                     onClick={() => setSelectedClubId(club.id)}
-                    className={`text-left p-3 rounded-xl border transition flex items-center gap-2.5 ${
+                    className={`text-left p-3 rounded-lg border transition flex items-center gap-2.5 ${
                       active
-                        ? 'bg-slate-100 border-slate-900'
-                        : 'bg-[#f8f9fa] border-slate-200 hover:border-slate-300'
+                        ? 'bg-zinc-800/80 border-zinc-400'
+                        : 'bg-[#0b0d10] border-zinc-800 hover:border-zinc-700'
                     }`}
                   >
                     <ClubBadge
@@ -332,13 +336,13 @@ export const StartMenuPage: React.FC = () => {
                       size="sm"
                     />
                     <div className="min-w-0 flex-1">
-                      <div className="text-xs font-semibold text-slate-900 truncate">
+                      <div className="text-xs font-semibold text-zinc-100 truncate">
                         {club.name}
                       </div>
-                      <div className="text-[11px] text-slate-500 truncate">
+                      <div className="text-[11px] text-zinc-400 truncate">
                         {club.city} • Ø {club.estimatedAvgOvr}
                       </div>
-                      <div className="text-[10px] text-slate-500 flex items-center gap-2 mt-0.5">
+                      <div className="text-[10px] text-zinc-500 flex items-center gap-2 mt-0.5">
                         <span className="flex items-center gap-0.5">
                           <Users className="w-3 h-3" />{' '}
                           {club.stadiumCapacity.toLocaleString('de-DE')}

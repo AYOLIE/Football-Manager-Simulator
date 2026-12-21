@@ -9,25 +9,30 @@
     height: 100%;
     margin: 0;
     padding: 0;
-    background-color: #f8f9fa;
-    color: #0f172a;
+    background-color: #0b0d10;
+    color: #f4f4f5;
     font-family: 'Segoe UI', Inter, -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial,
       sans-serif;
   }
+
+  select option {
+    background-color: #12151a;
+    color: #f4f4f5;
+  }
 }
 
-/* Subtle light scrollbars for clean desktop layout */
+/* Subtle dark scrollbars */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 ::-webkit-scrollbar-track {
-  background: #f1f5f9;
+  background: #12151a;
 }
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
+  background: #27272a;
   border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  background: #3f3f46;
 }
