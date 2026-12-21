@@ -5,12 +5,161 @@ import type {
   MedicalReport,
   Player,
   StaffMember,
+  TrainingCampOption,
   TrainingDay,
   TrainingFocus,
   WeeklyTrainingPlan,
   WeeklyTrainingTimetable,
 } from '../types';
 import { TRAINING_DAYS } from '../types';
+
+export const AVAILABLE_TRAINING_CAMPS: readonly TrainingCampOption[] = [
+  {
+    id: 'camp-sum-local',
+    name: 'Sportschule Grünwald',
+    location: 'Süddeutschland',
+    window: 'SOMMER',
+    cost: 45000,
+    freshnessDelta: 8,
+    formDelta: 5,
+    cohesionDelta: 7,
+    injuryRiskPercent: 5,
+    summary: 'Ruhiges Sommer-Camp für Grundlagen, Teamgeist & schnelle Eingewöhnung.',
+  },
+  {
+    id: 'camp-sum-alps',
+    name: 'Höhentraining Zillertal',
+    location: 'Österreich',
+    window: 'SOMMER',
+    cost: 120000,
+    freshnessDelta: 12,
+    formDelta: 8,
+    cohesionDelta: 10,
+    injuryRiskPercent: 11,
+    summary: 'Maximale Fitness & Teamchemie, aber spürbares Muskelverletzungs-Risiko.',
+  },
+  {
+    id: 'camp-win-mallorca',
+    name: 'Winter-Camp Sonnenküste',
+    location: 'Spanien',
+    window: 'WINTER',
+    cost: 95000,
+    freshnessDelta: 10,
+    formDelta: 7,
+    cohesionDelta: 8,
+    injuryRiskPercent: 7,
+    summary: 'Perfekte Rasenbedingungen im Januar – ideal nach der Winterpause.',
+  },
+  {
+    id: 'camp-win-short',
+    name: 'Intensivwoche Halle & Platz',
+    location: 'Inland',
+    window: 'WINTER',
+    cost: 38000,
+    freshnessDelta: 6,
+    formDelta: 5,
+    cohesionDelta: 5,
+    injuryRiskPercent: 12,
+    summary: 'Günstige Winter-Vorbereitung mit erhöhter Belastung auf Kunstrasen.',
+  },
+];
+
+export function bookTrainingCamp(
+  state: GameState,
+  campId: string
+): { state: GameState; error?: string; injuredPlayerName?: string } {
+  const clubId = state.manager.currentClubId;
+  if (!clubId) return { state, error: 'Kein Verein aktiv.' };
+  const club = state.clubs[clubId];
+  const camp = AVAILABLE_TRAINING_CAMPS.find((c) => c.id === campId);
+  if (!camp) return { state, error: 'Trainingslager nicht gefunden.' };
+
+  const inSummerWindow = state.currentMatchday >= 1 && state.currentMatchday <= 4;
+  const inWinterWindow = state.currentMatchday >= 17 && state.currentMatchday <= 20;
+  if (camp.window === 'SOMMER' && !inSummerWindow) {
+    return { state, error: 'Sommer-Trainingslager nur an Spieltag 1–4 buchbar.' };
+  }
+  if (camp.window === 'WINTER' && !inWinterWindow) {
+    return { state, error: 'Winter-Trainingslager nur an Spieltag 17–20 buchbar.' };
+  }
+
+  const tc = state.trainingCamps ?? { history: [] };
+  if (camp.window === 'SOMMER' && tc.lastSummerSeason === state.seasonStartYear) {
+    return { state, error: 'Sommer-Trainingslager wurde diese Saison bereits absolviert.' };
+  }
+  if (camp.window === 'WINTER' && tc.lastWinterSeason === state.seasonStartYear) {
+    return { state, error: 'Winter-Trainingslager wurde diese Saison bereits absolviert.' };
+  }
+  if (club.transferBudget < camp.cost) {
+    return { state, error: `Nicht genug Budget (benötigt ${camp.cost.toLocaleString('de-DE')} €).` };
+  }
+
+  const players = { ...state.players };
+  for (const pid of club.rosterIds) {
+    const p = players[pid];
+    if (!p) continue;
+    players[pid] = {
+      ...p,
+      freshness: Math.min(100, p.freshness + camp.freshnessDelta),
+      form: Math.min(96, p.form + camp.formDelta),
+      morale: Math.min(100, p.morale + 4),
+      acclimationWeeksRemaining: Math.max(0, (p.acclimationWeeksRemaining ?? 0) - 3),
+    };
+  }
+
+  // Deterministic injury roll
+  const roll = ((state.currentMatchday * 37 + club.name.length * 13 + camp.cost) % 100);
+  let injuredPlayerName: string | undefined;
+  if (roll < camp.injuryRiskPercent && club.rosterIds.length > 0) {
+    const victimId = club.rosterIds[roll % club.rosterIds.length];
+    const victim = players[victimId];
+    if (victim && victim.injuryDaysRemaining === 0) {
+      players[victimId] = { ...victim, injuryDaysRemaining: 9 };
+      injuredPlayerName = `${victim.firstName} ${victim.lastName}`;
+    }
+  }
+
+  const season = `${state.seasonStartYear}/${String((state.seasonStartYear + 1) % 100).padStart(2, '0')}`;
+  return {
+    injuredPlayerName,
+    state: {
+      ...state,
+      clubs: { ...state.clubs, [clubId]: { ...club, transferBudget: club.transferBudget - camp.cost } },
+      players,
+      dressingRoom: {
+        ...state.dressingRoom,
+        cohesion: Math.min(100, (state.dressingRoom?.cohesion ?? 75) + camp.cohesionDelta),
+      },
+      trainingCamps: {
+        activeCampName: camp.name,
+        lastSummerSeason: camp.window === 'SOMMER' ? state.seasonStartYear : tc.lastSummerSeason,
+        lastWinterSeason: camp.window === 'WINTER' ? state.seasonStartYear : tc.lastWinterSeason,
+        history: [
+          {
+            season,
+            window: camp.window,
+            name: camp.name,
+            cost: camp.cost,
+            effectSummary: `Fitness +${camp.freshnessDelta}, Form +${camp.formDelta}, Chemie +${camp.cohesionDelta}${injuredPlayerName ? ` (Blessur: ${injuredPlayerName})` : ''}`,
+          },
+          ...tc.history,
+        ].slice(0, 12),
+      },
+      logbook: [
+        {
+          id: `log-camp-${Date.now()}`,
+          date: state.currentDate,
+          season,
+          category: 'KARRIERE',
+          title: `Trainingslager: ${camp.name}`,
+          description: `${camp.window}-Camp (${camp.location}) für ${camp.cost.toLocaleString('de-DE')} €. Effekte: Fitness +${camp.freshnessDelta}, Form +${camp.formDelta}, Chemie +${camp.cohesionDelta}.${injuredPlayerName ? ` Leichte Verletzung bei ${injuredPlayerName}.` : ''}`,
+          clubId,
+        },
+        ...state.logbook,
+      ],
+    },
+  };
+}
 
 export const TRAINING_LOAD_IMPACT: Record<TrainingFocus, { freshness: number; attrBoost: string; injuryFactor: number }> = {
   Dribbling: { freshness: -4, attrBoost: 'DRI', injuryFactor: 1.0 },
@@ -28,6 +177,22 @@ function getSafeImpact(focus: string): { freshness: number; attrBoost: string; i
   return TRAINING_LOAD_IMPACT[focus as TrainingFocus] ?? TRAINING_LOAD_IMPACT.Frei;
 }
 
+export function ensureThreeSlotDay(sched: DayTrainingSchedule | undefined, fallbackFocus: TrainingFocus = 'Frei'): DayTrainingSchedule {
+  if (!sched || sched.length === 0) {
+    return [
+      { slot: 'Vormittag', timeLabel: '09:30–11:30', hours: 2, focus: fallbackFocus },
+      { slot: 'Nachmittag', timeLabel: '14:30–16:30', hours: 2, focus: fallbackFocus },
+      { slot: 'Abend', timeLabel: '18:30–20:00', hours: 1.5, focus: 'Frei' },
+    ];
+  }
+  const hasEvening = sched.some((b) => b.slot === 'Abend');
+  if (hasEvening) return sched;
+  return [
+    ...sched,
+    { slot: 'Abend', timeLabel: '18:30–20:00', hours: 1.5, focus: 'Frei' },
+  ];
+}
+
 export function buildTimetableFromPlan(plan: WeeklyTrainingPlan): WeeklyTrainingTimetable {
   const out = {} as WeeklyTrainingTimetable;
   for (const day of TRAINING_DAYS) {
@@ -35,8 +200,9 @@ export function buildTimetableFromPlan(plan: WeeklyTrainingPlan): WeeklyTraining
     const focus = (TRAINING_LOAD_IMPACT[raw] ? raw : 'Frei') as TrainingFocus;
     const afternoon: TrainingFocus = focus === 'Frei' ? 'Frei' : focus === 'Athletik' || focus === 'Pressing' ? 'Passen' : 'Standards';
     const sched: DayTrainingSchedule = [
-      { slot: 'Vormittag', timeLabel: '10:00–12:00', hours: 2, focus },
-      { slot: 'Nachmittag', timeLabel: '15:00–17:00', hours: 2, focus: afternoon },
+      { slot: 'Vormittag', timeLabel: '09:30–11:30', hours: 2, focus },
+      { slot: 'Nachmittag', timeLabel: '14:30–16:30', hours: 2, focus: afternoon },
+      { slot: 'Abend', timeLabel: '18:30–20:00', hours: 1.5, focus: 'Frei' },
     ];
     out[day] = sched;
   }
@@ -46,14 +212,9 @@ export function buildTimetableFromPlan(plan: WeeklyTrainingPlan): WeeklyTraining
 export function syncPlanFromTimetable(timetable: WeeklyTrainingTimetable): WeeklyTrainingPlan {
   const plan = {} as WeeklyTrainingPlan;
   for (const day of TRAINING_DAYS) {
-    const [am, pm] = timetable[day];
-    if (am.focus === 'Frei' && pm.focus === 'Frei') {
-      plan[day] = 'Frei';
-    } else if (am.focus === 'Frei') {
-      plan[day] = pm.focus;
-    } else {
-      plan[day] = am.focus;
-    }
+    const blocks = timetable[day] ?? [];
+    const active = blocks.find((b) => b.focus !== 'Frei');
+    plan[day] = active ? active.focus : 'Frei';
   }
   return plan;
 }
@@ -100,13 +261,22 @@ export function evaluateWeeklyTrainingPlan(
 
   for (const day of TRAINING_DAYS) {
     const tt = club.trainingTimetable?.[day];
-    if (tt) {
-      const amImp = getSafeImpact(tt[0].focus);
-      const pmImp = getSafeImpact(tt[1].focus);
-      const dayDelta = (amImp.freshness + pmImp.freshness) * 0.55;
+    if (tt && tt.length > 0) {
+      let sum = 0;
+      let intenseBlocks = 0;
+      let allFree = true;
+      for (const b of tt) {
+        const imp = getSafeImpact(b.focus);
+        sum += imp.freshness * (b.slot === 'Abend' ? 0.85 : 1);
+        if (b.focus !== 'Frei') {
+          allFree = false;
+          if (imp.freshness <= -6) intenseBlocks++;
+        }
+      }
+      const dayDelta = (sum / Math.max(2, tt.length)) * 1.1;
       rawFreshnessDelta += dayDelta;
-      if (dayDelta <= -6.5) highIntensityDays++;
-      if (tt[0].focus === 'Frei' && tt[1].focus === 'Frei') freeDays++;
+      if (dayDelta <= -6.5 || intenseBlocks >= 2) highIntensityDays++;
+      if (allFree) freeDays++;
     } else {
       const focus = club.trainingPlan[day];
       const impact = getSafeImpact(focus);
@@ -250,9 +420,10 @@ export function applyWeeklyTraining(state: GameState, clubId: string): GameState
     for (const day of TRAINING_DAYS) {
       if (report.blockedDays.includes(day)) {
         weeklyDelta += TRAINING_LOAD_IMPACT.Frei.freshness * 0.45;
-      } else if (club.trainingTimetable?.[day]) {
-        const [am, pm] = club.trainingTimetable[day];
-        weeklyDelta += ((getSafeImpact(am.focus).freshness + getSafeImpact(pm.focus).freshness) * 0.5) * 0.45;
+      } else if (club.trainingTimetable?.[day]?.length) {
+        const blocks = club.trainingTimetable[day];
+        const avgImp = blocks.reduce((acc, b) => acc + getSafeImpact(b.focus).freshness, 0) / blocks.length;
+        weeklyDelta += avgImp * 0.45;
       } else {
         weeklyDelta += getSafeImpact(club.trainingPlan[day]).freshness * 0.45;
       }
@@ -288,6 +459,10 @@ export function applyWeeklyTraining(state: GameState, clubId: string): GameState
       }
     }
 
+    const trainerComm = trainer?.attributes?.kommunikation ?? 50;
+    const acclimDecay = trainerComm >= 72 ? 2 : 1;
+    const nextAcclimation = Math.max(0, (p.acclimationWeeksRemaining ?? 0) - acclimDecay);
+
     players[pid] = {
       ...p,
       attributes: attrs,
@@ -296,6 +471,7 @@ export function applyWeeklyTraining(state: GameState, clubId: string): GameState
       recentInjuryProneUntilMatchday: injuryProneUntil,
       injuryDaysRemaining: injuryDays,
       suspensionMatches: suspension,
+      acclimationWeeksRemaining: nextAcclimation,
       form: Math.max(40, Math.min(95, Math.round(p.form + (nextRand() - 0.48) * 3))),
     };
   }

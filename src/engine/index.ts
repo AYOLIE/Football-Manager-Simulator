@@ -10,4 +10,7 @@ export * from './youthAndReserve';
 export * from './dressingRoomAndMedia';
 export * from './financeAndSponsors';
 export * from './historyCoefficientsAwards';
+export * from './pressEngine';
+export * from './staffEngine';
+export * from './inboxEngine';
 export * from './career';

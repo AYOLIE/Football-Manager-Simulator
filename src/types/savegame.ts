@@ -14,20 +14,29 @@ import type {
   TrophyEntry,
 } from './career';
 import type {
+  AllTimeClubRow,
+  AttendanceFanState,
   ClubFinanceState,
   ClubHistoryRecords,
   ClubPartnership,
   CupRoundSummary,
+  DisciplineCase,
   DressingRoomState,
   HallOfFameEntry,
+  InboxMessage,
+  MatchPkContext,
   MediaScandalEvent,
+  MerchandisingState,
   ProactiveCareerOffer,
   ReserveTeamState,
   RivalryEntry,
+  ScoutingRegionIntel,
   SeasonAwardSummary,
   SponsorState,
+  TrainingCampState,
   TransferRumor,
   UefaCountryCoefficient,
+  WishlistProfile,
   YouthAcademyState,
 } from './features';
 
@@ -89,18 +98,30 @@ export interface GameState {
   careerOffers: ProactiveCareerOffer[];
   seasonAwards: SeasonAwardSummary[];
   hallOfFame: HallOfFameEntry[];
+  merchandising?: MerchandisingState;
+  trainingCamps?: TrainingCampState;
+  attendance?: AttendanceFanState;
+  activeDisciplineCase?: DisciplineCase | null;
+  scoutingNetwork?: ScoutingRegionIntel[];
+  allTimeTable?: AllTimeClubRow[];
+  inbox?: InboxMessage[];
+  wishlistProfile?: WishlistProfile;
+  lastMatchContextForPk?: MatchPkContext | null;
 }
 
 export type NavigationTab =
   | 'dashboard'
+  | 'postfach'
   | 'kader'
   | 'taktik'
   | 'nachwuchs'
   | 'training'
   | 'transfers'
+  | 'vereine'
   | 'finanzen'
   | 'staff'
   | 'tabellen'
+  | 'rekorde'
   | 'kalender'
   | 'liveticker'
   | 'trophaeen'

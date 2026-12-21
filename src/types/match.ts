@@ -5,6 +5,7 @@ export type MatchSpeed = '1x' | '2x' | '5x' | 'Sofort';
 export type MatchEventType =
   | 'KICKOFF'
   | 'GOAL'
+  | 'OWN_GOAL'
   | 'ASSIST'
   | 'OFFSIDE'
   | 'YELLOW_CARD'

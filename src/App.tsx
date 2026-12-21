@@ -16,6 +16,9 @@ import { CalendarPage } from './pages/CalendarPage';
 import { LiveTickerPage } from './pages/LiveTickerPage';
 import { TrophyRoomPage } from './pages/TrophyRoomPage';
 import { LogbookPage } from './pages/LogbookPage';
+import { AllClubsPage } from './pages/AllClubsPage';
+import { InboxPage } from './pages/InboxPage';
+import { RecordsAllTimePage } from './pages/RecordsAllTimePage';
 
 const AppContent: React.FC = () => {
   const { gameState, activeTab, toast } = useGame();
@@ -33,6 +36,8 @@ const AppContent: React.FC = () => {
     switch (activeTab) {
       case 'dashboard':
         return <DashboardPage />;
+      case 'postfach':
+        return <InboxPage />;
       case 'kader':
         return <SquadPage />;
       case 'taktik':
@@ -43,12 +48,16 @@ const AppContent: React.FC = () => {
         return <TrainingPage />;
       case 'transfers':
         return <TransfersPage />;
+      case 'vereine':
+        return <AllClubsPage />;
       case 'finanzen':
         return <FinanceSponsorsPage />;
       case 'staff':
         return <StaffPage />;
       case 'tabellen':
         return <TablesStatsPage />;
+      case 'rekorde':
+        return <RecordsAllTimePage />;
       case 'kalender':
         return <CalendarPage />;
       case 'liveticker':

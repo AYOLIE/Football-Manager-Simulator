@@ -25,15 +25,24 @@ import { ALL_CLUB_SEEDS, LEAGUE_SEEDS, type ClubSeed } from './clubsSeed';
 import { autoPickLineup } from '../engine/tactics';
 import { computeMatchdayDate } from '../engine/competition';
 import { buildAllSeasonTournaments } from '../engine/tournaments';
-import { buildTimetableFromPlan } from '../engine/training';
+import { buildTimetableFromPlan, ensureThreeSlotDay } from '../engine/training';
 import { createInitialReserveTeam, createInitialYouthAcademy } from '../engine/youthAndReserve';
-import { createInitialFinances, createInitialSponsors } from '../engine/financeAndSponsors';
+import {
+  createInitialAttendanceState,
+  createInitialFinances,
+  createInitialMerchandising,
+  createInitialSponsors,
+} from '../engine/financeAndSponsors';
 import { computeDressingRoom } from '../engine/dressingRoomAndMedia';
 import {
+  createInitialAllTimeTable,
   createInitialClubRecords,
   createInitialRivalries,
   createInitialUefaCoefficients,
 } from '../engine/historyCoefficientsAwards';
+import { computeRoleSpecificAttributes } from '../engine/staffEngine';
+import { createInitialScoutingNetwork } from '../engine/scouting';
+import { createDefaultWishlistProfile, createInitialInbox } from '../engine/inboxEngine';
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -524,6 +533,7 @@ export function generateWorld(options: GenerateWorldOptions): GameState {
               ? attributes.kommunikation
               : attributes.taktik,
       attributes,
+      roleAttributes: computeRoleSpecificAttributes(role, attributes, skill),
       salary: Math.round((tier === 1 ? 380000 : tier === 2 ? 120000 : tier === 3 ? 58000 : 28000) * (skill / 60) / 1000) * 1000,
       contractUntil: seasonStartYear + 1 + Math.floor(rng() * 3),
       specialty: pick(rng, ROLE_SPECIALTIES[role]),
@@ -593,8 +603,8 @@ export function generateWorld(options: GenerateWorldOptions): GameState {
         freshness: 84 + Math.floor(rng() * 14),
         morale: 68 + Math.floor(rng() * 20),
         matchRust: 0,
-        transferListed: !isOwnStartClub && rng() < 0.2,
-        loanListed: !isOwnStartClub && age <= 23 && rng() < 0.22,
+        transferListed: !isOwnStartClub && (overall >= 79 ? rng() < 0.007 : rng() < 0.055),
+        loanListed: !isOwnStartClub && age <= 22 && rng() < 0.06,
         injuryDaysRemaining: 0,
         suspensionMatches: 0,
         seasonStats: {
@@ -677,6 +687,7 @@ export function generateWorld(options: GenerateWorldOptions): GameState {
         lineup: {},
         bench: [],
         captainId: null,
+        viceCaptainId: null,
       },
       philosophy: 'Keine Vorgabe',
       trainingPlan: { ...DEFAULT_TRAINING_PLAN },
@@ -684,7 +695,68 @@ export function generateWorld(options: GenerateWorldOptions): GameState {
     };
 
     club.tactics = autoPickLineup(club, players, '4-2-3-1');
+    const sortedLeaders = rosterIds
+      .map((id) => players[id])
+      .filter(Boolean)
+      .sort((a, b) => b.attributes.overall + b.age * 1.1 - (a.attributes.overall + a.age * 1.1));
+    club.tactics.captainId = sortedLeaders[0]?.id ?? null;
+    club.tactics.viceCaptainId = sortedLeaders[1]?.id ?? null;
     clubs[club.id] = club;
+  }
+
+  // Generate 24 Free Agent Players (ablösefrei für Bosman & Berater-Angebote)
+  const faPositions: PlayerPosition[] = ['TW', 'IV', 'LV', 'RV', 'ZDM', 'ZM', 'ZOM', 'LM', 'RM', 'LF', 'RF', 'ST'];
+  for (let i = 0; i < 24; i++) {
+    const id = `p-fa-${i + 1}`;
+    const pos = faPositions[i % faPositions.length];
+    const natCode = pickPlayerCountry(rng, 'DE', i < 14 ? 4 : i < 20 ? 3 : 2);
+    const culture = COUNTRIES_MAP[natCode]?.nameCulture ?? 'DE';
+    const age = 20 + Math.floor(rng() * 12);
+    const overall = i < 14 ? 50 + Math.floor(rng() * 10) : i < 20 ? 58 + Math.floor(rng() * 8) : 64 + Math.floor(rng() * 8);
+    const potential = clamp(overall + (age <= 23 ? 8 : 2), overall, 85);
+    const attrs = generateAttributes(rng, pos, overall);
+    players[id] = {
+      id,
+      firstName: pick(rng, FIRST_NAMES[culture]),
+      lastName: pick(rng, LAST_NAMES[culture]),
+      age,
+      nationalityCode: natCode,
+      clubId: null,
+      primaryPosition: pos,
+      positions: getSecondaryPositions(pos),
+      attributes: attrs,
+      potential,
+      isWonderkid: false,
+      marketValue: estimateMarketValue(overall, age, potential),
+      salary: estimateYearlySalary(overall, i < 14 ? 4 : i < 20 ? 3 : 2, 'DE'),
+      contractUntil: seasonStartYear,
+      transferListed: true,
+      loanListed: false,
+      form: 60 + Math.floor(rng() * 15),
+      freshness: 88,
+      morale: 70,
+      matchRust: 12,
+      injuryDaysRemaining: 0,
+      suspensionMatches: 0,
+      seasonStats: {
+        appearances: 0,
+        goals: 0,
+        assists: 0,
+        cleanSheets: 0,
+        yellowCards: 0,
+        yellowRedCards: 0,
+        redCards: 0,
+        minutesPlayed: 0,
+      },
+      scoutingByClub: {
+        [startClubSeed.id]: {
+          status: 'UNSCOUTED',
+          progress: 0,
+          assignedScoutId: null,
+          estimatedRanges: buildInitialFogRanges(rng, attrs),
+        },
+      },
+    };
   }
 
   // Generate Free Agent Staff Market (10 per role = 90 free agents)
@@ -767,7 +839,7 @@ export function generateWorld(options: GenerateWorldOptions): GameState {
   const safeNat = COUNTRIES_MAP[options.managerNationality] ? options.managerNationality : 'DE';
 
   const baseState: GameState = {
-    version: '2.0.0',
+    version: '0.4.0',
     saveId,
     saveName: options.saveName?.trim() || `${safeManagerName} – ${startClub.shortName}`,
     createdAt: nowIso,
@@ -866,6 +938,15 @@ export function generateWorld(options: GenerateWorldOptions): GameState {
     careerOffers: [],
     seasonAwards: [],
     hallOfFame: [],
+    merchandising: createInitialMerchandising(startClub),
+    trainingCamps: { history: [] },
+    attendance: createInitialAttendanceState(startClub),
+    activeDisciplineCase: null,
+    scoutingNetwork: createInitialScoutingNetwork(),
+    allTimeTable: createInitialAllTimeTable(clubs),
+    inbox: [],
+    wishlistProfile: createDefaultWishlistProfile(),
+    lastMatchContextForPk: null,
     logbook: [
       {
         id: `log-start-${seasonStartYear}`,
@@ -880,6 +961,7 @@ export function generateWorld(options: GenerateWorldOptions): GameState {
   };
 
   baseState.dressingRoom = computeDressingRoom(startClub, baseState, 76);
+  baseState.inbox = createInitialInbox(baseState);
   return baseState;
 }
 
@@ -889,8 +971,39 @@ export function ensureSaveCompatibility(raw: GameState): GameState {
   const fallbackDate =
     raw.leagues[club.leagueId]?.fixtures.find((f) => f.matchday === raw.currentMatchday)?.date ??
     raw.currentDate;
+
+  const updatedClubs = { ...raw.clubs };
+  const c = updatedClubs[club.id];
+  if (c) {
+    const tt = c.trainingTimetable ?? buildTimetableFromPlan(c.trainingPlan);
+    updatedClubs[club.id] = {
+      ...c,
+      trainingTimetable: {
+        Mo: ensureThreeSlotDay(tt.Mo, c.trainingPlan.Mo),
+        Di: ensureThreeSlotDay(tt.Di, c.trainingPlan.Di),
+        Mi: ensureThreeSlotDay(tt.Mi, c.trainingPlan.Mi),
+        Do: ensureThreeSlotDay(tt.Do, c.trainingPlan.Do),
+        Fr: ensureThreeSlotDay(tt.Fr, c.trainingPlan.Fr),
+      },
+    };
+  }
+
+  const updatedStaff = { ...raw.staff };
+  for (const sid of Object.keys(updatedStaff)) {
+    const s = updatedStaff[sid];
+    if (s && !s.roleAttributes) {
+      updatedStaff[sid] = {
+        ...s,
+        roleAttributes: computeRoleSpecificAttributes(s.role, s.attributes, s.skill),
+      };
+    }
+  }
+
   const base: GameState = {
     ...raw,
+    version: '0.4.0',
+    clubs: updatedClubs,
+    staff: updatedStaff,
     currentDate: raw.currentDate || fallbackDate,
     trophies: raw.trophies ?? [],
     incomingTransferOffers: raw.incomingTransferOffers ?? [],
@@ -910,9 +1023,21 @@ export function ensureSaveCompatibility(raw: GameState): GameState {
     careerOffers: raw.careerOffers ?? [],
     seasonAwards: raw.seasonAwards ?? [],
     hallOfFame: raw.hallOfFame ?? [],
+    merchandising: raw.merchandising ?? createInitialMerchandising(club),
+    trainingCamps: raw.trainingCamps ?? { history: [] },
+    attendance: raw.attendance ?? createInitialAttendanceState(club),
+    activeDisciplineCase: raw.activeDisciplineCase ?? null,
+    scoutingNetwork: raw.scoutingNetwork ?? createInitialScoutingNetwork(),
+    allTimeTable: raw.allTimeTable ?? createInitialAllTimeTable(raw.clubs),
+    wishlistProfile: raw.wishlistProfile ?? createDefaultWishlistProfile(),
+    inbox: raw.inbox ?? [],
+    lastMatchContextForPk: raw.lastMatchContextForPk ?? null,
   };
   if (base.dressingRoom.leaderIds.length === 0) {
-    base.dressingRoom = computeDressingRoom(club, base, base.dressingRoom.cohesion);
+    base.dressingRoom = computeDressingRoom(updatedClubs[club.id], base, base.dressingRoom.cohesion);
+  }
+  if (!base.inbox || base.inbox.length === 0) {
+    base.inbox = createInitialInbox(base);
   }
   return base;
 }

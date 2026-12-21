@@ -1,5 +1,5 @@
 import React from 'react';
-import { Activity, AlertTriangle, CheckCircle2, Clock, HeartPulse, ShieldAlert } from 'lucide-react';
+import { Activity, AlertTriangle, CheckCircle2, Clock, HeartPulse, ShieldAlert, Tent } from 'lucide-react';
 import {
   ALL_TRAINING_FOCUSES,
   TRAINING_DAYS,
@@ -10,30 +10,39 @@ import {
 } from '../types';
 import { useGame } from '../store/gameStore';
 import {
+  AVAILABLE_TRAINING_CAMPS,
+  bookTrainingCamp,
   buildTimetableFromPlan,
+  ensureThreeSlotDay,
   evaluateWeeklyTrainingPlan,
   getWeeklyTrainingHours,
   syncPlanFromTimetable,
   TRAINING_LOAD_IMPACT,
 } from '../engine';
-import { PositionPill } from '../components/Shared';
+import { PositionPill, formatEuro } from '../components/Shared';
 
 export const TrainingPage: React.FC = () => {
-  const { gameState, updateState } = useGame();
+  const { gameState, updateState, showToast } = useGame();
   if (!gameState || !gameState.manager.currentClubId) return null;
   const club = gameState.clubs[gameState.manager.currentClubId];
-  const timetable: WeeklyTrainingTimetable =
-    club.trainingTimetable ?? buildTimetableFromPlan(club.trainingPlan);
+  const baseTimetable = club.trainingTimetable ?? buildTimetableFromPlan(club.trainingPlan);
+  const timetable: WeeklyTrainingTimetable = {
+    Mo: ensureThreeSlotDay(baseTimetable.Mo, club.trainingPlan.Mo),
+    Di: ensureThreeSlotDay(baseTimetable.Di, club.trainingPlan.Di),
+    Mi: ensureThreeSlotDay(baseTimetable.Mi, club.trainingPlan.Mi),
+    Do: ensureThreeSlotDay(baseTimetable.Do, club.trainingPlan.Do),
+    Fr: ensureThreeSlotDay(baseTimetable.Fr, club.trainingPlan.Fr),
+  };
   const report = evaluateWeeklyTrainingPlan(club, gameState.players, gameState.staff);
   const weeklyHours = getWeeklyTrainingHours(timetable);
 
-  const setBlockFocus = (day: TrainingDay, slotIdx: 0 | 1, focus: TrainingFocus) => {
+  const setBlockFocus = (day: TrainingDay, slotIdx: number, focus: TrainingFocus) => {
     updateState((prev) => {
       const c = prev.clubs[club.id];
-      const baseTt = c.trainingTimetable ?? buildTimetableFromPlan(c.trainingPlan);
-      const daySched: DayTrainingSchedule = [{ ...baseTt[day][0] }, { ...baseTt[day][1] }];
+      const rawTt = c.trainingTimetable ?? buildTimetableFromPlan(c.trainingPlan);
+      const daySched: DayTrainingSchedule = ensureThreeSlotDay(rawTt[day], c.trainingPlan[day]).map((b) => ({ ...b }));
       daySched[slotIdx] = { ...daySched[slotIdx], focus };
-      const nextTt: WeeklyTrainingTimetable = { ...baseTt, [day]: daySched };
+      const nextTt: WeeklyTrainingTimetable = { ...rawTt, [day]: daySched };
       return {
         ...prev,
         clubs: {
@@ -47,12 +56,9 @@ export const TrainingPage: React.FC = () => {
   const setFullDayFree = (day: TrainingDay) => {
     updateState((prev) => {
       const c = prev.clubs[club.id];
-      const baseTt = c.trainingTimetable ?? buildTimetableFromPlan(c.trainingPlan);
-      const daySched: DayTrainingSchedule = [
-        { ...baseTt[day][0], focus: 'Frei' },
-        { ...baseTt[day][1], focus: 'Frei' },
-      ];
-      const nextTt: WeeklyTrainingTimetable = { ...baseTt, [day]: daySched };
+      const rawTt = c.trainingTimetable ?? buildTimetableFromPlan(c.trainingPlan);
+      const daySched: DayTrainingSchedule = ensureThreeSlotDay(rawTt[day], c.trainingPlan[day]).map((b) => ({ ...b, focus: 'Frei' }));
+      const nextTt: WeeklyTrainingTimetable = { ...rawTt, [day]: daySched };
       return {
         ...prev,
         clubs: {
@@ -82,15 +88,18 @@ export const TrainingPage: React.FC = () => {
     .map((id) => gameState.players[id])
     .filter((p) => p && (p.injuryDaysRemaining > 0 || (p.matchRust ?? 0) >= 20));
 
+  const inSummer = gameState.currentMatchday >= 1 && gameState.currentMatchday <= 4;
+  const inWinter = gameState.currentMatchday >= 17 && gameState.currentMatchday <= 20;
+
   return (
     <div className="max-w-6xl mx-auto space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold text-zinc-100 flex items-center gap-2">
-            <Activity className="w-4 h-4 text-zinc-400" /> Wochen-Stundenplan (Mo–Fr) & Reha
+            <Activity className="w-4 h-4 text-zinc-400" /> Wochen-Stundenplan (Mo–Fr) & Trainingslager
           </h2>
           <p className="text-xs text-zinc-500">
-            Plane Stundenblöcke oder setze Tage auf <strong>Frei</strong>. Physio & Teamarzt überwachen Energie & Fitness.
+            Vormittag, Nachmittag & <strong>Abendtraining</strong> planbar. Setze Blöcke oder ganze Tage auf <strong>Frei</strong>.
           </p>
         </div>
         <div className="flex items-center gap-2.5 text-xs">
@@ -141,24 +150,22 @@ export const TrainingPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Mon-Fri Timetable */}
+      {/* Mon-Fri 3-Slot Timetable (Vormittag, Nachmittag, Abend) */}
       <div className="bg-[#12151a] border border-zinc-800 rounded-xl overflow-hidden">
         <div className="grid grid-cols-1 md:grid-cols-5 divide-y md:divide-y-0 md:divide-x divide-zinc-800">
           {TRAINING_DAYS.map((day) => {
             const blocks = timetable[day];
-            const isFullFree = blocks[0].focus === 'Frei' && blocks[1].focus === 'Frei';
-            const dayHours =
-              (blocks[0].focus !== 'Frei' ? blocks[0].hours : 0) +
-              (blocks[1].focus !== 'Frei' ? blocks[1].hours : 0);
+            const isFullFree = blocks.every((b) => b.focus === 'Frei');
+            const dayHours = blocks.reduce((sum, b) => sum + (b.focus !== 'Frei' ? b.hours : 0), 0);
             const blocked = report.blockedDays.includes(day);
 
             return (
-              <div key={day} className={`p-3 flex flex-col gap-2.5 ${blocked ? 'bg-rose-950/20' : ''}`}>
+              <div key={day} className={`p-3 flex flex-col gap-2 ${blocked ? 'bg-rose-950/20' : ''}`}>
                 <div className="flex items-center justify-between border-b border-zinc-800 pb-2">
                   <div>
                     <div className="text-sm font-semibold text-zinc-100">{day}</div>
                     <div className="text-[10px] text-zinc-500">
-                      {isFullFree ? 'Frei' : `${dayHours}h`}
+                      {isFullFree ? 'Frei' : `${dayHours} h`}
                     </div>
                   </div>
                   <button
@@ -173,27 +180,31 @@ export const TrainingPage: React.FC = () => {
                   </button>
                 </div>
 
-                {([0, 1] as const).map((idx) => {
-                  const block = blocks[idx];
+                {blocks.map((block, idx) => {
                   const impact = TRAINING_LOAD_IMPACT[block.focus] ?? TRAINING_LOAD_IMPACT.Frei;
                   const isFree = block.focus === 'Frei';
+                  const isEvening = block.slot === 'Abend';
                   return (
                     <div
                       key={block.slot}
-                      className={`rounded-lg border p-2.5 space-y-2 ${
+                      className={`rounded-lg border p-2 space-y-1.5 ${
                         isFree
-                          ? 'bg-emerald-950/25 border-emerald-800/60'
-                          : 'bg-[#0b0d10] border-zinc-800'
+                          ? 'bg-emerald-950/20 border-emerald-800/50'
+                          : isEvening
+                            ? 'bg-indigo-950/25 border-indigo-800/60'
+                            : 'bg-[#0b0d10] border-zinc-800'
                       }`}
                     >
                       <div className="flex items-center justify-between text-[10px]">
-                        <span className="font-semibold text-zinc-300">{block.slot}</span>
+                        <span className={`font-semibold ${isEvening ? 'text-indigo-300' : 'text-zinc-300'}`}>
+                          {block.slot}
+                        </span>
                         <span className="text-zinc-500 font-mono">{block.timeLabel}</span>
                       </div>
                       <select
                         value={block.focus}
                         onChange={(e) => setBlockFocus(day, idx, e.target.value as TrainingFocus)}
-                        className="w-full px-2 py-1 rounded bg-[#12151a] border border-zinc-700 text-xs text-zinc-100"
+                        className="w-full px-1.5 py-1 rounded bg-[#12151a] border border-zinc-700 text-[11px] text-zinc-100"
                       >
                         {ALL_TRAINING_FOCUSES.map((f) => (
                           <option key={f} value={f}>
@@ -210,6 +221,62 @@ export const TrainingPage: React.FC = () => {
                     </div>
                   );
                 })}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Trainingslager (Sommer & Winter) */}
+      <div className="bg-[#12151a] border border-zinc-800 rounded-xl p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
+            <Tent className="w-4 h-4 text-emerald-400" /> Trainingslager (Sommer ST 1–4 / Winter ST 17–20)
+          </div>
+          <span className="text-[11px] text-zinc-500">
+            Aktuell: {inSummer ? 'Sommerfenster offen' : inWinter ? 'Winterfenster offen' : 'Außerhalb des Fensters'}
+          </span>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+          {AVAILABLE_TRAINING_CAMPS.map((camp) => {
+            const windowOpen = camp.window === 'SOMMER' ? inSummer : inWinter;
+            const alreadyDone =
+              camp.window === 'SOMMER'
+                ? gameState.trainingCamps?.lastSummerSeason === gameState.seasonStartYear
+                : gameState.trainingCamps?.lastWinterSeason === gameState.seasonStartYear;
+            return (
+              <div key={camp.id} className="rounded-lg bg-[#0b0d10] border border-zinc-800 p-3 flex flex-col justify-between gap-2.5">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700 text-zinc-300">
+                      {camp.window}
+                    </span>
+                    <span className="text-[10px] text-amber-300">Risiko {camp.injuryRiskPercent}%</span>
+                  </div>
+                  <div className="font-semibold text-zinc-100">{camp.name}</div>
+                  <div className="text-[11px] text-zinc-500">{camp.location} • {formatEuro(camp.cost)}</div>
+                  <p className="text-[11px] text-zinc-400 leading-snug">{camp.summary}</p>
+                  <div className="text-[10px] text-emerald-400">
+                    +{camp.freshnessDelta} Fit. • +{camp.formDelta} Form • +{camp.cohesionDelta} Chemie
+                  </div>
+                </div>
+                <button
+                  disabled={!windowOpen || alreadyDone}
+                  onClick={() => {
+                    const res = bookTrainingCamp(gameState, camp.id);
+                    if (res.error) return showToast(res.error, 'error');
+                    updateState(() => res.state, false);
+                    showToast(
+                      res.injuredPlayerName
+                        ? `Trainingslager absolviert (Blessur: ${res.injuredPlayerName}).`
+                        : `Trainingslager ${camp.name} erfolgreich abgeschlossen!`,
+                      res.injuredPlayerName ? 'info' : 'success'
+                    );
+                  }}
+                  className="w-full py-1.5 rounded bg-emerald-700 hover:bg-emerald-600 disabled:opacity-40 text-white text-[11px] font-medium"
+                >
+                  {alreadyDone ? 'Bereits absolviert' : windowOpen ? 'Camp buchen' : 'Nicht verfügbar'}
+                </button>
               </div>
             );
           })}
@@ -249,29 +316,6 @@ export const TrainingPage: React.FC = () => {
             ))}
           </div>
         )}
-      </div>
-
-      {/* Fitness overview */}
-      <div className="bg-[#12151a] border border-zinc-800 rounded-xl p-4">
-        <h3 className="text-xs font-semibold text-zinc-200 mb-3">Fitness & Energie (niedrigste zuerst)</h3>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-          {club.rosterIds
-            .map((id) => gameState.players[id])
-            .filter(Boolean)
-            .sort((a, b) => a.freshness - b.freshness)
-            .slice(0, 9)
-            .map((p) => (
-              <div key={p.id} className="bg-[#0b0d10] border border-zinc-800 rounded-lg p-2.5 flex items-center justify-between text-xs">
-                <div className="flex items-center gap-2 min-w-0">
-                  <PositionPill position={p.primaryPosition} size="xs" />
-                  <span className="font-medium text-zinc-200 truncate">{p.firstName} {p.lastName}</span>
-                </div>
-                <span className={`font-semibold shrink-0 ${p.freshness < 55 ? 'text-rose-400' : p.freshness < 72 ? 'text-amber-300' : 'text-emerald-400'}`}>
-                  {p.freshness}%
-                </span>
-              </div>
-            ))}
-        </div>
       </div>
     </div>
   );

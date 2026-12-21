@@ -44,6 +44,26 @@ export interface JobOffer {
   message: string;
 }
 
+export type PressPkPhase = 'PRE_MATCH' | 'POST_MATCH' | 'INTRO';
+export type PressPkLength = 'KURZ' | 'MITTEL' | 'LANG';
+export type PressTriggerTag =
+  | 'GENERAL'
+  | 'GOALS_3_PLUS'
+  | 'GOALS_10_PLUS'
+  | 'STOPPAGE_TIME_COMEBACK'
+  | 'TRANSFER_RECORD'
+  | 'OWN_GOAL'
+  | 'RED_CARD'
+  | 'WIN_STREAK'
+  | 'CRISIS';
+
+export interface PressConferenceQuestionItem {
+  id: string;
+  question: string;
+  triggerTag?: PressTriggerTag;
+  options: PressConferenceOption[];
+}
+
 export interface PressConferenceOption {
   id: string;
   label: string;
@@ -59,6 +79,13 @@ export interface PressConference {
   question: string;
   options: PressConferenceOption[];
   answered: boolean;
+  phase?: PressPkPhase;
+  optInPending?: boolean;
+  declined?: boolean;
+  lengthLabel?: PressPkLength;
+  questionsQueue?: PressConferenceQuestionItem[];
+  currentQuestionIndex?: number;
+  totalDeltas?: { morale: number; fans: number; board: number };
 }
 
 export type LogbookCategory =

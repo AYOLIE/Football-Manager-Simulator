@@ -24,4 +24,4 @@ node scripts/generate-icons.mjs
 ```
 
 ### Windows-Installer bauen (GitHub Actions)
-Push eines Tags (z. B. `v0.1.0`) oder manueller Start von `.github/workflows/build-windows.yml` erzeugt den NSIS-Installer unter `release/` und hängt die `.exe` bei Tags automatisch an das GitHub Release an.
+Push eines Tags (z. B. `v0.4.0`) oder manueller Start von `.github/workflows/build-windows.yml` erzeugt den NSIS-Installer unter `release/` und hängt die `.exe` bei Tags automatisch an das GitHub Release an.

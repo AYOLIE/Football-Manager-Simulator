@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, FastForward } from 'lucide-react';
 import { useGame } from '../store/gameStore';
 import { resolveSeasonPromotionAndRelegation } from '../engine';
+import { ClubBadge } from '../components/Shared';
 
 const MONTH_NAMES = [
   'Januar', 'Februar', 'März', 'April', 'Mai', 'Juni',
@@ -17,6 +18,8 @@ interface DayEvent {
   kind: 'MATCH' | 'CUP' | 'LOAN_RETURN' | 'CONTRACT_END' | 'DEADLINE_DAY';
   outcome?: 'WIN' | 'DRAW' | 'LOSS' | 'NEXT' | 'UPCOMING';
   score?: string;
+  opponentClubId?: string;
+  isHome?: boolean;
 }
 
 export const CalendarPage: React.FC = () => {
@@ -56,7 +59,8 @@ export const CalendarPage: React.FC = () => {
 
     for (const f of myFixtures) {
       const isHome = f.homeClubId === club.id;
-      const opp = gameState.clubs[isHome ? f.awayClubId : f.homeClubId];
+      const oppId = isHome ? f.awayClubId : f.homeClubId;
+      const opp = gameState.clubs[oppId];
       let outcome: DayEvent['outcome'] = 'UPCOMING';
       let score: string | undefined;
       if (f.played && f.homeScore !== null && f.awayScore !== null) {
@@ -70,11 +74,13 @@ export const CalendarPage: React.FC = () => {
       push({
         id: f.id,
         date: f.date,
-        label: `ST ${f.matchday}: ${isHome ? 'H' : 'A'} ${opp?.shortName ?? '?'}`,
-        sublabel: opp?.name,
+        label: opp?.shortName ?? '?',
+        sublabel: `ST ${f.matchday} • ${opp?.name ?? ''}`,
         kind: 'MATCH',
         outcome,
         score,
+        opponentClubId: oppId,
+        isHome,
       });
     }
 
@@ -85,7 +91,8 @@ export const CalendarPage: React.FC = () => {
         for (const f of r.fixtures) {
           if (f.homeClubId !== club.id && f.awayClubId !== club.id) continue;
           const isHome = f.homeClubId === club.id;
-          const opp = gameState.clubs[isHome ? f.awayClubId : f.homeClubId];
+          const oppId = isHome ? f.awayClubId : f.homeClubId;
+          const opp = gameState.clubs[oppId];
           let outcome: DayEvent['outcome'] = 'UPCOMING';
           let score: string | undefined;
           if (f.played && f.homeScore !== null && f.awayScore !== null) {
@@ -97,11 +104,13 @@ export const CalendarPage: React.FC = () => {
           push({
             id: f.id,
             date: f.date,
-            label: `${t.id === 'dfb-pokal' ? 'Pokal' : t.id.toUpperCase()}: ${opp?.shortName ?? '?'}`,
-            sublabel: `${r.name}${f.isLowerTierHomeRightApplied ? ' • Heimrecht' : ''}`,
+            label: `${t.id === 'dfb-pokal' ? 'Pokal' : t.id.toUpperCase()}`,
+            sublabel: `${r.name} • ${opp?.name ?? ''}${f.isLowerTierHomeRightApplied ? ' • Heimrecht' : ''}`,
             kind: 'CUP',
             outcome,
             score,
+            opponentClubId: oppId,
+            isHome,
           });
         }
       }
@@ -121,7 +130,7 @@ export const CalendarPage: React.FC = () => {
       kind: 'DEADLINE_DAY',
     });
 
-    // Alle Leih-Rückkehrer (eigene geliehene + an Farmteams/Klubs verliehene) & Vertragsenden
+    // Leih-Rückkehrer & Vertragsenden / Bosman
     for (const p of Object.values(gameState.players)) {
       const isMine = p.clubId === club.id;
       const isLoanedOutByMe = p.loanedFromClubId === club.id;
@@ -137,7 +146,7 @@ export const CalendarPage: React.FC = () => {
         push({
           id: `ctr-${p.id}`,
           date: `${gameState.seasonStartYear + 1}-06-30`,
-          label: `Vertragsende: ${p.lastName}`,
+          label: `Vertrag: ${p.lastName}`,
           kind: 'CONTRACT_END',
         });
       }
@@ -175,7 +184,7 @@ export const CalendarPage: React.FC = () => {
   const handleSeasonTransition = () => {
     const res = resolveSeasonPromotionAndRelegation(gameState);
     updateState(() => res.nextState, false);
-    showToast('Saisonwechsel mit Auf-/Abstieg, Awards & 5-Jahres-Wertung abgeschlossen.', 'success');
+    showToast('Saisonwechsel mit Auf-/Abstieg, Bosman-Wechseln, Awards & 5-Jahres-Wertung abgeschlossen.', 'success');
   };
 
   const getEventStyle = (ev: DayEvent) => {
@@ -203,32 +212,20 @@ export const CalendarPage: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
-          <button
-            onClick={jumpToCurrent}
-            className="px-2.5 py-1.5 rounded-lg border border-zinc-800 bg-[#12151a] hover:bg-zinc-800 text-[11px] text-zinc-300"
-          >
+          <button onClick={jumpToCurrent} className="px-2.5 py-1.5 rounded-lg border border-zinc-800 bg-[#12151a] hover:bg-zinc-800 text-[11px] text-zinc-300">
             Aktueller Monat
           </button>
-          <button
-            onClick={() => shiftMonth(-1)}
-            className="p-1.5 rounded-lg border border-zinc-800 bg-[#12151a] hover:bg-zinc-800 text-zinc-300"
-          >
+          <button onClick={() => shiftMonth(-1)} className="p-1.5 rounded-lg border border-zinc-800 bg-[#12151a] hover:bg-zinc-800 text-zinc-300">
             <ChevronLeft className="w-4 h-4" />
           </button>
           <div className="min-w-[130px] text-center text-xs font-semibold text-zinc-100">
             {MONTH_NAMES[viewMonth]} {viewYear}
           </div>
-          <button
-            onClick={() => shiftMonth(1)}
-            className="p-1.5 rounded-lg border border-zinc-800 bg-[#12151a] hover:bg-zinc-800 text-zinc-300"
-          >
+          <button onClick={() => shiftMonth(1)} className="p-1.5 rounded-lg border border-zinc-800 bg-[#12151a] hover:bg-zinc-800 text-zinc-300">
             <ChevronRight className="w-4 h-4" />
           </button>
           {allLeagueDone && (
-            <button
-              onClick={handleSeasonTransition}
-              className="ml-2 px-3.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold flex items-center gap-1.5"
-            >
+            <button onClick={handleSeasonTransition} className="ml-2 px-3.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold flex items-center gap-1.5">
               <FastForward className="w-3.5 h-3.5" /> Saisonwechsel
             </button>
           )}
@@ -251,7 +248,7 @@ export const CalendarPage: React.FC = () => {
             return (
               <div
                 key={idx}
-                className={`min-h-[92px] p-1.5 flex flex-col gap-1 ${
+                className={`min-h-[96px] p-1.5 flex flex-col gap-1 ${
                   cell.iso
                     ? isToday
                       ? 'bg-zinc-900/90 ring-1 ring-inset ring-zinc-400'
@@ -260,25 +257,38 @@ export const CalendarPage: React.FC = () => {
                 }`}
               >
                 {cell.dayNum !== null && (
-                  <div
-                    className={`text-[11px] px-1 ${
-                      isToday ? 'text-zinc-100 font-bold' : 'text-zinc-500'
-                    }`}
-                  >
+                  <div className={`text-[11px] px-1 ${isToday ? 'text-zinc-100 font-bold' : 'text-zinc-500'}`}>
                     {cell.dayNum}
                   </div>
                 )}
                 <div className="space-y-1">
-                  {evs.slice(0, 3).map((ev) => (
-                    <div
-                      key={ev.id}
-                      onClick={() => ev.outcome === 'NEXT' && startMatchdayLive()}
-                      title={`${ev.label}${ev.sublabel ? ` (${ev.sublabel})` : ''}${ev.score ? ` – ${ev.score}` : ''}`}
-                      className={`px-1.5 py-0.5 rounded border text-[10px] font-medium leading-tight truncate ${getEventStyle(ev)}`}
-                    >
-                      {ev.label} {ev.score ? `(${ev.score})` : ''}
-                    </div>
-                  ))}
+                  {evs.slice(0, 3).map((ev) => {
+                    const opp = ev.opponentClubId ? gameState.clubs[ev.opponentClubId] : null;
+                    return (
+                      <div
+                        key={ev.id}
+                        onClick={() => ev.outcome === 'NEXT' && startMatchdayLive()}
+                        title={`${ev.label}${ev.sublabel ? ` (${ev.sublabel})` : ''}${ev.score ? ` – ${ev.score}` : ''}`}
+                        className={`px-1.5 py-1 rounded border text-[10px] font-medium leading-tight flex items-center gap-1.5 ${getEventStyle(ev)}`}
+                      >
+                        {opp && (
+                          <ClubBadge
+                            shortName={opp.shortName}
+                            primaryColor={opp.primaryColor}
+                            secondaryColor={opp.secondaryColor}
+                            badgeUrl={opp.badgeUrl}
+                            size="sm"
+                          />
+                        )}
+                        <div className="min-w-0 flex-1 truncate">
+                          <div className="truncate">
+                            {opp ? `${ev.isHome ? 'H' : 'A'} ` : ''}{ev.label}
+                          </div>
+                          {ev.score && <div className="text-[9px] font-semibold opacity-95">{ev.score}</div>}
+                        </div>
+                      </div>
+                    );
+                  })}
                   {evs.length > 3 && (
                     <div className="text-[10px] text-zinc-500 px-1">+{evs.length - 3} weitere</div>
                   )}
@@ -289,24 +299,12 @@ export const CalendarPage: React.FC = () => {
         </div>
 
         <div className="px-4 py-2.5 bg-[#0b0d10] border-t border-zinc-800 flex flex-wrap gap-4 text-[11px] text-zinc-400">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm bg-emerald-700" /> Sieg
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm bg-[#795548]" /> Unentschieden
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm bg-rose-700" /> Niederlage
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm bg-zinc-100" /> Nächstes Spiel
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm bg-sky-900 border border-sky-700" /> Leih-Rückkehr
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm bg-rose-950 border border-rose-800" /> Deadline Day
-          </span>
+          <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-emerald-700" /> Sieg</span>
+          <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-[#795548]" /> Unentschieden</span>
+          <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-rose-700" /> Niederlage</span>
+          <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-zinc-100" /> Nächstes Spiel</span>
+          <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-sky-900 border border-sky-700" /> Leih-Rückkehr</span>
+          <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-rose-950 border border-rose-800" /> Deadline Day</span>
         </div>
       </div>
     </div>

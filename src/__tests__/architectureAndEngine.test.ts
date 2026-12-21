@@ -10,6 +10,7 @@ import {
 } from '../data/generator';
 import { ALL_CLUB_SEEDS } from '../data/clubsSeed';
 import { COUNTRIES_LIST } from '../data/countries';
+import { PRESS_QUESTIONS_POOL } from '../data/pressQuestions';
 import { applyImportPreview, parseImportPreview } from '../data/importer';
 import { ALL_STAFF_ROLES, ALL_TRAINING_FOCUSES, type GameState } from '../types';
 import {
@@ -17,26 +18,39 @@ import {
   acceptInvestorOffer,
   advanceTournamentNextRound,
   ALL_FORMATIONS,
+  answerDynamicPressConference,
   applyLiveIntervention,
+  AVAILABLE_TRAINING_CAMPS,
+  bookTrainingCamp,
   buildSeasonAwards,
   calculateScoutingCost,
   computeDressingRoom,
   computeMatchdayDate,
   counterIncomingOffer,
   createDfbPokalFixture,
+  createDynamicPressConference,
   createLiveMatchSession,
   createTrophyEntry,
   establishPartnership,
   evaluateBoardAndChecks,
+  evaluateHomeMatchAttendance,
   evaluateWeeklyFinancesAndDebt,
   generateIncomingAiOffers,
   generateWeatherForFixture,
   getAvailablePartnerClubs,
   getDisplayedPlayerCard,
+  getMaxCoSponsorsForClub,
+  getRoleSpecificStats,
   getTacticsImpactSummary,
+  getTeamDinnerCost,
+  holdTeamDinner,
+  inspectPartnershipEligibility,
+  isBosmanEligible,
   isDeadlineDayMatchday,
+  launchMerchDropOrCampaign,
   movePlayerToReserve,
   negotiateContractExtension,
+  openBosmanNegotiation,
   openTransferNegotiation,
   pickRefereeForFixture,
   promoteYouthProspect,
@@ -44,13 +58,22 @@ import {
   recordMatchForRivalryAndRecords,
   rejectIncomingOffer,
   renameTrophy,
+  replyToInboxMessage,
+  resolveDisciplineCase,
+  respondPressOptIn,
   sendPlayerToFarmteamLoan,
+  setClubCaptains,
+  setClubTicketPrice,
+  setMerchItemPrice,
   signSponsorDeal,
   simulateFixtureInstant,
   STANDARD_TROPHIES_CATALOG,
   stepLiveMatchMinute,
   submitAgentContractOffer,
   submitClubOffer,
+  terminatePlayerWithSeverance,
+  terminateStaffWithSeverance,
+  toggleMerchItem,
   toggleWatchlistPlayer,
   triggerManualDismissal,
   unlockReserveTeam,
@@ -711,5 +734,162 @@ describe('World-Generator, Seeds & Spiellogik', () => {
     const userLeague = world.leagues[world.clubs[startClubId].leagueId];
     const md1Date = userLeague.fixtures.find((f) => f.matchday === 1)?.date;
     expect(world.currentDate).toBe(md1Date);
+  });
+
+  it('v0.4.0: Version 0.4.0, 105+ PK-Fragen (je >= 5 Optionen), alle 8 Sonder-Trigger & Opt-In', () => {
+    const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf-8'));
+    expect(pkg.version).toBe('0.4.0');
+    expect(world.version).toBe('0.4.0');
+
+    expect(PRESS_QUESTIONS_POOL.length).toBeGreaterThanOrEqual(100);
+    const ids = new Set(PRESS_QUESTIONS_POOL.map((q) => q.id));
+    expect(ids.size).toBe(PRESS_QUESTIONS_POOL.length);
+    for (const q of PRESS_QUESTIONS_POOL) {
+      expect(q.options.length).toBeGreaterThanOrEqual(5);
+      expect(new Set(q.options.map((o) => o.quote)).size).toBe(q.options.length);
+    }
+
+    const requiredTriggers = [
+      'GOALS_3_PLUS',
+      'GOALS_10_PLUS',
+      'STOPPAGE_TIME_COMEBACK',
+      'TRANSFER_RECORD',
+      'OWN_GOAL',
+      'RED_CARD',
+      'WIN_STREAK',
+      'CRISIS',
+    ];
+    for (const trig of requiredTriggers) {
+      expect(PRESS_QUESTIONS_POOL.some((q) => q.triggerTag === trig)).toBe(true);
+    }
+
+    const pk = createDynamicPressConference(world, 'POST_MATCH', {
+      myGoals: 10,
+      oppGoals: 0,
+      opponentName: 'Test-Gegner',
+      score: '10:0',
+      hadOwnGoal: true,
+      hadRedCard: true,
+      hadStoppageComeback: false,
+      brokeTransferRecord: false,
+    });
+    expect(pk.optInPending).toBe(true);
+    expect(pk.questionsQueue!.some((q) => q.triggerTag === 'GOALS_10_PLUS')).toBe(true);
+
+    // Declining applies small fan & board penalty
+    const withPk = { ...world, activePressConference: pk };
+    const declined = respondPressOptIn(withPk, false);
+    expect(declined.activePressConference?.declined).toBe(true);
+    expect(declined.board.confidence).toBeLessThan(withPk.board.confidence);
+
+    // Accepting walks through multi-question queue
+    const joined = respondPressOptIn(withPk, true);
+    expect(joined.activePressConference?.optInPending).toBe(false);
+    const firstOpt = joined.activePressConference!.options[0].id;
+    const afterQ1 = answerDynamicPressConference(joined, firstOpt);
+    expect(afterQ1.activePressConference?.currentQuestionIndex).toBe(1);
+    expect(afterQ1.activePressConference?.answered).toBe(false);
+  });
+
+  it('v0.4.0: Abendtraining, Trainingslager, Kapitän, bezahlter Teamabend & rollenspezifische Staff-Stats', () => {
+    const club = world.clubs[startClubId];
+    expect(club.trainingTimetable?.Mo.some((b) => b.slot === 'Abend')).toBe(true);
+    expect(club.trainingPlan.Fr).toBe('Frei');
+
+    const physio = club.staffIds.map((id) => world.staff[id]).find((s) => s.role === 'Physio')!;
+    const physioStats = getRoleSpecificStats(physio);
+    expect(physioStats).toHaveLength(3);
+    expect(physioStats.some((st) => st.label.toLowerCase().includes('taktik'))).toBe(false);
+
+    const funded: GameState = {
+      ...world,
+      clubs: { ...world.clubs, [startClubId]: { ...club, transferBudget: 500000 } },
+    };
+    const campRes = bookTrainingCamp(funded, AVAILABLE_TRAINING_CAMPS[0].id);
+    expect(campRes.error).toBeUndefined();
+    expect(campRes.state.trainingCamps?.history).toHaveLength(1);
+
+    const p1 = club.rosterIds[0];
+    const p2 = club.rosterIds[1];
+    const captained = setClubCaptains(campRes.state, p2, p1);
+    expect(captained.clubs[startClubId].tactics.captainId).toBe(p2);
+    expect(captained.clubs[startClubId].tactics.viceCaptainId).toBe(p1);
+    expect(captained.dressingRoom.cliques).toEqual([]);
+
+    const dinnerCost = getTeamDinnerCost(club, 'STANDARD');
+    const dinner = holdTeamDinner(captained, 'STANDARD');
+    expect(dinner.error).toBeUndefined();
+    expect(dinner.state.clubs[startClubId].transferBudget).toBe(
+      captained.clubs[startClubId].transferBudget - dinnerCost
+    );
+  });
+
+  it('v0.4.0: Sponsoren, Merch, Zuschauer, Partner-Ablehnung, Transfer-Dichte, Bosman, Abfindung & Postfach', () => {
+    const club = world.clubs[startClubId];
+    expect(world.sponsors.mainSponsor).toBeDefined();
+    expect(getMaxCoSponsorsForClub(club)).toBe(2);
+
+    const merchRes = toggleMerchItem(world, 'merch-retro');
+    const priced = setMerchItemPrice(merchRes, 'merch-jersey', 80);
+    expect(priced.merchandising?.items.find((i) => i.id === 'merch-jersey')?.price).toBe(80);
+    const funded: GameState = {
+      ...priced,
+      clubs: { ...priced.clubs, [startClubId]: { ...club, transferBudget: 500000 } },
+    };
+    const drop = launchMerchDropOrCampaign(funded, 'merch-drop');
+    expect(drop.error).toBeUndefined();
+    expect((drop.revenue ?? 0)).toBeGreaterThan(0);
+
+    const att = evaluateHomeMatchAttendance(setClubTicketPrice(drop.state, 12), world.leagues['de-bl1'].clubIds[0]);
+    expect(att.attendance?.lastHomeAttendance).toBeGreaterThan(0);
+
+    // Big foreign club must reject Regionalliga partnership request
+    const topClubId = world.leagues['de-bl1'].clubIds[0];
+    const rejectEval = inspectPartnershipEligibility(world, topClubId);
+    expect(rejectEval.status).toBe('ABGELEHNT');
+
+    // Realistic transfer market density (< 12% of club players listed)
+    const clubPlayers = Object.values(world.players).filter((p) => p.clubId !== null);
+    const listedRatio = clubPlayers.filter((p) => p.transferListed).length / clubPlayers.length;
+    expect(listedRatio).toBeLessThan(0.12);
+
+    const freeAgents = Object.values(world.players).filter((p) => p.clubId === null);
+    expect(freeAgents.length).toBeGreaterThanOrEqual(20);
+    expect(isBosmanEligible(world, freeAgents[0])).toBe(true);
+    const bosNeg = openBosmanNegotiation(world, freeAgents[0].id);
+    expect(bosNeg.activeNegotiation?.stage).toBe('AGENT_CONTRACT');
+    expect(bosNeg.activeNegotiation?.clubTerms.upfrontFee).toBe(0);
+
+    // Severance termination (Player & Staff)
+    const plTerm = terminatePlayerWithSeverance(funded, club.rosterIds[0]);
+    expect(plTerm.error).toBeUndefined();
+    expect((plTerm.severance ?? 0)).toBeGreaterThan(0);
+    const stTerm = terminateStaffWithSeverance(funded, club.staffIds[0]);
+    expect(stTerm.error).toBeUndefined();
+    expect((stTerm.severance ?? 0)).toBeGreaterThan(0);
+
+    // Discipline case + Inbox reply + Ewige Tabelle
+    const withDisc: GameState = {
+      ...world,
+      activeDisciplineCase: {
+        id: 'disc-t1',
+        date: world.currentDate,
+        playerId: club.rosterIds[0],
+        severity: 'DOPING_VERSTOSS',
+        headline: 'Testfall',
+        description: 'Testbeschreibung',
+        resolved: false,
+      },
+    };
+    const reported = resolveDisciplineCase(withDisc, 'REPORT_OFFICIAL');
+    expect(reported.state.activeDisciplineCase?.resolved).toBe(true);
+    expect(reported.state.players[club.rosterIds[0]].suspensionMatches).toBeGreaterThanOrEqual(5);
+
+    expect((world.inbox ?? []).length).toBeGreaterThanOrEqual(2);
+    const replyMsg = world.inbox!.find((m) => m.options && m.options.length > 0)!;
+    const replied = replyToInboxMessage(world, replyMsg.id, replyMsg.options![0].id);
+    expect(replied.inbox?.find((m) => m.id === replyMsg.id)?.resolved).toBe(true);
+
+    expect((world.allTimeTable ?? []).length).toBeGreaterThan(0);
   });
 });

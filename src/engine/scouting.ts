@@ -8,8 +8,58 @@ import type {
   Player,
   PotentialAssessment,
   ScoutingIntel,
+  ScoutingRegion,
+  ScoutingRegionIntel,
   StaffMember,
 } from '../types';
+
+export const SCOUTING_REGIONS: readonly ScoutingRegion[] = [
+  'Deutschland',
+  'Westeuropa',
+  'Süd- & Osteuropa',
+  'Südamerika',
+  'Afrika',
+  'Asien & Welt',
+] as const;
+
+export function createInitialScoutingNetwork(): ScoutingRegionIntel[] {
+  return [
+    { region: 'Deutschland', knowledgeLevel: 48, assignedScoutId: null, weeklyBudget: 2500 },
+    { region: 'Westeuropa', knowledgeLevel: 18, assignedScoutId: null, weeklyBudget: 0 },
+    { region: 'Süd- & Osteuropa', knowledgeLevel: 12, assignedScoutId: null, weeklyBudget: 0 },
+    { region: 'Südamerika', knowledgeLevel: 6, assignedScoutId: null, weeklyBudget: 0 },
+    { region: 'Afrika', knowledgeLevel: 5, assignedScoutId: null, weeklyBudget: 0 },
+    { region: 'Asien & Welt', knowledgeLevel: 5, assignedScoutId: null, weeklyBudget: 0 },
+  ];
+}
+
+export function getCountryScoutingRegion(countryCode: string): ScoutingRegion {
+  if (countryCode === 'DE' || countryCode === 'AT' || countryCode === 'CH') return 'Deutschland';
+  if (['EN', 'SC', 'WA', 'FR', 'ES', 'PT', 'NL', 'BE', 'IT', 'DK', 'NO', 'SE'].includes(countryCode)) return 'Westeuropa';
+  if (['PL', 'HR', 'RS', 'CZ', 'TR', 'GR', 'UK', 'RO', 'HU', 'SK'].includes(countryCode)) return 'Süd- & Osteuropa';
+  if (['BR', 'AR', 'UY', 'CO', 'CL', 'EC', 'PE', 'PY'].includes(countryCode)) return 'Südamerika';
+  if (['CI', 'SN', 'NG', 'MA', 'GH', 'CM', 'EG', 'DZ', 'TN', 'ML'].includes(countryCode)) return 'Afrika';
+  return 'Asien & Welt';
+}
+
+export function assignScoutToRegion(
+  state: GameState,
+  region: ScoutingRegion,
+  scoutId: string | null,
+  weeklyBudget: number
+): GameState {
+  const network = state.scoutingNetwork ?? createInitialScoutingNetwork();
+  return {
+    ...state,
+    scoutingNetwork: network.map((r) =>
+      r.region === region
+        ? { ...r, assignedScoutId: scoutId, weeklyBudget: Math.max(0, Math.round(weeklyBudget / 500) * 500) }
+        : scoutId && r.assignedScoutId === scoutId
+          ? { ...r, assignedScoutId: null }
+          : r
+    ),
+  };
+}
 
 const ATTR_KEYS: readonly AttributeKey[] = [
   'overall',
@@ -202,6 +252,30 @@ export function advanceScoutingProgress(state: GameState): GameState {
   const clubId = state.manager.currentClubId;
   if (!clubId) return state;
 
+  // Regional scouting network progression
+  const network = (state.scoutingNetwork ?? createInitialScoutingNetwork()).map((r) => {
+    if (!r.assignedScoutId && r.weeklyBudget <= 0) return r;
+    const scout = r.assignedScoutId ? state.staff[r.assignedScoutId] : null;
+    const gain = Math.round(
+      (r.assignedScoutId ? 2.5 + ((scout?.skill ?? 50) - 40) * 0.06 : 0.8) +
+        Math.min(3.0, r.weeklyBudget / 5000)
+    );
+    return {
+      ...r,
+      knowledgeLevel: Math.min(100, r.knowledgeLevel + Math.max(1, gain)),
+    };
+  });
+
+  // Deduct weekly regional scouting budget
+  const totalWeeklyCost = network.reduce((s, r) => s + r.weeklyBudget, 0);
+  const clubs = { ...state.clubs };
+  if (totalWeeklyCost > 0 && clubs[clubId]) {
+    clubs[clubId] = {
+      ...clubs[clubId],
+      transferBudget: clubs[clubId].transferBudget - totalWeeklyCost,
+    };
+  }
+
   let changed = false;
   const players = { ...state.players };
 
@@ -211,7 +285,11 @@ export function advanceScoutingProgress(state: GameState): GameState {
     if (!intel || intel.status !== 'IN_PROGRESS') continue;
 
     const scout = intel.assignedScoutId ? state.staff[intel.assignedScoutId] : null;
-    const step = 28 + Math.round(((scout?.skill ?? 50) - 40) * 0.45);
+    const region = getCountryScoutingRegion(
+      (player.clubId && state.clubs[player.clubId]?.countryCode) || player.nationalityCode
+    );
+    const regionKnowledge = network.find((n) => n.region === region)?.knowledgeLevel ?? 10;
+    const step = 28 + Math.round(((scout?.skill ?? 50) - 40) * 0.45) + Math.round(regionKnowledge * 0.12);
     const nextProgress = Math.min(100, intel.progress + Math.max(18, step));
     const finished = nextProgress >= 100;
 
@@ -250,5 +328,10 @@ export function advanceScoutingProgress(state: GameState): GameState {
     changed = true;
   }
 
-  return changed ? { ...state, players } : state;
+  return {
+    ...state,
+    clubs,
+    scoutingNetwork: network,
+    players: changed ? players : state.players,
+  };
 }

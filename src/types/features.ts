@@ -39,12 +39,14 @@ export interface YouthProspect {
   firstName: string;
   lastName: string;
   age: number; // 15..19
-  team: 'U17' | 'U19';
+  team: 'U16' | 'U17' | 'U19';
   nationalityCode: string;
   position: PlayerPosition;
   overall: number;
   potential: number; // Versteckt – im UI nur qualitativ zeigen
   talentLabel: 'Solid' | 'Talentiert' | 'Top-Talent' | 'Goldenes Talent';
+  developmentTier?: 'Basis' | 'Förderkader' | 'Elite-Förderung';
+  prognosis?: string;
   form: number;
 }
 
@@ -55,6 +57,8 @@ export interface YouthAcademyState {
   isGoldenGeneration: boolean;
   goldenGenSeason?: string;
   scoutingFocus: 'Ausgewogen' | 'Defensiv' | 'Mittelfeld' | 'Offensiv';
+  academyLevel?: number; // 1..5 Förderintensität
+  weeklyFunding?: number;
   prospects: YouthProspect[];
 }
 
@@ -100,6 +104,7 @@ export interface DressingRoomState {
   troublemakerIds: string[];
   cliques: LockerClique[];
   lastActionMatchday?: number;
+  lastTeamDinnerMatchday?: number;
 }
 
 export interface MediaScandalOption {
@@ -155,8 +160,14 @@ export interface SponsorDeal {
   id: string;
   name: string;
   category: 'TRIKOT' | 'STADION' | 'AUSRUESTER';
+  tierType?: 'HAUPTSPONSOR' | 'CO_SPONSOR';
+  industry?: string;
   annualAmount: number;
   titleBonus: number;
+  durationYears?: 1 | 2 | 3;
+  promotionBonus?: number;
+  relegationPenaltyPercent?: number;
+  europeBonus?: number;
   contractUntilSeason: number;
 }
 
@@ -164,6 +175,9 @@ export interface SponsorState {
   shirt: SponsorDeal | null;
   stadium: SponsorDeal | null; // Nur Namens-/Bandenvermarktung, KEIN Stadion-Ausbau!
   kit: SponsorDeal | null;
+  mainSponsor?: SponsorDeal | null;
+  coSponsors?: SponsorDeal[];
+  maxCoSponsors?: number;
   availableOffers: SponsorDeal[];
 }
 
@@ -225,4 +239,139 @@ export interface HallOfFameEntry {
   title: string;
   subtitle: string;
   category: 'LEGENDE' | 'SAISON' | 'AWARD';
+}
+
+export interface MerchItem {
+  id: string;
+  name: string;
+  active: boolean;
+  price: number;
+  referencePrice: number;
+  minPrice: number;
+  maxPrice: number;
+  isDrop: boolean;
+  dropCooldownUntilMatchday?: number;
+  unitsSoldSeason: number;
+  revenueSeason: number;
+}
+
+export interface MerchandisingState {
+  brandAwareness: number; // 0..100
+  totalRevenueSeason: number;
+  lastWeeklyRevenue: number;
+  activeCampaignUntilMatchday: number;
+  items: MerchItem[];
+}
+
+export interface TrainingCampOption {
+  id: string;
+  name: string;
+  location: string;
+  window: 'SOMMER' | 'WINTER';
+  cost: number;
+  freshnessDelta: number;
+  formDelta: number;
+  cohesionDelta: number;
+  injuryRiskPercent: number;
+  summary: string;
+}
+
+export interface TrainingCampState {
+  activeCampName?: string;
+  lastSummerSeason?: number;
+  lastWinterSeason?: number;
+  history: Array<{
+    season: string;
+    window: 'SOMMER' | 'WINTER';
+    name: string;
+    cost: number;
+    effectSummary: string;
+  }>;
+}
+
+export interface AttendanceFanState {
+  ticketPrice: number;
+  avgAttendance: number;
+  lastHomeAttendance: number;
+  totalTicketRevenueSeason: number;
+  moodMode: 'CHOREO' | 'POSITIV' | 'NEUTRAL' | 'UNRUHE' | 'PROTEST';
+  lastHeadline: string;
+}
+
+export interface DisciplineCase {
+  id: string;
+  date: string;
+  playerId: string;
+  severity: 'DISZIPLIN' | 'SKANDAL' | 'DOPING_VERSTOSS';
+  headline: string;
+  description: string;
+  resolved: boolean;
+}
+
+export type ScoutingRegion =
+  | 'Deutschland'
+  | 'Westeuropa'
+  | 'Süd- & Osteuropa'
+  | 'Südamerika'
+  | 'Afrika'
+  | 'Asien & Welt';
+
+export interface ScoutingRegionIntel {
+  region: ScoutingRegion;
+  knowledgeLevel: number; // 0..100
+  assignedScoutId: string | null;
+  weeklyBudget: number;
+}
+
+export interface AllTimeClubRow {
+  clubId: string;
+  leagueTierSnapshot: number;
+  seasons: number;
+  played: number;
+  won: number;
+  drawn: number;
+  lost: number;
+  goalsFor: number;
+  goalsAgainst: number;
+  points: number;
+  titles: number;
+}
+
+export type InboxSenderType = 'VORSTAND' | 'PRESSE' | 'KAPITAEN_SPIELER' | 'BERATER';
+
+export interface InboxReplyOption {
+  id: string;
+  label: string;
+  effectHint?: string;
+}
+
+export interface InboxMessage {
+  id: string;
+  date: string;
+  senderType: InboxSenderType;
+  senderName: string;
+  subject: string;
+  body: string;
+  read: boolean;
+  resolved: boolean;
+  relatedPlayerId?: string;
+  agentOfferType?: 'FREE_AGENT' | 'UNHAPPY_STAR' | 'LOAN';
+  options?: InboxReplyOption[];
+}
+
+export interface WishlistProfile {
+  desiredPositions: PlayerPosition[];
+  maxAge: number;
+  focus: 'Soforthilfe' | 'Talente' | 'Ablösefrei';
+}
+
+export interface MatchPkContext {
+  myGoals: number;
+  oppGoals: number;
+  opponentName: string;
+  score: string;
+  hadOwnGoal: boolean;
+  hadRedCard: boolean;
+  hadStoppageComeback: boolean;
+  brokeTransferRecord: boolean;
 }

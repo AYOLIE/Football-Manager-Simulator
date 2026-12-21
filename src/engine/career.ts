@@ -13,8 +13,20 @@ import { advanceAiTransferMarket, generateIncomingAiOffers } from './transfers';
 import { autoPickLineup } from './tactics';
 import { advanceWeeklyYouthAndReserve } from './youthAndReserve';
 import { evaluateWeeklyFinancesAndDebt } from './financeAndSponsors';
-import { computeDressingRoom, maybeGenerateMediaEvent } from './dressingRoomAndMedia';
-import { generateProactiveCareerOffers, recordMatchForRivalryAndRecords } from './historyCoefficientsAwards';
+import {
+  computeDressingRoom,
+  maybeGenerateDisciplineCase,
+  maybeGenerateMediaEvent,
+} from './dressingRoomAndMedia';
+import {
+  generateProactiveCareerOffers,
+  recordMatchForRivalryAndRecords,
+  updateAllTimeTableFromFixtures,
+} from './historyCoefficientsAwards';
+import { evaluateHomeMatchAttendance } from './financeAndSponsors';
+import { answerDynamicPressConference, createDynamicPressConference } from './pressEngine';
+import { generateWeeklyInboxMessages } from './inboxEngine';
+import type { MatchPkContext } from '../types';
 
 function formatSeasonLabel(year: number): string {
   return `${year}/${String((year + 1) % 100).padStart(2, '0')}`;
@@ -282,76 +294,11 @@ export function acceptGermanJobOffer(state: GameState, offerId: string): GameSta
 }
 
 export function generatePressConference(state: GameState): PressConference {
-  const club = state.manager.currentClubId ? state.clubs[state.manager.currentClubId] : null;
-  const questions = [
-    {
-      occasion: `Nach Spieltag ${state.currentMatchday}`,
-      question: `Die Fans von ${club?.name ?? 'Ihrem Team'} diskutieren über die aktuelle Ausrichtung. Wie bewerten Sie die Leistung?`,
-      options: [
-        { id: 'p1', label: 'Team loben', quote: 'Die Mannschaft hat Charakter gezeigt – genau diese Mentalität brauchen wir!', moraleDelta: 6, fanDelta: 5, boardDelta: 2 },
-        { id: 'p2', label: 'Kritisch mahnen', quote: 'In den entscheidenden Zweikämpfen müssen wir klar zulegen.', moraleDelta: -2, fanDelta: 1, boardDelta: 4 },
-        { id: 'p3', label: 'Fans pushen', quote: 'Ohne unsere Kurve geht es nicht – gemeinsam drehen wir jedes Spiel!', moraleDelta: 3, fanDelta: 8, boardDelta: 1 },
-        { id: 'p4', label: 'Ruhig bleiben', quote: 'Wir arbeiten intern weiter akribisch am System und bleiben gelassen.', moraleDelta: 1, fanDelta: 0, boardDelta: 5 },
-      ],
-    },
-    {
-      occasion: 'Transfermarkt & Kader',
-      question: 'Werden wir in dieser Phase noch Verstärkungen oder Scouting-Überraschungen sehen?',
-      options: [
-        { id: 't1', label: 'Vertrauen in Kader', quote: 'Wir haben großes Vertrauen in unsere aktuellen Jungs!', moraleDelta: 7, fanDelta: 3, boardDelta: 3 },
-        { id: 't2', label: 'Markt sondieren', quote: 'Unsere Scouts halten die Augen offen – wir schlagen nur bei Sinn zu.', moraleDelta: 0, fanDelta: 4, boardDelta: 4 },
-        { id: 't3', label: 'Talente fordern', quote: 'Junge hungrige Spieler sollen sich im Training aufdrängen.', moraleDelta: 3, fanDelta: 4, boardDelta: 2 },
-        { id: 't4', label: 'Druck auf Vorstand', quote: 'Wenn wir oben mitspielen wollen, brauchen wir gezielte Mittel.', moraleDelta: -1, fanDelta: 6, boardDelta: -4 },
-      ],
-    },
-  ];
-  const chosen = questions[state.currentMatchday % questions.length];
-  return {
-    id: `pk-md-${state.currentMatchday}-${Date.now()}`,
-    occasion: chosen.occasion,
-    question: chosen.question,
-    options: chosen.options,
-    answered: false,
-  };
+  return createDynamicPressConference(state, 'POST_MATCH', state.lastMatchContextForPk ?? undefined);
 }
 
 export function answerPressConference(state: GameState, optionId: string): GameState {
-  const pk = state.activePressConference;
-  if (!pk || pk.answered) return state;
-  const opt = pk.options.find((o) => o.id === optionId);
-  if (!opt) return state;
-
-  const clubId = state.manager.currentClubId;
-  const clubs = { ...state.clubs };
-  const players = { ...state.players };
-
-  if (clubId && clubs[clubId]) {
-    const club = clubs[clubId];
-    clubs[clubId] = {
-      ...club,
-      fanApproval: Math.max(5, Math.min(100, club.fanApproval + opt.fanDelta)),
-    };
-    for (const pid of club.rosterIds) {
-      const p = players[pid];
-      if (!p) continue;
-      players[pid] = {
-        ...p,
-        morale: Math.max(20, Math.min(100, p.morale + opt.moraleDelta)),
-      };
-    }
-  }
-
-  return {
-    ...state,
-    clubs,
-    players,
-    board: {
-      ...state.board,
-      confidence: Math.max(0, Math.min(100, state.board.confidence + opt.boardDelta)),
-    },
-    activePressConference: { ...pk, answered: true },
-    updatedAt: new Date().toISOString(),
-  };
+  return answerDynamicPressConference(state, optionId);
 }
 
 export function nominateNationalSquad(
@@ -407,6 +354,9 @@ export function advanceMatchdayOrchestrator(
   let userOpponentId: string | undefined;
   let userMyGoals = 0;
   let userOppGoals = 0;
+  let userWasHome = false;
+  let userSessionForPk: LiveMatchSession | undefined;
+  const playedThisMdFixtures: typeof state.leagues[string]['fixtures'] = [];
 
   for (const leagueId of Object.keys(state.leagues)) {
     const league = state.leagues[leagueId];
@@ -424,9 +374,12 @@ export function advanceMatchdayOrchestrator(
           homeScore: completedUserSession.homeScore,
           awayScore: completedUserSession.awayScore,
         };
+        playedThisMdFixtures.push(fixtures[i]);
         state = applyMatchStatsToPlayers(state, completedUserSession);
         if (userClubId && (f.homeClubId === userClubId || f.awayClubId === userClubId)) {
           const isHome = f.homeClubId === userClubId;
+          userWasHome = isHome;
+          userSessionForPk = completedUserSession;
           const myGoals = isHome ? completedUserSession.homeScore : completedUserSession.awayScore;
           const oppGoals = isHome ? completedUserSession.awayScore : completedUserSession.homeScore;
           userResult = {
@@ -446,8 +399,11 @@ export function advanceMatchdayOrchestrator(
           homeScore: sim.homeScore,
           awayScore: sim.awayScore,
         };
+        playedThisMdFixtures.push(fixtures[i]);
         if (userClubId && (f.homeClubId === userClubId || f.awayClubId === userClubId)) {
           const isHome = f.homeClubId === userClubId;
+          userWasHome = isHome;
+          userSessionForPk = sim;
           const myGoals = isHome ? sim.homeScore : sim.awayScore;
           const oppGoals = isHome ? sim.awayScore : sim.homeScore;
           userResult = {
@@ -472,10 +428,39 @@ export function advanceMatchdayOrchestrator(
     }
   }
 
-  // Rivalry & club history records update
+  // Rivalry, attendance & Ewige Tabelle update
+  if (state.allTimeTable) {
+    state.allTimeTable = updateAllTimeTableFromFixtures(state.allTimeTable, playedThisMdFixtures, state.clubs);
+  }
   if (userClubId && userOpponentId) {
     state = recordMatchForRivalryAndRecords(state, userOpponentId, userMyGoals, userOppGoals, false);
+    if (userWasHome) {
+      state = evaluateHomeMatchAttendance(state, userOpponentId);
+    }
   }
+
+  // Build dynamic post-match PK context
+  const hadOwnGoal = Boolean(userSessionForPk?.events.some((e) => e.type === 'OWN_GOAL'));
+  const hadRedCard = Boolean(
+    userSessionForPk?.events.some((e) => e.type === 'RED_CARD' || e.type === 'YELLOW_RED_CARD')
+  );
+  const hadStoppageComeback = Boolean(
+    userSessionForPk?.events.some(
+      (e) => e.minute >= 88 && (e.type === 'GOAL' || e.type === 'OWN_GOAL') && userMyGoals >= userOppGoals
+    )
+  );
+  const pkContext: MatchPkContext | undefined = userOpponentId
+    ? {
+        myGoals: userMyGoals,
+        oppGoals: userOppGoals,
+        opponentName: state.clubs[userOpponentId]?.name ?? 'Gegner',
+        score: `${userMyGoals}:${userOppGoals}`,
+        hadOwnGoal,
+        hadRedCard,
+        hadStoppageComeback,
+        brokeTransferRecord: Boolean(state.lastMatchContextForPk?.brokeTransferRecord),
+      }
+    : undefined;
 
   // Training, Youth/U23, Finance & Sponsors, Scouting progression
   if (userClubId) {
@@ -520,8 +505,11 @@ export function advanceMatchdayOrchestrator(
       : undefined;
   state.currentDate = userLeagueDate ?? addDays(state.currentDate, 7);
   state.activeLiveMatch = null;
-  state.activePressConference = generatePressConference(state);
+  state.lastMatchContextForPk = pkContext ?? null;
+  state.activePressConference = createDynamicPressConference(state, 'POST_MATCH', pkContext);
   state.activeMediaEvent = maybeGenerateMediaEvent(state);
+  state.activeDisciplineCase = maybeGenerateDisciplineCase(state);
+  state.inbox = generateWeeklyInboxMessages(state);
   state.careerOffers = generateProactiveCareerOffers(state);
   state.updatedAt = new Date().toISOString();
 

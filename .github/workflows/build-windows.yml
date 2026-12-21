@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Optionales GitHub-Release-Tag (z. B. v0.1.0), um die EXE anzuhängen'
+        description: 'Optionales GitHub-Release-Tag (z. B. v0.4.0), um die EXE anzuhängen'
         required: false
         type: string
 

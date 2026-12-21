@@ -688,6 +688,45 @@ export function resolveSeasonPromotionAndRelegation(state: GameState): {
     };
   }
 
+  // Execute Bosman pre-contracts for next season
+  for (const pid of Object.keys(players)) {
+    const p = players[pid];
+    if (!p?.preContract) continue;
+    const targetId = p.preContract.targetClubId;
+    const targetClub = clubs[targetId];
+    if (!targetClub) continue;
+    if (p.clubId && clubs[p.clubId]) {
+      clubs[p.clubId] = {
+        ...clubs[p.clubId],
+        rosterIds: clubs[p.clubId].rosterIds.filter((id) => id !== pid),
+      };
+    }
+    clubs[targetId] = {
+      ...targetClub,
+      rosterIds: [...targetClub.rosterIds, pid],
+    };
+    players[pid] = {
+      ...p,
+      clubId: targetId,
+      salary: p.preContract.salaryYearly,
+      contractUntil: nextSeasonStart + p.preContract.contractYears,
+      preContract: undefined,
+      transferListed: false,
+      loanListed: false,
+    };
+    summaryLines.push(`Bosman-Wechsel: ${p.firstName} ${p.lastName} -> ${targetClub.shortName}`);
+  }
+
+  // Increment Ewige Tabelle seasons & titles
+  const nextAllTime = (state.allTimeTable ?? []).map((row) => {
+    const isBl1Champ = leagues['de-bl1']?.table[0]?.clubId === row.clubId;
+    return {
+      ...row,
+      seasons: row.seasons + 1,
+      titles: row.titles + (isBl1Champ ? 1 : 0),
+    };
+  });
+
   // Fresh Youth Academy Intake (with chance of Goldene Generation)
   const userClubNow = manager.currentClubId ? clubs[manager.currentClubId] : null;
   const youthStaffSkill = userClubNow
@@ -733,6 +772,8 @@ export function resolveSeasonPromotionAndRelegation(state: GameState): {
     clubs,
     players,
     trophies,
+    allTimeTable: nextAllTime,
+    lastMatchContextForPk: null,
     uefaCoefficients: uefaRes.coefficients,
     seasonAwards,
     hallOfFame,

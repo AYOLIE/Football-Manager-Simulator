@@ -75,16 +75,17 @@ export function generateYouthProspectsForSeason(
           : POS_LIST;
 
   const prospects: YouthProspect[] = [];
-  for (let i = 0; i < 8; i++) {
-    const team: 'U17' | 'U19' = i < 4 ? 'U17' : 'U19';
+  for (let i = 0; i < 9; i++) {
+    const team: YouthProspect['team'] = i < 3 ? 'U16' : i < 6 ? 'U17' : 'U19';
     const pos =
       i % 2 === 0
         ? focusPosPool[Math.floor(nextRand(s) * focusPosPool.length)]
         : POS_LIST[Math.floor(nextRand(s) * POS_LIST.length)];
     const goldenBoost = isGoldenGeneration && i < 3 ? 8 : 0;
+    const teamOvrDelta = team === 'U19' ? 4 : team === 'U17' ? 1 : -2;
     const ovr = Math.max(
-      40,
-      Math.min(72, Math.round(baseOvr + (team === 'U19' ? 4 : 0) + (jugendSkill - 50) * 0.12 + (nextRand(s) - 0.45) * 8 + goldenBoost * 0.4))
+      38,
+      Math.min(72, Math.round(baseOvr + teamOvrDelta + (jugendSkill - 50) * 0.12 + (nextRand(s) - 0.45) * 8 + goldenBoost * 0.4))
     );
     const pot = Math.max(
       ovr + 5,
@@ -98,6 +99,14 @@ export function generateYouthProspectsForSeason(
           : pot >= 70
             ? 'Talentiert'
             : 'Solid';
+    const prognosis =
+      talentLabel === 'Goldenes Talent'
+        ? 'Ausnahmetalent mit Bundesliga-Perspektive'
+        : talentLabel === 'Top-Talent'
+          ? 'Gute Chance auf Stammplatz-Entwicklung'
+          : talentLabel === 'Talentiert'
+            ? 'Solider Kaderspieler bei gezielter Förderung'
+            : 'Perspektive eher für Reserve / untere Ligen';
     const natRoll = nextRand(s);
     const nationalityCode =
       natRoll < 0.72 ? 'DE' : natRoll < 0.86 ? 'TR' : natRoll < 0.93 ? 'AT' : 'NL';
@@ -106,13 +115,15 @@ export function generateYouthProspectsForSeason(
       id: `yp-${seasonStartYear}-${club.id}-${i + 1}`,
       firstName: YOUTH_FIRST[Math.floor(nextRand(s) * YOUTH_FIRST.length)],
       lastName: YOUTH_LAST[Math.floor(nextRand(s) * YOUTH_LAST.length)],
-      age: team === 'U17' ? 15 + Math.floor(nextRand(s) * 2) : 17 + Math.floor(nextRand(s) * 2),
+      age: team === 'U16' ? 15 : team === 'U17' ? 16 : 17 + Math.floor(nextRand(s) * 2),
       team,
       nationalityCode,
       position: pos,
       overall: ovr,
       potential: pot,
       talentLabel,
+      developmentTier: talentLabel === 'Goldenes Talent' ? 'Elite-Förderung' : talentLabel === 'Top-Talent' ? 'Förderkader' : 'Basis',
+      prognosis,
       form: 62 + Math.floor(nextRand(s) * 20),
     });
   }
@@ -135,6 +146,8 @@ export function createInitialYouthAcademy(
     isGoldenGeneration,
     goldenGenSeason: isGoldenGeneration ? seasonLabel : undefined,
     scoutingFocus: 'Ausgewogen',
+    academyLevel: club.tier === 1 ? 4 : club.tier === 2 ? 3 : club.tier === 3 ? 2 : 1,
+    weeklyFunding: club.tier === 1 ? 45000 : club.tier === 2 ? 18000 : club.tier === 3 ? 8000 : 3000,
     prospects: generateYouthProspectsForSeason(
       club,
       seasonStartYear,
@@ -142,6 +155,43 @@ export function createInitialYouthAcademy(
       'Ausgewogen',
       isGoldenGeneration
     ),
+  };
+}
+
+export function setYouthProspectTier(
+  state: GameState,
+  prospectId: string,
+  tier: 'Basis' | 'Förderkader' | 'Elite-Förderung'
+): GameState {
+  return {
+    ...state,
+    youthAcademy: {
+      ...state.youthAcademy,
+      prospects: state.youthAcademy.prospects.map((p) => (p.id === prospectId ? { ...p, developmentTier: tier } : p)),
+    },
+  };
+}
+
+export function upgradeYouthAcademyLevel(state: GameState): { state: GameState; error?: string } {
+  const clubId = state.manager.currentClubId;
+  if (!clubId) return { state, error: 'Kein Verein aktiv.' };
+  const club = state.clubs[clubId];
+  const current = state.youthAcademy.academyLevel ?? 1;
+  if (current >= 5) return { state, error: 'Akademie hat bereits Stufe 5 (Maximum).' };
+  const cost = current * 180000;
+  if (club.transferBudget < cost) {
+    return { state, error: `Ausbau auf Stufe ${current + 1} kostet ${cost.toLocaleString('de-DE')} €.` };
+  }
+  return {
+    state: {
+      ...state,
+      clubs: { ...state.clubs, [clubId]: { ...club, transferBudget: club.transferBudget - cost } },
+      youthAcademy: {
+        ...state.youthAcademy,
+        academyLevel: current + 1,
+        weeklyFunding: (state.youthAcademy.weeklyFunding ?? 3000) + 4000,
+      },
+    },
   };
 }
 
@@ -354,6 +404,66 @@ export function releaseYouthProspect(state: GameState, prospectId: string): Game
   };
 }
 
+export interface PartnershipEvaluation {
+  status: 'ZUSAGE_MOEGLICH' | 'VERHANDLUNG_NOETIG' | 'ABGELEHNT';
+  requiredFee: number;
+  reason: string;
+}
+
+export function inspectPartnershipEligibility(
+  state: GameState,
+  partnerClubId: string,
+  offeredFee?: number
+): PartnershipEvaluation {
+  const userClubId = state.manager.currentClubId;
+  if (!userClubId) return { status: 'ABGELEHNT', requiredFee: 0, reason: 'Kein Verein aktiv.' };
+  const userClub = state.clubs[userClubId];
+  const partner = state.clubs[partnerClubId];
+  if (!partner) return { status: 'ABGELEHNT', requiredFee: 0, reason: 'Partnerverein nicht gefunden.' };
+  if (partner.id === userClub.id) return { status: 'ABGELEHNT', requiredFee: 0, reason: 'Eigener Verein nicht möglich.' };
+
+  const isForeign = partner.countryCode !== 'DE';
+  const baseFee = isForeign ? 75000 : 35000;
+
+  if (partner.reputation > userClub.reputation + 14) {
+    return {
+      status: 'ABGELEHNT',
+      requiredFee: baseFee,
+      reason: `${partner.name} hält den sportlichen Abstand für zu groß (Reputation ${partner.reputation} vs. ${userClub.reputation}).`,
+    };
+  }
+  if (!isForeign && partner.tier < userClub.tier - 1) {
+    return {
+      status: 'ABGELEHNT',
+      requiredFee: baseFee,
+      reason: `${partner.name} spielt deutlich höher als ${userClub.shortName} und lehnt eine Farmteam-Rolle ab.`,
+    };
+  }
+  if (isForeign && userClub.reputation < 43 && state.manager.reputation < 32) {
+    return {
+      status: 'ABGELEHNT',
+      requiredFee: baseFee,
+      reason: `Für Auslands-Kooperationen wird mindestens Vereins-Reputation 43 oder Manager-Reputation 32 benötigt.`,
+    };
+  }
+  const requiredFee = isForeign
+    ? Math.max(baseFee, Math.round((partner.reputation * 1600) / 5000) * 5000)
+    : baseFee;
+
+  if (offeredFee !== undefined && offeredFee < requiredFee) {
+    return {
+      status: 'VERHANDLUNG_NOETIG',
+      requiredFee,
+      reason: `${partner.name} fordert mindestens ${requiredFee.toLocaleString('de-DE')} €/Jahr Kooperationsgebühr.`,
+    };
+  }
+  return {
+    status: 'ZUSAGE_MOEGLICH',
+    requiredFee,
+    reason: `Voraussetzungen erfüllt (${requiredFee.toLocaleString('de-DE')} €/Jahr).`,
+  };
+}
+
 export function getAvailablePartnerClubs(state: GameState): Club[] {
   const userClubId = state.manager.currentClubId;
   if (!userClubId) return [];
@@ -361,15 +471,20 @@ export function getAvailablePartnerClubs(state: GameState): Club[] {
   const existingIds = new Set(state.partnerships.map((p) => p.partnerClubId));
   return Object.values(state.clubs)
     .filter((c) => c.id !== userClubId && !existingIds.has(c.id))
-    .filter((c) => (c.countryCode === 'DE' && c.tier >= Math.min(4, userClub.tier)) || (c.countryCode !== 'DE' && c.reputation <= userClub.reputation + 15))
-    .sort((a, b) => Math.abs(a.reputation - (userClub.reputation - 5)) - Math.abs(b.reputation - (userClub.reputation - 5)))
+    .sort((a, b) => {
+      const ea = inspectPartnershipEligibility(state, a.id).status === 'ZUSAGE_MOEGLICH' ? 0 : 1;
+      const eb = inspectPartnershipEligibility(state, b.id).status === 'ZUSAGE_MOEGLICH' ? 0 : 1;
+      if (ea !== eb) return ea - eb;
+      return Math.abs(a.reputation - (userClub.reputation - 5)) - Math.abs(b.reputation - (userClub.reputation - 5));
+    })
     .slice(0, 12);
 }
 
 export function establishPartnership(
   state: GameState,
-  partnerClubId: string
-): { state: GameState; error?: string } {
+  partnerClubId: string,
+  offeredFee?: number
+): { state: GameState; error?: string; requiredFee?: number } {
   const userClubId = state.manager.currentClubId;
   if (!userClubId) return { state, error: 'Kein Verein aktiv.' };
   const userClub = state.clubs[userClubId];
@@ -381,8 +496,14 @@ export function establishPartnership(
   if (state.partnerships.some((p) => p.partnerClubId === partnerClubId)) {
     return { state, error: 'Kooperation besteht bereits.' };
   }
+
+  const evalRes = inspectPartnershipEligibility(state, partnerClubId, offeredFee);
+  if (evalRes.status !== 'ZUSAGE_MOEGLICH') {
+    return { state, error: evalRes.reason, requiredFee: evalRes.requiredFee };
+  }
+
   const type: ClubPartnership['type'] = partner.countryCode === 'DE' ? 'FARMTEAM_INLAND' : 'KOOPERATION_AUSLAND';
-  const annualFee = type === 'KOOPERATION_AUSLAND' ? 75000 : 35000;
+  const annualFee = offeredFee ?? evalRes.requiredFee;
   if (userClub.transferBudget < annualFee) {
     return { state, error: `Kooperationsgebühr beträgt ${annualFee.toLocaleString('de-DE')} €.` };
   }

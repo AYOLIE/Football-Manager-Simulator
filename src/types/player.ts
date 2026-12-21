@@ -88,6 +88,14 @@ export interface Player {
   rehabIntensity?: 'Konservativ' | 'Standard' | 'Forciert';
   recentInjuryProneUntilMatchday?: number;
   guaranteedStarter?: boolean;
+  acclimationWeeksRemaining?: number;
+  acclimationNote?: string;
+  preContract?: {
+    targetClubId: string;
+    salaryYearly: number;
+    contractYears: number;
+    signedDate: string;
+  };
   form: number;
   freshness: number;
   morale: number;

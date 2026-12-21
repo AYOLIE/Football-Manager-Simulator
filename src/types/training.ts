@@ -25,14 +25,16 @@ export const ALL_TRAINING_FOCUSES: readonly TrainingFocus[] = [
 
 export type WeeklyTrainingPlan = Record<TrainingDay, TrainingFocus>;
 
+export type TrainingSlotName = 'Vormittag' | 'Nachmittag' | 'Abend';
+
 export interface TrainingSessionBlock {
-  slot: 'Vormittag' | 'Nachmittag';
+  slot: TrainingSlotName;
   timeLabel: string;
   hours: number;
   focus: TrainingFocus;
 }
 
-export type DayTrainingSchedule = [TrainingSessionBlock, TrainingSessionBlock];
+export type DayTrainingSchedule = TrainingSessionBlock[];
 
 export type WeeklyTrainingTimetable = Record<TrainingDay, DayTrainingSchedule>;
 

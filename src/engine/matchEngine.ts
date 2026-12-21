@@ -128,9 +128,10 @@ export function calculateLineupMatchRatings(
     const assignedSlotPos = slotByPlayerId.get(pid) ?? p.primaryPosition;
     const fit = positionFitFactor(p, assignedSlotPos);
     const rustPenalty = Math.min(0.07, ((p.matchRust ?? 0) / 100) * 0.07);
+    const acclimPenalty = (p.acclimationWeeksRemaining ?? 0) > 0 ? Math.min(0.035, (p.acclimationWeeksRemaining ?? 0) * 0.005) : 0;
     const readiness =
       (0.86 + (p.freshness - 60) / 360 + (p.morale - 65) / 500 + (p.form - 65) / 480) *
-      (1 - rustPenalty);
+      (1 - rustPenalty - acclimPenalty);
     const eff = p.attributes.overall * fit * clamp(readiness, 0.7, 1.12);
     allVals.push(eff);
     shotVals.push(p.attributes.shooting * fit);
@@ -287,7 +288,15 @@ export function stepLiveMatchMinute(
 
   const refMod = getRefereeModifiers(session.referee);
   const weatherMod = getWeatherModifiers(session.weather);
-  const hAdv = options?.isNeutralVenue ? 0 : 1.8 + refMod.homeAdvantageDelta * 0.5;
+  const fanMoodBoost =
+    !options?.isNeutralVenue && state.manager.currentClubId === session.homeClubId && state.attendance
+      ? state.attendance.moodMode === 'CHOREO'
+        ? 0.7
+        : state.attendance.moodMode === 'PROTEST'
+          ? -0.6
+          : 0
+      : 0;
+  const hAdv = options?.isNeutralVenue ? 0 : 1.8 + refMod.homeAdvantageDelta * 0.5 + fanMoodBoost;
   let homeAtk = homeRating.attack + homeDailyForm + hAdv;
   let homeMid = homeRating.midfield + homeDailyForm + hAdv * 0.7 + weatherMod.shortPassMod * 0.4;
   let homeDef = homeRating.defense + homeDailyForm + hAdv * 0.7;
@@ -392,15 +401,28 @@ export function stepLiveMatchMinute(
         awayShots++;
       }
 
-      events.push({
-        id: `${session.fixtureId}-g-${minute}-${events.length}`,
-        minute,
-        type: 'GOAL',
-        clubId: attId,
-        primaryPlayerId: scorer?.id,
-        secondaryPlayerId: assister?.id,
-        text: `TOOOR für ${attDisplay.name}! ${scorer ? `${scorer.firstName} ${scorer.lastName}` : 'Ein Angreifer'} trifft zum ${homeScore}:${awayScore}!${assister ? ` (Vorlage: ${assister.firstName} ${assister.lastName})` : ''}`,
-      });
+      const isOwnGoal = splitmix32(minSeed + 17) < 0.025;
+      if (isOwnGoal) {
+        const unluckyDef = pickPlayer(state.players, defLineup, ['IV', 'LV', 'RV', 'ZDM'], r4);
+        events.push({
+          id: `${session.fixtureId}-og-${minute}-${events.length}`,
+          minute,
+          type: 'OWN_GOAL',
+          clubId: attId,
+          primaryPlayerId: unluckyDef?.id,
+          text: `EIGENTOR! ${unluckyDef ? `${unluckyDef.firstName} ${unluckyDef.lastName} (${defDisplay.shortName})` : defDisplay.shortName} fälscht unglücklich ins eigene Netz ab – ${homeScore}:${awayScore}!`,
+        });
+      } else {
+        events.push({
+          id: `${session.fixtureId}-g-${minute}-${events.length}`,
+          minute,
+          type: 'GOAL',
+          clubId: attId,
+          primaryPlayerId: scorer?.id,
+          secondaryPlayerId: assister?.id,
+          text: `TOOOR für ${attDisplay.name}! ${scorer ? `${scorer.firstName} ${scorer.lastName}` : 'Ein Angreifer'} trifft zum ${homeScore}:${awayScore}!${assister ? ` (Vorlage: ${assister.firstName} ${assister.lastName})` : ''}`,
+        });
+      }
     } else if (r3 < goalProb + 0.11) {
       if (isHomeAction) homeShots++;
       else awayShots++;

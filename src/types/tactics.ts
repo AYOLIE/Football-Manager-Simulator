@@ -53,4 +53,5 @@ export interface TacticsSetup {
   lineup: Record<string, string | null>;
   bench: string[];
   captainId: string | null;
+  viceCaptainId?: string | null;
 }

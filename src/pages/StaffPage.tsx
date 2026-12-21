@@ -1,25 +1,21 @@
 import React, { useState } from 'react';
-import { Briefcase, Flag, UserCog, UserMinus, UserPlus } from 'lucide-react';
-import { ALL_STAFF_ROLES, type StaffMember, type StaffRole } from '../types';
+import { Briefcase, Flag, Sliders, UserCog, UserMinus, UserPlus, X } from 'lucide-react';
+import { ALL_STAFF_ROLES, STAFF_ROLE_STAT_LABELS, type StaffMember, type StaffRole } from '../types';
 import { useGame } from '../store/gameStore';
-import { acceptProactiveCareerOffer, nominateNationalSquad } from '../engine';
+import {
+  acceptProactiveCareerOffer,
+  adjustStaffSalaryAndContract,
+  calculateStaffSeverance,
+  getRoleSpecificStats,
+  nominateNationalSquad,
+  terminateStaffWithSeverance,
+} from '../engine';
 import { COUNTRIES_LIST } from '../data/countries';
 import { CountryFlag, formatCountryOptionLabel, formatEuro } from '../components/Shared';
 
-function getSubAttrs(member: StaffMember) {
-  return (
-    member.attributes ?? {
-      taktik: member.skill,
-      jugend: member.skill,
-      fitness: member.tacticalOrMedicalSkill ?? member.skill,
-      kommunikation: member.skill,
-    }
-  );
-}
-
 const AttrChip: React.FC<{ label: string; value: number }> = ({ label, value }) => (
   <div className="rounded bg-[#0b0d10] border border-zinc-800 px-2 py-1 text-center">
-    <div className="text-[10px] text-zinc-500">{label}</div>
+    <div className="text-[10px] text-zinc-500 truncate" title={label}>{label}</div>
     <div className="text-xs font-semibold text-zinc-100">{value}</div>
   </div>
 );
@@ -28,6 +24,9 @@ export const StaffPage: React.FC = () => {
   const { gameState, updateState, showToast } = useGame();
   const [roleFilter, setRoleFilter] = useState<StaffRole | 'ALL'>('ALL');
   const [natCode, setNatCode] = useState('DE');
+  const [editingStaffId, setEditingStaffId] = useState<string | null>(null);
+  const [draftSalary, setDraftSalary] = useState(30000);
+  const [draftExtraYears, setDraftExtraYears] = useState(1);
 
   if (!gameState || !gameState.manager.currentClubId) return null;
   const club = gameState.clubs[gameState.manager.currentClubId];
@@ -38,6 +37,7 @@ export const StaffPage: React.FC = () => {
     .sort((a, b) => b.skill - a.skill);
   const offers = gameState.careerOffers ?? [];
   const natUnlocked = gameState.manager.reputation >= 75;
+  const staffWageBill = myStaff.reduce((sum, s) => sum + s.salary, 0);
 
   const hireStaff = (staffId: string) => {
     const candidate = gameState.staff[staffId];
@@ -59,30 +59,35 @@ export const StaffPage: React.FC = () => {
     showToast(`${candidate.role} ${candidate.firstName} ${candidate.lastName} verpflichtet.`, 'success');
   };
 
-  const releaseStaff = (staffId: string) => {
-    const member = gameState.staff[staffId];
-    if (!member) return;
-    updateState((prev) => {
-      const c = prev.clubs[club.id];
-      return {
-        ...prev,
-        clubs: { ...prev.clubs, [club.id]: { ...c, staffIds: c.staffIds.filter((id) => id !== staffId) } },
-        staff: { ...prev.staff, [staffId]: { ...member, clubId: null } },
-        freeAgentStaffIds: [staffId, ...prev.freeAgentStaffIds],
-      };
-    });
-    showToast(`${member.role} ${member.firstName} ${member.lastName} freigestellt.`, 'info');
+  const releaseStaff = (member: StaffMember) => {
+    const res = terminateStaffWithSeverance(gameState, member.id);
+    if (res.error) return showToast(res.error, 'error');
+    updateState(() => res.state, false);
+    showToast(`Vertrag aufgelöst (${formatEuro(res.severance ?? 0)} Abfindung).`, 'info');
   };
+
+  const openAdjust = (member: StaffMember) => {
+    setEditingStaffId(member.id);
+    setDraftSalary(member.salary);
+    setDraftExtraYears(1);
+  };
+
+  const editingStaff = editingStaffId ? gameState.staff[editingStaffId] : null;
 
   return (
     <div className="max-w-6xl mx-auto space-y-5">
-      <div>
-        <h2 className="text-base font-semibold text-zinc-100 flex items-center gap-2">
-          <UserCog className="w-4 h-4 text-zinc-400" /> Staff, Karriereleiter & Nationalteam
-        </h2>
-        <p className="text-xs text-zinc-500">
-          Alle 9 Fachrollen inklusive <strong>Trainer</strong> mit 4 Unterwerten (Taktik, Jugend, Fitness, Kommunikation).
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-base font-semibold text-zinc-100 flex items-center gap-2">
+            <UserCog className="w-4 h-4 text-zinc-400" /> Staff, Karriereleiter & Nationalteam
+          </h2>
+          <p className="text-xs text-zinc-500">
+            Alle 9 Fachrollen inklusive <strong>Trainer</strong> mit <strong>rollenspezifischen Kennzahlen</strong> (z. B. kein Taktik-Wert für Physios).
+          </p>
+        </div>
+        <div className="text-xs bg-[#12151a] border border-zinc-800 rounded-lg px-3 py-1.5 text-zinc-400">
+          Staff-Gehälter/Jahr: <strong className="text-zinc-100">{formatEuro(staffWageBill)}</strong>
+        </div>
       </div>
 
       {/* Career Offers & National Team */}
@@ -92,7 +97,7 @@ export const StaffPage: React.FC = () => {
             <Briefcase className="w-4 h-4 text-zinc-400" /> Trainer-Karriereleiter ({offers.length} Angebote)
           </div>
           {offers.length === 0 ? (
-            <div className="text-zinc-500">Aktuell keine aktiven Abwerbe-Angebote. Erfolge und steigende Reputation ziehen größere Klubs an.</div>
+            <div className="text-zinc-500">Aktuell keine aktiven Abwerbe-Angebote. Erfolge ziehen größere Klubs an.</div>
           ) : (
             <div className="space-y-2">
               {offers.map((o) => (
@@ -159,11 +164,11 @@ export const StaffPage: React.FC = () => {
         </div>
       </div>
 
-      {/* 9 Staff Role Slots */}
+      {/* 9 Staff Role Slots with Role-Specific Attributes */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
         {ALL_STAFF_ROLES.map((role) => {
           const member = myStaff.find((s) => s.role === role);
-          const attrs = member ? getSubAttrs(member) : null;
+          const roleStats = member ? getRoleSpecificStats(member) : [];
           return (
             <div key={role} className="bg-[#12151a] border border-zinc-800 rounded-xl p-4 flex flex-col justify-between gap-3">
               <div className="flex items-center justify-between">
@@ -175,7 +180,7 @@ export const StaffPage: React.FC = () => {
                 )}
               </div>
 
-              {member && attrs ? (
+              {member ? (
                 <>
                   <div>
                     <div className="font-semibold text-zinc-100 text-sm flex items-center gap-1.5">
@@ -185,17 +190,23 @@ export const StaffPage: React.FC = () => {
                     <div className="text-[11px] text-zinc-500">{member.age} J. • {member.specialty} • bis {member.contractUntil}</div>
                     <div className="text-[11px] text-zinc-400 mt-0.5">Gehalt: {formatEuro(member.salary)} / Jahr</div>
                   </div>
-                  <div className="grid grid-cols-4 gap-1.5">
-                    <AttrChip label="Taktik" value={attrs.taktik} />
-                    <AttrChip label="Jugend" value={attrs.jugend} />
-                    <AttrChip label="Fitness" value={attrs.fitness} />
-                    <AttrChip label="Komm." value={attrs.kommunikation} />
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {roleStats.map((st) => (
+                      <AttrChip key={st.label} label={st.label} value={st.value} />
+                    ))}
                   </div>
                   <div className="flex gap-1.5 pt-1">
-                    <button onClick={() => setRoleFilter(role)} className="flex-1 py-1.5 rounded border border-zinc-700 bg-[#0b0d10] hover:bg-zinc-800 text-[11px] text-zinc-200 font-medium">
-                      Ersatz suchen
+                    <button onClick={() => openAdjust(member)} className="px-2 py-1.5 rounded border border-zinc-700 bg-[#0b0d10] hover:bg-zinc-800 text-[11px] text-zinc-200 inline-flex items-center gap-1">
+                      <Sliders className="w-3 h-3" /> Gehalt
                     </button>
-                    <button onClick={() => releaseStaff(member.id)} className="px-2.5 py-1.5 rounded border border-zinc-800 bg-[#0b0d10] hover:bg-rose-950 text-zinc-500 hover:text-rose-300">
+                    <button onClick={() => setRoleFilter(role)} className="flex-1 py-1.5 rounded border border-zinc-700 bg-[#0b0d10] hover:bg-zinc-800 text-[11px] text-zinc-200 font-medium">
+                      Ersatz
+                    </button>
+                    <button
+                      onClick={() => releaseStaff(member)}
+                      title={`Vertrag auflösen (Abfindung: ${formatEuro(calculateStaffSeverance(member, gameState.seasonStartYear))})`}
+                      className="px-2.5 py-1.5 rounded border border-zinc-800 bg-[#0b0d10] hover:bg-rose-950 text-zinc-500 hover:text-rose-300"
+                    >
                       <UserMinus className="w-3.5 h-3.5" />
                     </button>
                   </div>
@@ -230,17 +241,14 @@ export const StaffPage: React.FC = () => {
               <tr>
                 <th className="py-2 px-3 text-left">Name</th>
                 <th className="py-2 px-3 text-left">Rolle</th>
-                <th className="py-2 px-2 text-center">Taktik</th>
-                <th className="py-2 px-2 text-center">Jugend</th>
-                <th className="py-2 px-2 text-center">Fitness</th>
-                <th className="py-2 px-2 text-center">Komm.</th>
+                <th className="py-2 px-3 text-left">Fachwerte ({roleFilter !== 'ALL' ? STAFF_ROLE_STAT_LABELS[roleFilter].join(' / ') : 'rollenspezifisch'})</th>
                 <th className="py-2 px-3 text-right">Gehalt</th>
                 <th className="py-2 px-3 text-right">Aktion</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-800/70">
               {freeAgents.slice(0, 35).map((s) => {
-                const a = getSubAttrs(s);
+                const stats = getRoleSpecificStats(s);
                 return (
                   <tr key={s.id} className="hover:bg-zinc-900/70">
                     <td className="py-2 px-3 text-zinc-100 flex items-center gap-1.5">
@@ -248,10 +256,9 @@ export const StaffPage: React.FC = () => {
                       <span>{s.firstName} {s.lastName}</span>
                     </td>
                     <td className="py-2 px-3 text-zinc-300">{s.role}</td>
-                    <td className="py-2 px-2 text-center text-zinc-200">{a.taktik}</td>
-                    <td className="py-2 px-2 text-center text-zinc-200">{a.jugend}</td>
-                    <td className="py-2 px-2 text-center text-zinc-200">{a.fitness}</td>
-                    <td className="py-2 px-2 text-center text-zinc-200">{a.kommunikation}</td>
+                    <td className="py-2 px-3 text-zinc-400">
+                      {stats.map((st) => `${st.label}: ${st.value}`).join(' • ')}
+                    </td>
                     <td className="py-2 px-3 text-right text-zinc-400">{formatEuro(s.salary)}</td>
                     <td className="py-2 px-3 text-right">
                       <button onClick={() => hireStaff(s.id)} className="px-2 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-white text-[10px] inline-flex items-center gap-1">
@@ -265,6 +272,68 @@ export const StaffPage: React.FC = () => {
           </table>
         </div>
       </section>
+
+      {/* Staff Salary Adjustment Modal */}
+      {editingStaff && (
+        <div className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4">
+          <div className="bg-[#12151a] border border-zinc-800 rounded-xl max-w-md w-full p-5 space-y-4 shadow-2xl text-xs">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-zinc-100">
+                Gehalt anpassen: {editingStaff.role} {editingStaff.lastName}
+              </h3>
+              <button onClick={() => setEditingStaffId(null)} className="text-zinc-400 hover:text-white"><X className="w-4 h-4" /></button>
+            </div>
+            <div>
+              <div className="flex justify-between mb-1">
+                <span className="text-zinc-400">Jahresgehalt</span>
+                <span className="font-semibold text-zinc-100">{formatEuro(draftSalary)}</span>
+              </div>
+              <input
+                type="range"
+                min={Math.max(8000, Math.round(editingStaff.salary * 0.8))}
+                max={Math.round(editingStaff.salary * 1.8)}
+                step={500}
+                value={draftSalary}
+                onChange={(e) => setDraftSalary(Number(e.target.value))}
+                className="w-full accent-emerald-500"
+              />
+              <div className="flex flex-wrap gap-1 mt-1.5">
+                {[-2000, -1000, -500, 500, 1000, 2000].map((d) => (
+                  <button key={d} onClick={() => setDraftSalary((v) => Math.max(8000, v + d))} className="px-2 py-0.5 rounded bg-[#0b0d10] border border-zinc-800 text-[10px] text-zinc-300">
+                    {d > 0 ? `+${d}` : d} €
+                  </button>
+                ))}
+              </div>
+              <div className="mt-2 bg-[#0b0d10] border border-zinc-800 rounded p-2 text-zinc-400">
+                Budget-Impact Staff: {formatEuro(staffWageBill - editingStaff.salary + draftSalary)} / Jahr ({draftSalary - editingStaff.salary >= 0 ? '+' : ''}{formatEuro(draftSalary - editingStaff.salary)})
+              </div>
+            </div>
+            <div>
+              <label className="block text-zinc-400 mb-1">Verlängerung (zusätzl. Jahre)</label>
+              <select value={draftExtraYears} onChange={(e) => setDraftExtraYears(Number(e.target.value))} className="w-full px-2.5 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-zinc-100">
+                <option value={0}>Keine Verlängerung (nur Gehalt)</option>
+                <option value={1}>+1 Jahr (bis {editingStaff.contractUntil + 1})</option>
+                <option value={2}>+2 Jahre (bis {editingStaff.contractUntil + 2})</option>
+              </select>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setEditingStaffId(null)} className="px-3 py-1.5 rounded border border-zinc-700 text-zinc-300">Abbrechen</button>
+              <button
+                onClick={() => {
+                  const res = adjustStaffSalaryAndContract(gameState, editingStaff.id, draftSalary, draftExtraYears);
+                  if (res.error) return showToast(res.error, 'error');
+                  updateState(() => res.state, false);
+                  setEditingStaffId(null);
+                  showToast('Staff-Vertrag aktualisiert.', 'success');
+                }}
+                className="px-4 py-1.5 rounded bg-emerald-700 hover:bg-emerald-600 text-white font-semibold"
+              >
+                Übernehmen
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

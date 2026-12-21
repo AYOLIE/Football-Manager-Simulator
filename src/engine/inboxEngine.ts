@@ -1,0 +1,287 @@
+import type { GameState, InboxMessage, WishlistProfile } from '../types';
+
+export function createDefaultWishlistProfile(): WishlistProfile {
+  return {
+    desiredPositions: ['ST', 'ZM', 'IV'],
+    maxAge: 25,
+    focus: 'Talente',
+  };
+}
+
+export function createInitialInbox(state: GameState): InboxMessage[] {
+  const clubId = state.manager.currentClubId;
+  const club = clubId ? state.clubs[clubId] : null;
+  if (!club) return [];
+
+  const captainId = club.tactics.captainId ?? club.rosterIds[0];
+  const captain = captainId ? state.players[captainId] : null;
+
+  const messages: InboxMessage[] = [
+    {
+      id: `msg-board-start-${state.seasonStartYear}`,
+      date: state.currentDate,
+      senderType: 'VORSTAND',
+      senderName: 'Vereinsvorstand',
+      subject: `Willkommen bei ${club.name}`,
+      body: `Unser gemeinsames Saisonziel lautet „${state.board.seasonObjective}“. Wie möchten Sie die ersten Wochen angehen?`,
+      read: false,
+      resolved: false,
+      options: [
+        { id: 'calm', label: 'Strukturiert aufbauen', effectHint: 'Vorstand +3, Kohäsion +2' },
+        { id: 'ambitious', label: 'Vollgas versprechen', effectHint: 'Fans +4, Moral +3, Vorstand +1' },
+        { id: 'youth', label: 'Eigene Jugend einbauen', effectHint: 'Fans +3, Vorstand +2' },
+      ],
+    },
+  ];
+
+  if (captain) {
+    messages.push({
+      id: `msg-cap-start-${state.seasonStartYear}`,
+      date: state.currentDate,
+      senderType: 'KAPITAEN_SPIELER',
+      senderName: `${captain.firstName} ${captain.lastName} (Kapitän)`,
+      subject: 'Vorbereitung & Stimmung in der Kabine',
+      body: `Coach, die Mannschaft ist heiß auf den Saisonstart. Ein kurzes Signal von Ihnen würde die Kabine noch enger zusammenschweißen.`,
+      read: false,
+      resolved: false,
+      relatedPlayerId: captain.id,
+      options: [
+        { id: 'praise', label: 'Vertrauen aussprechen', effectHint: 'Moral +3, Kohäsion +3' },
+        { id: 'focus', label: 'Fokus auf Disziplin', effectHint: 'Vorstand +2, Moral +1' },
+      ],
+    });
+  }
+
+  // Initial agent offer (free agent if available)
+  const freeAgent = Object.values(state.players).find((p) => p.clubId === null);
+  if (freeAgent) {
+    messages.push({
+      id: `msg-agent-fa-${freeAgent.id}`,
+      date: state.currentDate,
+      senderType: 'BERATER',
+      senderName: 'Berater-Agentur Nord',
+      subject: `Ablösefreier Tipp: ${freeAgent.firstName} ${freeAgent.lastName} (${freeAgent.primaryPosition})`,
+      body: `Mein Klient (${freeAgent.age} J., Position ${freeAgent.primaryPosition}) ist aktuell ablösefrei auf dem Markt und offen für Gespräche mit ${club.shortName}.`,
+      read: false,
+      resolved: false,
+      relatedPlayerId: freeAgent.id,
+      agentOfferType: 'FREE_AGENT',
+    });
+  }
+
+  return messages;
+}
+
+export function generateWeeklyInboxMessages(state: GameState): InboxMessage[] {
+  const clubId = state.manager.currentClubId;
+  const club = clubId ? state.clubs[clubId] : null;
+  if (!club) return state.inbox ?? [];
+
+  const existing = [...(state.inbox ?? [])];
+  const md = state.currentMatchday;
+  const wishlist = state.wishlistProfile ?? createDefaultWishlistProfile();
+
+  // 1. Tired captain/player warning
+  const tired = club.rosterIds
+    .map((id) => state.players[id])
+    .filter((p) => p && p.freshness < 58 && p.injuryDaysRemaining === 0)
+    .sort((a, b) => a.freshness - b.freshness)[0];
+
+  if (tired && !existing.some((m) => m.id === `msg-tired-${md}-${tired.id}`)) {
+    existing.unshift({
+      id: `msg-tired-${md}-${tired.id}`,
+      date: state.currentDate,
+      senderType: 'KAPITAEN_SPIELER',
+      senderName: `${tired.firstName} ${tired.lastName}`,
+      subject: 'Hohe Belastung / Bitte um Pause',
+      body: `Ich fühle mich nach den letzten Wochen etwas platt (Energie ${tired.freshness}%). Besteht die Chance auf einen freien Tag oder eine kleine Pause?`,
+      read: false,
+      resolved: false,
+      relatedPlayerId: tired.id,
+      options: [
+        { id: 'rest', label: 'Pause zusagen', effectHint: 'Spieler-Energie +10, Moral +4' },
+        { id: 'push', label: 'Zähne zusammenbeißen', effectHint: 'Vorstand +1, Spieler-Moral -4' },
+      ],
+    });
+  }
+
+  // 2. Press chat question every 3 matchdays
+  if (md % 3 === 0 && !existing.some((m) => m.id === `msg-press-chat-${md}`)) {
+    existing.unshift({
+      id: `msg-press-chat-${md}`,
+      date: state.currentDate,
+      senderType: 'PRESSE',
+      senderName: 'Lokalredaktion Sport',
+      subject: `Kurze Nachfrage vor Spieltag ${md}`,
+      body: `Für unsere Vorberichterstattung: Wie bewerten Sie die aktuelle Entwicklung bei ${club.shortName}?`,
+      read: false,
+      resolved: false,
+      options: [
+        { id: 'optimistic', label: 'Optimistisch', effectHint: 'Fans +3, Moral +2' },
+        { id: 'sober', label: 'Sachlich bleiben', effectHint: 'Vorstand +3' },
+        { id: 'sharp', label: 'Mehr fordern', effectHint: 'Fans +2, Moral -1, Vorstand +2' },
+      ],
+    });
+  }
+
+  // 3. Board check-in every 5 matchdays
+  if (md % 5 === 0 && !existing.some((m) => m.id === `msg-board-chk-${md}`)) {
+    const ok = state.board.confidence >= 55;
+    existing.unshift({
+      id: `msg-board-chk-${md}`,
+      date: state.currentDate,
+      senderType: 'VORSTAND',
+      senderName: 'Vereinsvorstand',
+      subject: ok ? 'Zwischenfazit: Gute Arbeit' : 'Zwischenfazit: Sorge um Ergebnisse',
+      body: ok
+        ? `Das Präsidium ist mit der Entwicklung zufrieden (Vertrauen ${state.board.confidence}%). Weiter so!`
+        : `Wir beobachten die Lage aufmerksam (Vertrauen ${state.board.confidence}%). Wie lautet Ihr Fokus für die nächsten Wochen?`,
+      read: false,
+      resolved: false,
+      options: ok
+        ? [
+            { id: 'thanks', label: 'Kurs bestätigen', effectHint: 'Vorstand +2' },
+            { id: 'team', label: 'Team loben', effectHint: 'Moral +3' },
+          ]
+        : [
+            { id: 'defense', label: 'Defensive stabilisieren', effectHint: 'Vorstand +3' },
+            { id: 'unity', label: 'Kabine schließen', effectHint: 'Kohäsion +4, Moral +2' },
+          ],
+    });
+  }
+
+  // 4. Agent offer matching wishlist every 2 matchdays
+  if (md % 2 === 0 && !existing.some((m) => m.id.startsWith(`msg-agent-md-${md}-`))) {
+    const candidates = Object.values(state.players).filter((p) => {
+      if (p.clubId === clubId) return false;
+      if (p.age > wishlist.maxAge + 3) return false;
+      if (wishlist.desiredPositions.length > 0 && !wishlist.desiredPositions.includes(p.primaryPosition)) {
+        return false;
+      }
+      if (wishlist.focus === 'Ablösefrei') return p.clubId === null || p.contractUntil <= state.seasonStartYear + 1;
+      if (wishlist.focus === 'Talente') return p.age <= 22;
+      return Boolean(p.transferListed || p.loanListed || p.clubId === null);
+    });
+
+    const pick = candidates[md % Math.max(1, candidates.length)];
+    if (pick) {
+      const offerType: InboxMessage['agentOfferType'] =
+        pick.clubId === null
+          ? 'FREE_AGENT'
+          : pick.loanListed
+            ? 'LOAN'
+            : 'UNHAPPY_STAR';
+      const label =
+        offerType === 'FREE_AGENT'
+          ? 'Ablösefrei'
+          : offerType === 'LOAN'
+            ? 'Leih-Option'
+            : 'Wechselwilliger Spieler';
+      existing.unshift({
+        id: `msg-agent-md-${md}-${pick.id}`,
+        date: state.currentDate,
+        senderType: 'BERATER',
+        senderName: 'Spielerberatung',
+        subject: `${label}: ${pick.firstName} ${pick.lastName} (${pick.primaryPosition})`,
+        body: `Passend zu Ihrer Wunschliste: ${pick.firstName} ${pick.lastName} (${pick.age} J., ${pick.primaryPosition}) wäre für ${club.shortName} verfügbar.`,
+        read: false,
+        resolved: false,
+        relatedPlayerId: pick.id,
+        agentOfferType: offerType,
+      });
+    }
+  }
+
+  return existing.slice(0, 40);
+}
+
+export function markInboxMessageRead(state: GameState, messageId: string): GameState {
+  return {
+    ...state,
+    inbox: (state.inbox ?? []).map((m) => (m.id === messageId ? { ...m, read: true } : m)),
+  };
+}
+
+export function replyToInboxMessage(state: GameState, messageId: string, optionId: string): GameState {
+  const inbox = state.inbox ?? [];
+  const msg = inbox.find((m) => m.id === messageId);
+  if (!msg || msg.resolved) return state;
+
+  const clubId = state.manager.currentClubId;
+  const clubs = { ...state.clubs };
+  const players = { ...state.players };
+  let confidence = state.board.confidence;
+  let cohesion = state.dressingRoom.cohesion;
+
+  const club = clubId ? clubs[clubId] : null;
+
+  if (optionId === 'rest' && msg.relatedPlayerId && players[msg.relatedPlayerId]) {
+    const p = players[msg.relatedPlayerId];
+    players[msg.relatedPlayerId] = {
+      ...p,
+      freshness: Math.min(100, p.freshness + 10),
+      morale: Math.min(100, p.morale + 4),
+    };
+  } else if (optionId === 'push' && msg.relatedPlayerId && players[msg.relatedPlayerId]) {
+    const p = players[msg.relatedPlayerId];
+    players[msg.relatedPlayerId] = { ...p, morale: Math.max(20, p.morale - 4) };
+    confidence = Math.min(100, confidence + 1);
+  } else if (optionId === 'calm') {
+    confidence = Math.min(100, confidence + 3);
+    cohesion = Math.min(100, cohesion + 2);
+  } else if (optionId === 'ambitious' && club) {
+    clubs[club.id] = { ...club, fanApproval: Math.min(100, club.fanApproval + 4) };
+    confidence = Math.min(100, confidence + 1);
+    for (const pid of club.rosterIds) {
+      if (players[pid]) players[pid] = { ...players[pid], morale: Math.min(100, players[pid].morale + 3) };
+    }
+  } else if (optionId === 'youth' && club) {
+    clubs[club.id] = { ...club, fanApproval: Math.min(100, club.fanApproval + 3) };
+    confidence = Math.min(100, confidence + 2);
+  } else if (optionId === 'praise' && club) {
+    cohesion = Math.min(100, cohesion + 3);
+    for (const pid of club.rosterIds) {
+      if (players[pid]) players[pid] = { ...players[pid], morale: Math.min(100, players[pid].morale + 3) };
+    }
+  } else if (optionId === 'focus') {
+    confidence = Math.min(100, confidence + 2);
+  } else if (optionId === 'optimistic' && club) {
+    clubs[club.id] = { ...club, fanApproval: Math.min(100, club.fanApproval + 3) };
+    for (const pid of club.rosterIds) {
+      if (players[pid]) players[pid] = { ...players[pid], morale: Math.min(100, players[pid].morale + 2) };
+    }
+  } else if (optionId === 'sober' || optionId === 'defense') {
+    confidence = Math.min(100, confidence + 3);
+  } else if (optionId === 'sharp' && club) {
+    clubs[club.id] = { ...club, fanApproval: Math.min(100, club.fanApproval + 2) };
+    confidence = Math.min(100, confidence + 2);
+  } else if (optionId === 'thanks') {
+    confidence = Math.min(100, confidence + 2);
+  } else if (optionId === 'team' && club) {
+    for (const pid of club.rosterIds) {
+      if (players[pid]) players[pid] = { ...players[pid], morale: Math.min(100, players[pid].morale + 3) };
+    }
+  } else if (optionId === 'unity' && club) {
+    cohesion = Math.min(100, cohesion + 4);
+    for (const pid of club.rosterIds) {
+      if (players[pid]) players[pid] = { ...players[pid], morale: Math.min(100, players[pid].morale + 2) };
+    }
+  }
+
+  return {
+    ...state,
+    clubs,
+    players,
+    board: { ...state.board, confidence },
+    dressingRoom: { ...state.dressingRoom, cohesion },
+    inbox: inbox.map((m) => (m.id === messageId ? { ...m, read: true, resolved: true } : m)),
+  };
+}
+
+export function updateWishlistProfile(state: GameState, patch: Partial<WishlistProfile>): GameState {
+  const current = state.wishlistProfile ?? createDefaultWishlistProfile();
+  return {
+    ...state,
+    wishlistProfile: { ...current, ...patch },
+  };
+}

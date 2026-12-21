@@ -1,15 +1,19 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowDownLeft, ArrowUpRight, Eye, Handshake, Search, Star, Upload, X } from 'lucide-react';
-import type { ClubTransferTerms, IncomingTransferOffer, PlayingTimePromise } from '../types';
+import { ArrowDownLeft, ArrowUpRight, Eye, Globe2, Handshake, Search, Star, X } from 'lucide-react';
+import type { ClubTransferTerms, IncomingTransferOffer, PlayingTimePromise, ScoutingRegion } from '../types';
 import { useGame } from '../store/gameStore';
 import {
   acceptIncomingOffer,
+  assignScoutToRegion,
   calculateScoutingCost,
   closeNegotiation,
   counterIncomingOffer,
+  createInitialScoutingNetwork,
   generateIncomingAiOffers,
   getDisplayedPlayerCard,
+  isBosmanEligible,
   isDeadlineDayMatchday,
+  openBosmanNegotiation,
   openTransferNegotiation,
   rejectIncomingOffer,
   startPlayerScouting,
@@ -20,21 +24,18 @@ import {
 import {
   ClubBadge,
   CountryFlag,
-  ImportDataModal,
   PositionPill,
   formatEuro,
 } from '../components/Shared';
 
 export const TransfersPage: React.FC = () => {
   const { gameState, updateState, showToast } = useGame();
-  const [subTab, setSubTab] = useState<'incoming' | 'watchlist' | 'outgoing'>('incoming');
+  const [subTab, setSubTab] = useState<'incoming' | 'bosman' | 'network' | 'watchlist' | 'outgoing'>('incoming');
   const [query, setQuery] = useState('');
   const [leagueFilter, setLeagueFilter] = useState<string>('ALL');
   const [posFilter, setPosFilter] = useState<string>('ALL');
   const [onlyListed, setOnlyListed] = useState(true);
-  const [importOpen, setImportOpen] = useState(false);
 
-  // Vertrags-Poker
   const [upfrontFee, setUpfrontFee] = useState(0);
   const [installmentsFee, setInstallmentsFee] = useState(0);
   const [sellOn, setSellOn] = useState(10);
@@ -57,6 +58,11 @@ export const TransfersPage: React.FC = () => {
   const allIncomingOffers = gameState.incomingTransferOffers ?? [];
   const activeOutgoingOffers = allIncomingOffers.filter((o) => o.status === 'PENDING' || o.status === 'COUNTERED');
   const deadline = isDeadlineDayMatchday(gameState.currentMatchday);
+  const scoutingNetwork = gameState.scoutingNetwork ?? createInitialScoutingNetwork();
+  const scouts = userClub.staffIds
+    .map((id) => gameState.staff[id])
+    .filter((s) => s && (s.role === 'Scout' || s.role === 'Jugendscout'));
+  const currentWageBill = userClub.rosterIds.reduce((s, id) => s + (gameState.players[id]?.salary ?? 0), 0);
 
   const market = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -64,15 +70,16 @@ export const TransfersPage: React.FC = () => {
       .filter((p) => {
         if (p.clubId === userClub.id) return false;
         if (subTab === 'watchlist') return watchlistSet.has(p.id);
-        if (onlyListed && !p.transferListed && !p.loanListed) return false;
+        if (subTab === 'bosman') return isBosmanEligible(gameState, p);
+        if (onlyListed && !p.transferListed && !p.loanListed && p.clubId !== null) return false;
         const pClub = p.clubId ? gameState.clubs[p.clubId] : null;
         if (leagueFilter !== 'ALL' && pClub?.leagueId !== leagueFilter) return false;
         if (posFilter !== 'ALL' && p.primaryPosition !== posFilter) return false;
-        if (q && !`${p.firstName} ${p.lastName} ${pClub?.name ?? ''}`.toLowerCase().includes(q)) return false;
+        if (q && !`${p.firstName} ${p.lastName} ${pClub?.name ?? 'vereinslos'}`.toLowerCase().includes(q)) return false;
         return true;
       })
       .slice(0, 60);
-  }, [gameState.players, gameState.clubs, userClub.id, query, leagueFilter, posFilter, onlyListed, subTab, watchlistSet]);
+  }, [gameState, userClub.id, query, leagueFilter, posFilter, onlyListed, subTab, watchlistSet]);
 
   const myRoster = useMemo(
     () => userClub.rosterIds.map((id) => gameState.players[id]).filter(Boolean).sort((a, b) => b.marketValue - a.marketValue),
@@ -88,15 +95,27 @@ export const TransfersPage: React.FC = () => {
 
   const handleOpenNeg = (playerId: string, dealType: 'BUY' | 'LOAN') => {
     const p = gameState.players[playerId];
-    setUpfrontFee(Math.round(p.marketValue * 0.9));
-    setInstallmentsFee(Math.round(p.marketValue * 0.1));
+    if (p.clubId === null || (dealType === 'BUY' && isBosmanEligible(gameState, p) && !p.transferListed)) {
+      setSalary(Math.round(p.salary * 1.1 / 500) * 500);
+      setSigningBonus(Math.round(p.salary * 0.2 / 500) * 500);
+      setAgentFee(Math.round(p.salary * 0.06 / 500) * 500);
+      setAppBonus(Math.round(p.salary * 0.015 / 100) * 100);
+      setGoalBonus(Math.round(p.salary * 0.01 / 100) * 100);
+      setReleaseClause(0);
+      setPlayingTime('Stammspieler');
+      setGuaranteedStarter(false);
+      updateState((prev) => openBosmanNegotiation(prev, playerId), false);
+      return;
+    }
+    setUpfrontFee(Math.round(p.marketValue * 0.9 / 5000) * 5000);
+    setInstallmentsFee(Math.round(p.marketValue * 0.1 / 5000) * 5000);
     setSellOn(10);
-    setSalary(Math.round(p.salary * 1.12));
-    setSigningBonus(Math.round(p.salary * 0.15));
-    setAgentFee(Math.round(p.salary * 0.06));
-    setAppBonus(Math.round(p.salary * 0.015));
-    setGoalBonus(Math.round(p.salary * 0.01));
-    setReleaseClause(Math.round(p.marketValue * 1.5));
+    setSalary(Math.round(p.salary * 1.12 / 500) * 500);
+    setSigningBonus(Math.round(p.salary * 0.15 / 500) * 500);
+    setAgentFee(Math.round(p.salary * 0.06 / 500) * 500);
+    setAppBonus(Math.round(p.salary * 0.015 / 100) * 100);
+    setGoalBonus(Math.round(p.salary * 0.01 / 100) * 100);
+    setReleaseClause(Math.round(p.marketValue * 1.5 / 5000) * 5000);
     setPlayingTime('Stammspieler');
     setGuaranteedStarter(true);
     updateState((prev) => openTransferNegotiation(prev, playerId, dealType), false);
@@ -129,7 +148,6 @@ export const TransfersPage: React.FC = () => {
 
   return (
     <div className="max-w-6xl mx-auto space-y-4">
-      {/* Deadline Day & Rumors */}
       {(deadline || (gameState.transferRumors?.length ?? 0) > 0) && (
         <div className={`rounded-xl border p-3 text-xs space-y-1 ${deadline ? 'bg-rose-950/35 border-rose-800 text-rose-100' : 'bg-[#12151a] border-zinc-800 text-zinc-300'}`}>
           {deadline && <div className="font-semibold text-rose-300">DEADLINE DAY – Last-Minute-Angebote & Leihen aktiv!</div>}
@@ -142,67 +160,102 @@ export const TransfersPage: React.FC = () => {
       {/* Header Controls */}
       <div className="bg-[#12151a] border border-zinc-800 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            onClick={() => setSubTab('incoming')}
-            className={`px-3 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 ${subTab === 'incoming' ? 'bg-zinc-100 text-zinc-950 border-zinc-100' : 'bg-[#0b0d10] text-zinc-400 border-zinc-800'}`}
-          >
+          <button onClick={() => setSubTab('incoming')} className={`px-3 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 ${subTab === 'incoming' ? 'bg-zinc-100 text-zinc-950 border-zinc-100' : 'bg-[#0b0d10] text-zinc-400 border-zinc-800'}`}>
             <ArrowDownLeft className="w-3.5 h-3.5" /> Markt
           </button>
-          <button
-            onClick={() => setSubTab('watchlist')}
-            className={`px-3 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 ${subTab === 'watchlist' ? 'bg-zinc-100 text-zinc-950 border-zinc-100' : 'bg-[#0b0d10] text-zinc-400 border-zinc-800'}`}
-          >
+          <button onClick={() => setSubTab('bosman')} className={`px-3 py-1.5 rounded-lg border text-xs font-medium ${subTab === 'bosman' ? 'bg-zinc-100 text-zinc-950 border-zinc-100' : 'bg-[#0b0d10] text-zinc-400 border-zinc-800'}`}>
+            Ablösefrei / Bosman
+          </button>
+          <button onClick={() => setSubTab('network')} className={`px-3 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 ${subTab === 'network' ? 'bg-zinc-100 text-zinc-950 border-zinc-100' : 'bg-[#0b0d10] text-zinc-400 border-zinc-800'}`}>
+            <Globe2 className="w-3.5 h-3.5" /> Scouting-Netzwerk
+          </button>
+          <button onClick={() => setSubTab('watchlist')} className={`px-3 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 ${subTab === 'watchlist' ? 'bg-zinc-100 text-zinc-950 border-zinc-100' : 'bg-[#0b0d10] text-zinc-400 border-zinc-800'}`}>
             <Star className="w-3.5 h-3.5" /> Watchlist ({watchlistIds.length})
           </button>
-          <button
-            onClick={() => setSubTab('outgoing')}
-            className={`px-3 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 ${subTab === 'outgoing' ? 'bg-zinc-100 text-zinc-950 border-zinc-100' : 'bg-[#0b0d10] text-zinc-400 border-zinc-800'}`}
-          >
+          <button onClick={() => setSubTab('outgoing')} className={`px-3 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 ${subTab === 'outgoing' ? 'bg-zinc-100 text-zinc-950 border-zinc-100' : 'bg-[#0b0d10] text-zinc-400 border-zinc-800'}`}>
             <ArrowUpRight className="w-3.5 h-3.5" /> Angebote ({activeOutgoingOffers.length})
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {subTab === 'incoming' && (
-            <>
+        {(subTab === 'incoming' || subTab === 'bosman') && (
+          <div className="flex flex-wrap items-center gap-2">
+            {subTab === 'incoming' && (
               <label className="flex items-center gap-1.5 text-[11px] text-zinc-300 px-2 py-1 rounded border border-zinc-800 bg-[#0b0d10] cursor-pointer">
                 <input type="checkbox" checked={onlyListed} onChange={(e) => setOnlyListed(e.target.checked)} />
                 Nur Transfer-/Leihliste
               </label>
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Spieler oder Verein…"
-                  className="pl-8 pr-3 py-1.5 rounded-lg bg-[#0b0d10] border border-zinc-800 text-xs text-zinc-100"
-                />
-              </div>
-              <select value={leagueFilter} onChange={(e) => setLeagueFilter(e.target.value)} className="px-2 py-1.5 rounded-lg bg-[#0b0d10] border border-zinc-800 text-xs text-zinc-200">
-                <option value="ALL">Alle Ligen</option>
-                {Object.values(gameState.leagues).map((l) => (
-                  <option key={l.id} value={l.id}>{l.name}</option>
-                ))}
-              </select>
-              <select value={posFilter} onChange={(e) => setPosFilter(e.target.value)} className="px-2 py-1.5 rounded-lg bg-[#0b0d10] border border-zinc-800 text-xs text-zinc-200">
-                <option value="ALL">Alle Pos.</option>
-                {['TW', 'LV', 'IV', 'RV', 'ZDM', 'ZM', 'ZOM', 'LM', 'RM', 'LF', 'RF', 'ST'].map((pos) => (
-                  <option key={pos} value={pos}>{pos}</option>
-                ))}
-              </select>
-            </>
-          )}
-          <button
-            onClick={() => setImportOpen(true)}
-            className="px-2.5 py-1.5 rounded-lg border border-zinc-800 bg-[#0b0d10] hover:bg-zinc-800 text-xs text-zinc-300 flex items-center gap-1"
-          >
-            <Upload className="w-3.5 h-3.5" /> Import
-          </button>
-        </div>
+            )}
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Spieler oder Verein…"
+                className="pl-8 pr-3 py-1.5 rounded-lg bg-[#0b0d10] border border-zinc-800 text-xs text-zinc-100"
+              />
+            </div>
+            <select value={leagueFilter} onChange={(e) => setLeagueFilter(e.target.value)} className="px-2 py-1.5 rounded-lg bg-[#0b0d10] border border-zinc-800 text-xs text-zinc-200">
+              <option value="ALL">Alle Ligen</option>
+              {Object.values(gameState.leagues).map((l) => (
+                <option key={l.id} value={l.id}>{l.name}</option>
+              ))}
+            </select>
+            <select value={posFilter} onChange={(e) => setPosFilter(e.target.value)} className="px-2 py-1.5 rounded-lg bg-[#0b0d10] border border-zinc-800 text-xs text-zinc-200">
+              <option value="ALL">Alle Pos.</option>
+              {['TW', 'LV', 'IV', 'RV', 'ZDM', 'ZM', 'ZOM', 'LM', 'RM', 'LF', 'RF', 'ST'].map((pos) => (
+                <option key={pos} value={pos}>{pos}</option>
+              ))}
+            </select>
+          </div>
+        )}
       </div>
 
-      {subTab !== 'outgoing' ? (
+      {subTab === 'network' ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5 text-xs">
+          {scoutingNetwork.map((reg) => (
+            <div key={reg.region} className="bg-[#12151a] border border-zinc-800 rounded-xl p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="font-semibold text-zinc-100 flex items-center gap-1.5">
+                  <Globe2 className="w-4 h-4 text-sky-400" /> {reg.region}
+                </div>
+                <span className="font-semibold text-emerald-400">{reg.knowledgeLevel}%</span>
+              </div>
+              <div className="w-full h-2 bg-zinc-900 rounded-full overflow-hidden border border-zinc-800">
+                <div className="h-full bg-emerald-600 transition-all" style={{ width: `${reg.knowledgeLevel}%` }} />
+              </div>
+              <div>
+                <label className="block text-[11px] text-zinc-500 mb-1">Zugewiesener Scout</label>
+                <select
+                  value={reg.assignedScoutId ?? ''}
+                  onChange={(e) => updateState((prev) => assignScoutToRegion(prev, reg.region as ScoutingRegion, e.target.value || null, reg.weeklyBudget), false)}
+                  className="w-full px-2 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-zinc-100"
+                >
+                  <option value="">— Kein Scout —</option>
+                  {scouts.map((s) => (
+                    <option key={s.id} value={s.id}>{s.firstName} {s.lastName} ({s.role}, Ø {s.skill})</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                  <span>Wochenbudget</span>
+                  <strong className="text-zinc-100">{formatEuro(reg.weeklyBudget)}</strong>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={15000}
+                  step={500}
+                  value={reg.weeklyBudget}
+                  onChange={(e) => updateState((prev) => assignScoutToRegion(prev, reg.region as ScoutingRegion, reg.assignedScoutId, Number(e.target.value)), false)}
+                  className="w-full accent-emerald-500"
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : subTab !== 'outgoing' ? (
         <div className="bg-[#12151a] border border-zinc-800 rounded-xl overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
@@ -220,61 +273,84 @@ export const TransfersPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-800/70">
-                {market.map((p) => {
-                  const pClub = p.clubId ? gameState.clubs[p.clubId] : null;
-                  const card = getDisplayedPlayerCard(p, userClub.id);
-                  const intel = p.scoutingByClub[userClub.id];
-                  const scoutCost = calculateScoutingCost(p, userClub, gameState.clubs, gameState.countries);
-                  const watched = watchlistSet.has(p.id);
-                  return (
-                    <tr key={p.id} className="hover:bg-zinc-900/70">
-                      <td className="py-2 px-2 text-center">
-                        <button onClick={() => updateState((prev) => toggleWatchlistPlayer(prev, p.id), false)} className="text-zinc-500 hover:text-amber-300">
-                          <Star className={`w-3.5 h-3.5 ${watched ? 'fill-amber-400 text-amber-400' : ''}`} />
-                        </button>
-                      </td>
-                      <td className="py-2 px-3">
-                        <div className="font-medium text-zinc-100 flex items-center gap-1.5">
-                          <CountryFlag code={p.nationalityCode} size="xs" />
-                          <span>{p.firstName} {p.lastName}</span>
-                        </div>
-                        <div className="text-[11px] text-zinc-500">{pClub?.name ?? 'Vereinslos'}</div>
-                      </td>
-                      <td className="py-2 px-2 text-center"><PositionPill position={p.primaryPosition} size="xs" /></td>
-                      <td className="py-2 px-2 text-center">
-                        {p.transferListed ? (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-950 border border-emerald-800 text-emerald-300">Transferliste</span>
-                        ) : p.loanListed ? (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-950 border border-sky-800 text-sky-300">Leihliste</span>
-                        ) : (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-500">Unverkäuflich</span>
-                        )}
-                      </td>
-                      <td className="py-2 px-2 text-center text-zinc-400">{p.age}</td>
-                      <td className="py-2 px-2 text-center font-semibold text-zinc-100">{card.overall.label}</td>
-                      <td className="py-2 px-2 text-center">
-                        {intel?.status === 'SCOUTED' ? (
-                          <span className="text-[10px] text-emerald-400">Bekannt</span>
-                        ) : intel?.status === 'IN_PROGRESS' ? (
-                          <span className="text-[10px] text-sky-400">{intel.progress}%</span>
-                        ) : (
-                          <button onClick={() => handleStartScout(p.id)} className="text-[10px] px-1.5 py-0.5 rounded border border-zinc-700 bg-[#0b0d10] hover:bg-zinc-800 text-zinc-300 inline-flex items-center gap-1">
-                            <Eye className="w-3 h-3" /> {formatEuro(scoutCost)}
+                {market.length === 0 ? (
+                  <tr>
+                    <td colSpan={9} className="py-8 text-center text-zinc-500">
+                      {subTab === 'bosman'
+                        ? 'Aktuell keine passenden ablösefreien Spieler (Bosman-Vorverträge öffnen ab Spieltag 18).'
+                        : 'Keine Spieler für diese Filterauswahl gefunden.'}
+                    </td>
+                  </tr>
+                ) : (
+                  market.map((p) => {
+                    const pClub = p.clubId ? gameState.clubs[p.clubId] : null;
+                    const card = getDisplayedPlayerCard(p, userClub.id);
+                    const intel = p.scoutingByClub[userClub.id];
+                    const scoutCost = calculateScoutingCost(p, userClub, gameState.clubs, gameState.countries);
+                    const watched = watchlistSet.has(p.id);
+                    const bosman = isBosmanEligible(gameState, p);
+                    return (
+                      <tr key={p.id} className="hover:bg-zinc-900/70">
+                        <td className="py-2 px-2 text-center">
+                          <button onClick={() => updateState((prev) => toggleWatchlistPlayer(prev, p.id), false)} className="text-zinc-500 hover:text-amber-300">
+                            <Star className={`w-3.5 h-3.5 ${watched ? 'fill-amber-400 text-amber-400' : ''}`} />
                           </button>
-                        )}
-                      </td>
-                      <td className="py-2 px-3 text-right text-zinc-300">{formatEuro(p.marketValue)}</td>
-                      <td className="py-2 px-3 text-right whitespace-nowrap">
-                        <button onClick={() => handleOpenNeg(p.id, 'BUY')} className="px-2 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-white text-[10px] font-medium mr-1">
-                          Kauf
-                        </button>
-                        <button onClick={() => handleOpenNeg(p.id, 'LOAN')} className="px-2 py-1 rounded border border-zinc-700 bg-[#0b0d10] hover:bg-zinc-800 text-zinc-300 text-[10px]">
-                          Leihe
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
+                        </td>
+                        <td className="py-2 px-3">
+                          <div className="font-medium text-zinc-100 flex items-center gap-1.5">
+                            <CountryFlag code={p.nationalityCode} size="xs" />
+                            <span>{p.firstName} {p.lastName}</span>
+                          </div>
+                          <div className="text-[11px] text-zinc-500">{pClub?.name ?? 'Vereinslos (Ablösefrei)'}</div>
+                        </td>
+                        <td className="py-2 px-2 text-center"><PositionPill position={p.primaryPosition} size="xs" /></td>
+                        <td className="py-2 px-2 text-center">
+                          {p.clubId === null ? (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-950 border border-sky-800 text-sky-300">Ablösefrei</span>
+                          ) : p.transferListed ? (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-950 border border-emerald-800 text-emerald-300">Transferliste</span>
+                          ) : p.loanListed ? (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-950 border border-sky-800 text-sky-300">Leihliste</span>
+                          ) : bosman ? (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-950 border border-indigo-800 text-indigo-300">Bosman</span>
+                          ) : (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-500">Gebunden</span>
+                          )}
+                        </td>
+                        <td className="py-2 px-2 text-center text-zinc-400">{p.age}</td>
+                        <td className="py-2 px-2 text-center font-semibold text-zinc-100">{card.overall.label}</td>
+                        <td className="py-2 px-2 text-center">
+                          {intel?.status === 'SCOUTED' ? (
+                            <span className="text-[10px] text-emerald-400">Bekannt</span>
+                          ) : intel?.status === 'IN_PROGRESS' ? (
+                            <span className="text-[10px] text-sky-400">{intel.progress}%</span>
+                          ) : (
+                            <button onClick={() => handleStartScout(p.id)} className="text-[10px] px-1.5 py-0.5 rounded border border-zinc-700 bg-[#0b0d10] hover:bg-zinc-800 text-zinc-300 inline-flex items-center gap-1">
+                              <Eye className="w-3 h-3" /> {formatEuro(scoutCost)}
+                            </button>
+                          )}
+                        </td>
+                        <td className="py-2 px-3 text-right text-zinc-300">{formatEuro(p.marketValue)}</td>
+                        <td className="py-2 px-3 text-right whitespace-nowrap">
+                          {p.clubId === null || subTab === 'bosman' ? (
+                            <button onClick={() => handleOpenNeg(p.id, 'BUY')} className="px-2.5 py-1 rounded bg-sky-700 hover:bg-sky-600 text-white text-[10px] font-medium">
+                              Vertrag (0 €)
+                            </button>
+                          ) : (
+                            <>
+                              <button onClick={() => handleOpenNeg(p.id, 'BUY')} className="px-2 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-white text-[10px] font-medium mr-1">
+                                Kauf
+                              </button>
+                              <button onClick={() => handleOpenNeg(p.id, 'LOAN')} className="px-2 py-1 rounded border border-zinc-700 bg-[#0b0d10] hover:bg-zinc-800 text-zinc-300 text-[10px]">
+                                Leihe
+                              </button>
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
               </tbody>
             </table>
           </div>
@@ -388,8 +464,8 @@ export const TransfersPage: React.FC = () => {
 
             {neg.stage === 'CLUB_FEE' && (
               <div className="grid grid-cols-3 gap-3 text-xs">
-                <div><label className="block text-zinc-400 mb-1">Sofort (€)</label><input type="number" value={upfrontFee} onChange={(e) => setUpfrontFee(Number(e.target.value))} className="w-full px-2.5 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-zinc-100" /></div>
-                <div><label className="block text-zinc-400 mb-1">Raten (€)</label><input type="number" value={installmentsFee} onChange={(e) => setInstallmentsFee(Number(e.target.value))} className="w-full px-2.5 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-zinc-100" /></div>
+                <div><label className="block text-zinc-400 mb-1">Sofort (€)</label><input type="number" step={5000} value={upfrontFee} onChange={(e) => setUpfrontFee(Number(e.target.value))} className="w-full px-2.5 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-zinc-100" /></div>
+                <div><label className="block text-zinc-400 mb-1">Raten (€)</label><input type="number" step={5000} value={installmentsFee} onChange={(e) => setInstallmentsFee(Number(e.target.value))} className="w-full px-2.5 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-zinc-100" /></div>
                 <div><label className="block text-zinc-400 mb-1">Weiterverk. (%)</label><input type="number" value={sellOn} onChange={(e) => setSellOn(Number(e.target.value))} className="w-full px-2.5 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-zinc-100" /></div>
                 <button
                   onClick={() => updateState((prev) => submitClubOffer(prev, { dealType: neg.clubTerms.dealType, upfrontFee, installmentsFee, installmentsYears: 2, sellOnPercentage: sellOn, loanFee: Math.round(negPlayer.marketValue * 0.08), loanBuyOption: upfrontFee }), false)}
@@ -401,25 +477,42 @@ export const TransfersPage: React.FC = () => {
             )}
 
             {neg.stage === 'AGENT_CONTRACT' && (
-              <div className="grid grid-cols-3 gap-2.5 text-xs">
-                <div><label className="block text-zinc-400 mb-1">Gehalt / J. (€)</label><input type="number" value={salary} onChange={(e) => setSalary(Number(e.target.value))} className="w-full px-2 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-zinc-100" /></div>
-                <div><label className="block text-zinc-400 mb-1">Handgeld (€)</label><input type="number" value={signingBonus} onChange={(e) => setSigningBonus(Number(e.target.value))} className="w-full px-2 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-zinc-100" /></div>
-                <div><label className="block text-zinc-400 mb-1">Berater-Gebühr (€)</label><input type="number" value={agentFee} onChange={(e) => setAgentFee(Number(e.target.value))} className="w-full px-2 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-zinc-100" /></div>
-                <div><label className="block text-zinc-400 mb-1">Einsatzprämie (€)</label><input type="number" value={appBonus} onChange={(e) => setAppBonus(Number(e.target.value))} className="w-full px-2 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-zinc-100" /></div>
-                <div><label className="block text-zinc-400 mb-1">Torprämie (€)</label><input type="number" value={goalBonus} onChange={(e) => setGoalBonus(Number(e.target.value))} className="w-full px-2 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-zinc-100" /></div>
-                <div><label className="block text-zinc-400 mb-1">Klausel (€)</label><input type="number" value={releaseClause} onChange={(e) => setReleaseClause(Number(e.target.value))} className="w-full px-2 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-zinc-100" /></div>
-                <select value={playingTime} onChange={(e) => setPlayingTime(e.target.value as PlayingTimePromise)} className="col-span-2 px-2 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-zinc-100">
-                  <option value="Schlüsselspieler">Schlüsselspieler</option>
-                  <option value="Stammspieler">Stammspieler</option>
-                  <option value="Rotationsspieler">Rotationsspieler</option>
-                  <option value="Ergänzungsspieler">Ergänzungsspieler</option>
-                </select>
+              <div className="space-y-3 text-xs">
+                <div>
+                  <div className="flex justify-between mb-1">
+                    <span className="text-zinc-400">Jahresgehalt</span>
+                    <strong className="text-zinc-100">{formatEuro(salary)}</strong>
+                  </div>
+                  <div className="flex flex-wrap gap-1 mb-1.5">
+                    {[-5000, -1000, -500, 500, 1000, 5000].map((d) => (
+                      <button key={d} onClick={() => setSalary((v) => Math.max(10000, v + d))} className="px-2 py-0.5 rounded bg-[#0b0d10] border border-zinc-800 text-[10px] text-zinc-300">
+                        {d > 0 ? `+${d}` : d} €
+                      </button>
+                    ))}
+                  </div>
+                  <div className="text-[11px] bg-[#0b0d10] border border-zinc-800 rounded p-2 text-zinc-400">
+                    Budget-Impact Gehalt: neu <strong className={currentWageBill + salary > userClub.salaryBudgetYearly ? 'text-rose-400' : 'text-emerald-400'}>{formatEuro(currentWageBill + salary)}</strong> / {formatEuro(userClub.salaryBudgetYearly)}
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div><label className="block text-zinc-400 mb-1">Handgeld (€)</label><input type="number" step={500} value={signingBonus} onChange={(e) => setSigningBonus(Number(e.target.value))} className="w-full px-2 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-zinc-100" /></div>
+                  <div><label className="block text-zinc-400 mb-1">Berater-Gebühr (€)</label><input type="number" step={500} value={agentFee} onChange={(e) => setAgentFee(Number(e.target.value))} className="w-full px-2 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-zinc-100" /></div>
+                  <div><label className="block text-zinc-400 mb-1">Einsatzprämie (€)</label><input type="number" step={100} value={appBonus} onChange={(e) => setAppBonus(Number(e.target.value))} className="w-full px-2 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-zinc-100" /></div>
+                  <div><label className="block text-zinc-400 mb-1">Torprämie (€)</label><input type="number" step={100} value={goalBonus} onChange={(e) => setGoalBonus(Number(e.target.value))} className="w-full px-2 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-zinc-100" /></div>
+                  <div><label className="block text-zinc-400 mb-1">Klausel (€)</label><input type="number" step={5000} value={releaseClause} onChange={(e) => setReleaseClause(Number(e.target.value))} className="w-full px-2 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-zinc-100" /></div>
+                  <select value={playingTime} onChange={(e) => setPlayingTime(e.target.value as PlayingTimePromise)} className="px-2 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-zinc-100 self-end">
+                    <option value="Schlüsselspieler">Schlüsselspieler</option>
+                    <option value="Stammspieler">Stammspieler</option>
+                    <option value="Rotationsspieler">Rotationsspieler</option>
+                    <option value="Ergänzungsspieler">Ergänzungsspieler</option>
+                  </select>
+                </div>
                 <label className="flex items-center gap-1.5 text-zinc-300">
-                  <input type="checkbox" checked={guaranteedStarter} onChange={(e) => setGuaranteedStarter(e.target.checked)} /> Stammplatz
+                  <input type="checkbox" checked={guaranteedStarter} onChange={(e) => setGuaranteedStarter(e.target.checked)} /> Stammplatz-Garantie gewähren
                 </label>
                 <button
                   onClick={() => updateState((prev) => submitAgentContractOffer(prev, { salaryYearly: salary, contractYears: 3, signingBonus, agentFee, appearanceBonus: appBonus, goalBonus, guaranteedStarter, releaseClause: releaseClause > 0 ? releaseClause : null, playingTime }), false)}
-                  className="col-span-3 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-semibold"
+                  className="w-full py-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-semibold"
                 >
                   Vertrags-Poker abgeben
                 </button>
@@ -434,8 +527,6 @@ export const TransfersPage: React.FC = () => {
           </div>
         </div>
       )}
-
-      <ImportDataModal open={importOpen} onClose={() => setImportOpen(false)} gameState={gameState} onApply={(nextState, summary) => { updateState(() => nextState, false); showToast(summary, 'success'); }} />
     </div>
   );
 };

@@ -37,10 +37,14 @@ interface EventVisual {
 function getEventVisual(type: MatchEventType): EventVisual {
   switch (type) {
     case 'GOAL':
+    case 'OWN_GOAL':
       return {
-        cardCls: 'bg-emerald-950/60 border-emerald-700/80 text-emerald-100 font-semibold',
-        badgeLabel: 'TOR',
-        badgeCls: 'bg-emerald-600 text-white',
+        cardCls:
+          type === 'OWN_GOAL'
+            ? 'bg-rose-950/45 border-rose-700/80 text-rose-100 font-semibold'
+            : 'bg-emerald-950/60 border-emerald-700/80 text-emerald-100 font-semibold',
+        badgeLabel: type === 'OWN_GOAL' ? 'EIGENTOR' : 'TOR',
+        badgeCls: type === 'OWN_GOAL' ? 'bg-rose-700 text-white' : 'bg-emerald-600 text-white',
         Icon: Flame,
       };
     case 'RED_CARD':

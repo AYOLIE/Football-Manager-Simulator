@@ -1,6 +1,8 @@
 import type {
+  AllTimeClubRow,
   Club,
   ClubHistoryRecords,
+  Fixture,
   GameState,
   HallOfFameEntry,
   League,
@@ -9,6 +11,78 @@ import type {
   SeasonAwardSummary,
   UefaCountryCoefficient,
 } from '../types';
+
+export function createInitialAllTimeTable(clubs: Record<string, Club>): AllTimeClubRow[] {
+  return Object.values(clubs)
+    .filter((c) => c.countryCode === 'DE')
+    .map((c) => ({
+      clubId: c.id,
+      leagueTierSnapshot: c.tier,
+      seasons: 1,
+      played: 0,
+      won: 0,
+      drawn: 0,
+      lost: 0,
+      goalsFor: 0,
+      goalsAgainst: 0,
+      points: 0,
+      titles: 0,
+    }));
+}
+
+export function updateAllTimeTableFromFixtures(
+  table: AllTimeClubRow[],
+  fixtures: Fixture[],
+  clubs: Record<string, Club>
+): AllTimeClubRow[] {
+  const map = new Map<string, AllTimeClubRow>();
+  for (const row of table) map.set(row.clubId, { ...row });
+
+  for (const f of fixtures) {
+    if (!f.played || f.homeScore === null || f.awayScore === null) continue;
+    const hClub = clubs[f.homeClubId];
+    const aClub = clubs[f.awayClubId];
+    if (!hClub || !aClub || (hClub.countryCode !== 'DE' && aClub.countryCode !== 'DE')) continue;
+
+    const apply = (cid: string, gf: number, ga: number) => {
+      const c = clubs[cid];
+      if (!c || c.countryCode !== 'DE') return;
+      const cur = map.get(cid) ?? {
+        clubId: cid,
+        leagueTierSnapshot: c.tier,
+        seasons: 1,
+        played: 0,
+        won: 0,
+        drawn: 0,
+        lost: 0,
+        goalsFor: 0,
+        goalsAgainst: 0,
+        points: 0,
+        titles: 0,
+      };
+      cur.played += 1;
+      cur.goalsFor += gf;
+      cur.goalsAgainst += ga;
+      if (gf > ga) {
+        cur.won += 1;
+        cur.points += 3;
+      } else if (gf === ga) {
+        cur.drawn += 1;
+        cur.points += 1;
+      } else {
+        cur.lost += 1;
+      }
+      map.set(cid, cur);
+    };
+
+    apply(f.homeClubId, f.homeScore, f.awayScore);
+    apply(f.awayClubId, f.awayScore, f.homeScore);
+  }
+
+  return Array.from(map.values()).sort(
+    (a, b) => b.points - a.points || (b.goalsFor - b.goalsAgainst) - (a.goalsFor - a.goalsAgainst)
+  );
+}
 
 function formatSeasonLabel(year: number): string {
   return `${year}/${String((year + 1) % 100).padStart(2, '0')}`;

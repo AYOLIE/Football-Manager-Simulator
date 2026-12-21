@@ -853,6 +853,62 @@ export function submitAgentContractOffer(state: GameState, terms: AgentContractT
     const sellingClub = neg.sellingClubId ? state.clubs[neg.sellingClubId] : null;
     const clubs = { ...state.clubs };
 
+    const isBosmanPreContract =
+      neg.clubTerms.dealType === 'BUY' &&
+      neg.clubTerms.upfrontFee === 0 &&
+      neg.clubTerms.installmentsFee === 0 &&
+      sellingClub !== null &&
+      player.contractUntil <= state.seasonStartYear + 1 &&
+      state.currentMatchday >= 18;
+
+    const acclim = computeInitialAcclimation(state, player, buyingClub.id);
+    const isRecordFee =
+      neg.clubTerms.dealType === 'BUY' &&
+      immediateCost > (state.clubRecords?.recordSigning?.fee ?? 0) &&
+      immediateCost >= 50000;
+
+    if (isBosmanPreContract) {
+      const prePlayer = {
+        ...player,
+        preContract: {
+          targetClubId: buyingClub.id,
+          salaryYearly: terms.salaryYearly,
+          contractYears: terms.contractYears,
+          signedDate: state.currentDate,
+        },
+      };
+      const seasonLabel = `${state.seasonStartYear}/${String((state.seasonStartYear + 1) % 100).padStart(2, '0')}`;
+      return {
+        ...state,
+        players: { ...state.players, [player.id]: prePlayer },
+        activeNegotiation: {
+          ...neg,
+          stage: 'COMPLETED',
+          agentTerms: terms,
+          dialogue: [
+            ...neg.dialogue,
+            {
+              speaker: 'AGENT',
+              mood: 'DEAL',
+              text: `Berater: „Bosman-Vorvertrag unterzeichnet! ${player.firstName} ${player.lastName} wechselt ablösefrei zum Saisonende zu ${buyingClub.name}.“`,
+            },
+          ],
+        },
+        logbook: [
+          {
+            id: `log-bos-${Date.now()}`,
+            date: state.currentDate,
+            season: seasonLabel,
+            category: 'TRANSFER',
+            title: `Bosman-Vorvertrag: ${player.firstName} ${player.lastName}`,
+            description: `Ablösefreier Wechsel zum Saisonwechsel vereinbart (${terms.salaryYearly.toLocaleString('de-DE')} €/Jahr).`,
+            clubId: buyingClub.id,
+          },
+          ...state.logbook,
+        ],
+      };
+    }
+
     if (sellingClub) {
       clubs[sellingClub.id] = {
         ...sellingClub,
@@ -879,6 +935,8 @@ export function submitAgentContractOffer(state: GameState, terms: AgentContractT
       guaranteedStarter: terms.guaranteedStarter,
       transferListed: false,
       loanListed: false,
+      acclimationWeeksRemaining: acclim.weeks,
+      acclimationNote: acclim.note,
       morale: Math.min(95, player.morale + 10),
       scoutingByClub: {
         ...player.scoutingByClub,
@@ -908,11 +966,34 @@ export function submitAgentContractOffer(state: GameState, terms: AgentContractT
 
     const seasonLabel = `${state.seasonStartYear}/${String((state.seasonStartYear + 1) % 100).padStart(2, '0')}`;
     const dealLabel = neg.clubTerms.dealType === 'LOAN' ? 'Leihe' : 'Verpflichtung';
+    const nextRecords = isRecordFee
+      ? {
+          ...state.clubRecords,
+          recordSigning: {
+            playerName: `${player.firstName} ${player.lastName}`,
+            fee: immediateCost,
+            date: state.currentDate,
+          },
+        }
+      : state.clubRecords;
 
     return {
       ...state,
       clubs,
       players,
+      clubRecords: nextRecords,
+      lastMatchContextForPk: isRecordFee
+        ? {
+            myGoals: state.lastMatchContextForPk?.myGoals ?? 0,
+            oppGoals: state.lastMatchContextForPk?.oppGoals ?? 0,
+            opponentName: state.lastMatchContextForPk?.opponentName ?? '',
+            score: state.lastMatchContextForPk?.score ?? '0:0',
+            hadOwnGoal: state.lastMatchContextForPk?.hadOwnGoal ?? false,
+            hadRedCard: state.lastMatchContextForPk?.hadRedCard ?? false,
+            hadStoppageComeback: state.lastMatchContextForPk?.hadStoppageComeback ?? false,
+            brokeTransferRecord: true,
+          }
+        : state.lastMatchContextForPk,
       activeNegotiation: {
         ...neg,
         stage: 'COMPLETED',
@@ -984,4 +1065,155 @@ export function submitAgentContractOffer(state: GameState, terms: AgentContractT
 
 export function closeNegotiation(state: GameState): GameState {
   return { ...state, activeNegotiation: null };
+}
+
+/**
+ * Bosman-Regel (v0.4.0): Ablösefrei bei Vereinslosen oder Vorvertrag ab Rückrunde (ST 18) bei auslaufendem Vertrag.
+ */
+export function isBosmanEligible(state: GameState, player: GameState['players'][string]): boolean {
+  if (!player) return false;
+  if (player.clubId === null) return true;
+  if (player.clubId === state.manager.currentClubId) return false;
+  return player.contractUntil <= state.seasonStartYear + 1 && state.currentMatchday >= 18;
+}
+
+export function openBosmanNegotiation(state: GameState, playerId: string): GameState {
+  const clubId = state.manager.currentClubId;
+  const player = state.players[playerId];
+  if (!clubId || !player || !isBosmanEligible(state, player)) return state;
+  const buyingClub = state.clubs[clubId];
+  const isImmediate = player.clubId === null;
+
+  return {
+    ...state,
+    activeNegotiation: {
+      id: `neg-bosman-${Date.now()}`,
+      playerId,
+      sellingClubId: player.clubId,
+      buyingClubId: clubId,
+      stage: 'AGENT_CONTRACT',
+      patience: 100,
+      clubTerms: {
+        dealType: 'BUY',
+        upfrontFee: 0,
+        installmentsFee: 0,
+        installmentsYears: 0,
+        sellOnPercentage: 0,
+      },
+      agentTerms: {
+        salaryYearly: Math.round(player.salary * 1.1),
+        contractYears: 3,
+        signingBonus: Math.round(player.salary * 0.2),
+        agentFee: Math.round(player.salary * 0.06),
+        appearanceBonus: Math.round(player.salary * 0.015),
+        goalBonus: Math.round(player.salary * 0.01),
+        guaranteedStarter: false,
+        releaseClause: null,
+        playingTime: 'Stammspieler',
+      },
+      dialogue: [
+        {
+          speaker: 'AGENT',
+          mood: 'POSITIVE',
+          text: isImmediate
+            ? `Berater: „${player.firstName} ${player.lastName} ist vereinslos und ablösefrei sofort für ${buyingClub.name} spielberechtigt.“`
+            : `Berater (Bosman): „Der Vertrag läuft am Saisonende aus – wir dürfen ablösefrei über einen Vorvertrag zur neuen Saison verhandeln.“`,
+        },
+      ],
+    },
+  };
+}
+
+export function computeInitialAcclimation(
+  state: GameState,
+  player: GameState['players'][string],
+  targetClubId: string
+): { weeks: number; note: string } {
+  const club = state.clubs[targetClubId];
+  if (!club) return { weeks: 2, note: 'Kurze Eingewöhnungsphase' };
+  const playerCulture = state.countries[player.nationalityCode]?.nameCulture ?? 'DE';
+  const clubCulture = state.countries[club.countryCode]?.nameCulture ?? 'DE';
+  const sameCulture = playerCulture === clubCulture;
+  const compatriots = club.rosterIds.filter(
+    (id) => id !== player.id && state.players[id]?.nationalityCode === player.nationalityCode
+  ).length;
+  const trainer = club.staffIds.map((id) => state.staff[id]).find((s) => s?.role === 'Trainer');
+  const commBonus = (trainer?.attributes?.kommunikation ?? 50) >= 70 ? 1 : 0;
+
+  let weeks = sameCulture ? 2 : 7;
+  if (!sameCulture && compatriots > 0) weeks -= 2;
+  if (player.age <= 20) weeks += 1;
+  weeks = Math.max(1, weeks - commBonus);
+
+  const note = sameCulture
+    ? 'Gleiche Sprache – schnelle Integration erwartet'
+    : compatriots > 0
+      ? `Auslandswechsel – ${compatriots} Landsmann/Landsleute im Kader helfen`
+      : 'Neue Sprache & Liga – braucht einige Wochen Eingewöhnung';
+
+  return { weeks, note };
+}
+
+export function calculatePlayerSeverance(player: GameState['players'][string], seasonStartYear: number): number {
+  const remYears = Math.max(1, player.contractUntil - seasonStartYear);
+  return Math.round((remYears * player.salary * 0.45) / 500) * 500;
+}
+
+export function terminatePlayerWithSeverance(
+  state: GameState,
+  playerId: string
+): { state: GameState; error?: string; severance?: number } {
+  const clubId = state.manager.currentClubId;
+  if (!clubId) return { state, error: 'Kein Verein aktiv.' };
+  const club = state.clubs[clubId];
+  const player = state.players[playerId];
+  if (!player || player.clubId !== clubId) return { state, error: 'Spieler nicht im eigenen Kader.' };
+  if (club.rosterIds.length <= 14) {
+    return { state, error: 'Kader würde unter 14 Spieler fallen.' };
+  }
+  const severance = calculatePlayerSeverance(player, state.seasonStartYear);
+  if (club.transferBudget < severance) {
+    return { state, error: `Abfindung beträgt ${severance.toLocaleString('de-DE')} € – Budget reicht nicht.` };
+  }
+  const updatedClub = {
+    ...club,
+    rosterIds: club.rosterIds.filter((id) => id !== playerId),
+    transferBudget: club.transferBudget - severance,
+  };
+  const updatedPlayer = {
+    ...player,
+    clubId: null,
+    transferListed: true,
+    loanListed: false,
+    guaranteedStarter: false,
+    acclimationWeeksRemaining: 0,
+  };
+  const players = { ...state.players, [playerId]: updatedPlayer };
+  updatedClub.tactics = autoPickLineup(updatedClub, players, updatedClub.tactics.formation);
+
+  const season = `${state.seasonStartYear}/${String((state.seasonStartYear + 1) % 100).padStart(2, '0')}`;
+  return {
+    severance,
+    state: {
+      ...state,
+      clubs: { ...state.clubs, [clubId]: updatedClub },
+      players,
+      reserveTeam: {
+        ...state.reserveTeam,
+        playerIds: state.reserveTeam.playerIds.filter((id) => id !== playerId),
+      },
+      logbook: [
+        {
+          id: `log-pl-term-${Date.now()}`,
+          date: state.currentDate,
+          season,
+          category: 'TRANSFER',
+          title: `Vertrag aufgelöst: ${player.firstName} ${player.lastName}`,
+          description: `${player.lastName} ist ablösefrei. Abfindung an den Spieler: ${severance.toLocaleString('de-DE')} €.`,
+          clubId,
+        },
+        ...state.logbook,
+      ],
+    },
+  };
 }
