@@ -14,95 +14,92 @@ import {
   Sparkles,
   Zap,
 } from 'lucide-react';
-import type { MatchEvent, MatchEventType, MatchSpeed } from '../types';
+import type { FormationName, MatchEvent, MatchEventType, MatchSpeed, TacticalStyle } from '../types';
 import { useGame } from '../store/gameStore';
-import { applyLiveIntervention, stepLiveMatchMinute } from '../engine';
+import { ALL_FORMATIONS, applyLiveIntervention, autoPickLineup, stepLiveMatchMinute } from '../engine';
 import { ClubBadge } from '../components/Shared';
 
 const SPEEDS: readonly MatchSpeed[] = ['1x', '2x', '5x', 'Sofort'];
+const STYLES: readonly TacticalStyle[] = [
+  'Ausgewogen',
+  'Gegenpressing',
+  'Ballbesitz',
+  'Konter',
+  'Abwehrriegel',
+];
 
 interface EventVisual {
-  rowCls: string;
+  cardCls: string;
   badgeLabel: string;
   badgeCls: string;
   Icon: React.ComponentType<{ className?: string }>;
-  iconCls: string;
 }
 
 function getEventVisual(type: MatchEventType): EventVisual {
   switch (type) {
     case 'GOAL':
       return {
-        rowCls: 'bg-emerald-950/90 border-emerald-500/70 border-l-4 border-l-emerald-400 text-emerald-50 font-bold ring-1 ring-emerald-400/25 shadow-md',
+        cardCls: 'bg-emerald-50 border-emerald-300 text-emerald-950 font-semibold',
         badgeLabel: 'TOR',
-        badgeCls: 'bg-emerald-400 text-slate-950',
+        badgeCls: 'bg-emerald-600 text-white',
         Icon: Flame,
-        iconCls: 'text-emerald-300',
       };
     case 'RED_CARD':
       return {
-        rowCls: 'bg-rose-950/90 border-rose-500/70 border-l-4 border-l-rose-500 text-rose-50 font-bold ring-1 ring-rose-500/25 shadow-md',
+        cardCls: 'bg-rose-50 border-rose-300 text-rose-950 font-semibold',
         badgeLabel: 'ROT',
         badgeCls: 'bg-rose-600 text-white',
         Icon: OctagonAlert,
-        iconCls: 'text-rose-400',
       };
     case 'YELLOW_RED_CARD':
       return {
-        rowCls: 'bg-rose-950/90 border-rose-500/70 border-l-4 border-l-amber-400 text-rose-50 font-bold ring-1 ring-rose-500/25 shadow-md',
+        cardCls: 'bg-rose-50 border-rose-300 text-rose-950 font-semibold',
         badgeLabel: 'GELB-ROT',
-        badgeCls: 'bg-gradient-to-r from-amber-400 to-rose-600 text-slate-950',
+        badgeCls: 'bg-rose-600 text-white',
         Icon: OctagonAlert,
-        iconCls: 'text-amber-300',
       };
     case 'INJURY':
       return {
-        rowCls: 'bg-orange-950/90 border-orange-500/70 border-l-4 border-l-orange-400 text-orange-50 font-bold ring-1 ring-orange-400/20 shadow',
+        cardCls: 'bg-amber-50 border-amber-300 text-amber-950 font-semibold',
         badgeLabel: 'VERLETZUNG',
-        badgeCls: 'bg-orange-400 text-slate-950',
+        badgeCls: 'bg-amber-500 text-white',
         Icon: HeartPulse,
-        iconCls: 'text-orange-300',
       };
     case 'YELLOW_CARD':
       return {
-        rowCls: 'bg-amber-950/40 border-amber-500/40 border-l-4 border-l-amber-400 text-amber-100',
+        cardCls: 'bg-yellow-50/70 border-yellow-200 text-yellow-950',
         badgeLabel: 'GELB',
-        badgeCls: 'bg-amber-400/90 text-slate-950',
+        badgeCls: 'bg-yellow-400 text-slate-900',
         Icon: Flag,
-        iconCls: 'text-amber-300',
       };
     case 'WOODWORK':
       return {
-        rowCls: 'bg-sky-950/50 border-sky-500/40 border-l-4 border-l-sky-400 text-sky-100',
-        badgeLabel: 'ALUMINIUM',
-        badgeCls: 'bg-sky-500/30 text-sky-200 border border-sky-400/40',
+        cardCls: 'bg-sky-50 border-sky-200 text-sky-950',
+        badgeLabel: 'ALU',
+        badgeCls: 'bg-sky-600 text-white',
         Icon: Sparkles,
-        iconCls: 'text-sky-300',
       };
     case 'SUBSTITUTION':
       return {
-        rowCls: 'bg-indigo-950/40 border-indigo-500/40 text-indigo-100',
+        cardCls: 'bg-slate-50 border-slate-200 text-slate-800',
         badgeLabel: 'WECHSEL',
-        badgeCls: 'bg-indigo-500/30 text-indigo-200 border border-indigo-400/40',
+        badgeCls: 'bg-slate-700 text-white',
         Icon: ArrowLeftRight,
-        iconCls: 'text-indigo-300',
       };
     case 'HALFTIME':
     case 'FULLTIME':
       return {
-        rowCls: 'bg-slate-800/90 border-slate-600 text-white font-bold',
+        cardCls: 'bg-slate-100 border-slate-300 text-slate-900 font-semibold',
         badgeLabel: type === 'HALFTIME' ? 'HALBZEIT' : 'ABPFIFF',
-        badgeCls: 'bg-slate-600 text-white',
+        badgeCls: 'bg-slate-900 text-white',
         Icon: Clock,
-        iconCls: 'text-slate-200',
       };
     default:
       return {
-        rowCls: 'bg-slate-950/70 border-slate-800 text-slate-300',
+        cardCls: 'bg-white border-slate-200 text-slate-700',
         badgeLabel: type === 'OFFSIDE' ? 'ABSEITS' : type === 'KICKOFF' ? 'ANSTOSS' : 'AKTION',
-        badgeCls: 'bg-slate-800 text-slate-400',
+        badgeCls: 'bg-slate-200 text-slate-700',
         Icon: Radio,
-        iconCls: 'text-slate-500',
       };
   }
 }
@@ -141,17 +138,19 @@ export const LiveTickerPage: React.FC = () => {
 
   if (!session) {
     return (
-      <div className="max-w-xl mx-auto mt-16 bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center space-y-4">
-        <Radio className="w-10 h-10 text-emerald-400 mx-auto" />
-        <h2 className="text-xl font-extrabold text-white">Live-Match-Ticker</h2>
-        <p className="text-sm text-slate-400">
-          Starte Spieltag {gameState.currentMatchday}, um das Spiel mit Geschwindigkeiten (1x, 2x, 5x, Sofort) und Live-Eingriffen zu verfolgen.
+      <div className="max-w-lg mx-auto mt-16 bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-4">
+        <Radio className="w-8 h-8 text-slate-500 mx-auto" />
+        <h2 className="text-lg font-semibold text-slate-900">Matchday Live-Ticker</h2>
+        <p className="text-xs text-slate-500">
+          Starte Spieltag {gameState.currentMatchday}, um das Spiel mit Geschwindigkeiten (1x, 2x,
+          5x, Sofort) und direkten Taktik-Eingriffen zu verfolgen.
         </p>
         <button
           onClick={startMatchdayLive}
-          className="px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold inline-flex items-center gap-2"
+          className="px-5 py-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium inline-flex items-center gap-2"
         >
-          <Play className="w-4 h-4 fill-current" /> Spieltag {gameState.currentMatchday} anpfeifen
+          <Play className="w-3.5 h-3.5 fill-current" /> Spieltag {gameState.currentMatchday}{' '}
+          anpfeifen
         </button>
       </div>
     );
@@ -160,21 +159,24 @@ export const LiveTickerPage: React.FC = () => {
   const homeClub = gameState.clubs[session.homeClubId];
   const awayClub = gameState.clubs[session.awayClubId];
   const isHome = userClubId === session.homeClubId;
-  const myActiveLineup = isHome ? session.activeHomeLineup : session.activeAwayLineup;
   const myClub = gameState.clubs[userClubId];
+  const myActiveLineup = isHome ? session.activeHomeLineup : session.activeAwayLineup;
   const myBench = myClub.rosterIds.filter((id) => !myActiveLineup.includes(id));
 
-  const keyEvents: MatchEvent[] = session.events.filter(
-    (e) => e.type === 'GOAL' || e.type === 'RED_CARD' || e.type === 'YELLOW_RED_CARD' || e.type === 'INJURY'
-  );
-
-  const intervene = (type: 'TIME_WASTING' | 'ALL_OUT_ATTACK' | 'PARK_THE_BUS' | 'CAPTAIN_SPEECH') => {
+  const intervene = (
+    type: 'TIME_WASTING' | 'ALL_OUT_ATTACK' | 'PARK_THE_BUS' | 'CAPTAIN_SPEECH'
+  ) => {
     updateState(
       (prev) =>
         prev.activeLiveMatch
           ? {
               ...prev,
-              activeLiveMatch: applyLiveIntervention(prev.activeLiveMatch, userClubId, type, prev.players),
+              activeLiveMatch: applyLiveIntervention(
+                prev.activeLiveMatch,
+                userClubId,
+                type,
+                prev.players
+              ),
             }
           : prev,
       false
@@ -188,10 +190,13 @@ export const LiveTickerPage: React.FC = () => {
         prev.activeLiveMatch
           ? {
               ...prev,
-              activeLiveMatch: applyLiveIntervention(prev.activeLiveMatch, userClubId, 'SUBSTITUTE', prev.players, {
-                outPlayerId: subOut,
-                inPlayerId: subIn,
-              }),
+              activeLiveMatch: applyLiveIntervention(
+                prev.activeLiveMatch,
+                userClubId,
+                'SUBSTITUTE',
+                prev.players,
+                { outPlayerId: subOut, inPlayerId: subIn }
+              ),
             }
           : prev,
       false
@@ -201,20 +206,92 @@ export const LiveTickerPage: React.FC = () => {
     setSubIn('');
   };
 
+  const switchFormation = (formation: FormationName) => {
+    updateState((prev) => {
+      const c = prev.clubs[userClubId];
+      return {
+        ...prev,
+        clubs: {
+          ...prev.clubs,
+          [userClubId]: { ...c, tactics: autoPickLineup(c, prev.players, formation) },
+        },
+      };
+    }, false);
+  };
+
+  const switchStyle = (style: TacticalStyle) => {
+    updateState((prev) => {
+      const c = prev.clubs[userClubId];
+      return {
+        ...prev,
+        clubs: {
+          ...prev.clubs,
+          [userClubId]: { ...c, tactics: { ...c.tactics, style } },
+        },
+      };
+    }, false);
+  };
+
+  const keyEvents: MatchEvent[] = session.events.filter(
+    (e) =>
+      e.type === 'GOAL' ||
+      e.type === 'RED_CARD' ||
+      e.type === 'YELLOW_RED_CARD' ||
+      e.type === 'INJURY'
+  );
+
+  const renderEventRow = (ev: MatchEvent) => {
+    const vis = getEventVisual(ev.type);
+    const Icon = vis.Icon;
+    const isNeutral = !ev.clubId || ev.type === 'KICKOFF' || ev.type === 'HALFTIME' || ev.type === 'FULLTIME';
+    const isHomeEv = ev.clubId === session.homeClubId;
+
+    const pill = (
+      <div className={`px-3 py-2 rounded-xl border text-xs flex items-center gap-2 ${vis.cardCls}`}>
+        <span className="font-mono font-semibold text-slate-600 shrink-0">{ev.minute}’</span>
+        <span
+          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold shrink-0 ${vis.badgeCls}`}
+        >
+          <Icon className="w-3 h-3" /> {vis.badgeLabel}
+        </span>
+        <span className="leading-snug">{ev.text}</span>
+      </div>
+    );
+
+    if (isNeutral) {
+      return (
+        <div key={ev.id} className="grid grid-cols-1 md:grid-cols-12">
+          <div className="md:col-start-3 md:col-span-8">{pill}</div>
+        </div>
+      );
+    }
+
+    return (
+      <div key={ev.id} className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div>{isHomeEv ? pill : null}</div>
+        <div>{!isHomeEv ? pill : null}</div>
+      </div>
+    );
+  };
+
   return (
     <div className="max-w-6xl mx-auto space-y-4">
-      {/* Scoreboard */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
-        <div className="flex items-center justify-between text-xs text-slate-400 mb-3">
-          <span>{session.competitionName} • Spieltag {gameState.currentMatchday}</span>
-          <div className="flex items-center gap-1.5">
+      {/* Top Scoreboard: Both clubs left/right, large Spieluhr + switchable Tactics center */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+          <span>
+            {session.competitionName} • Spieltag {gameState.currentMatchday}
+          </span>
+          <div className="flex items-center gap-1">
             {SPEEDS.map((sp) => (
               <button
                 key={sp}
                 onClick={() => setSpeed(sp)}
                 disabled={session.isFinished}
-                className={`px-2.5 py-1 rounded text-[11px] font-bold transition ${
-                  speed === sp ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                className={`px-2.5 py-1 rounded-md border text-[11px] font-medium transition ${
+                  speed === sp
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
                 }`}
               >
                 {sp}
@@ -223,41 +300,96 @@ export const LiveTickerPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex items-center justify-around">
-          <div className="flex items-center gap-3 w-56">
-            <ClubBadge shortName={homeClub.shortName} primaryColor={homeClub.primaryColor} secondaryColor={homeClub.secondaryColor} size="lg" />
-            <div className="font-extrabold text-white text-base truncate">{homeClub.name}</div>
+        <div className="grid grid-cols-1 md:grid-cols-12 items-center gap-4">
+          {/* Home Club */}
+          <div className="md:col-span-4 flex items-center gap-3">
+            <ClubBadge
+              shortName={homeClub.shortName}
+              primaryColor={homeClub.primaryColor}
+              secondaryColor={homeClub.secondaryColor}
+              badgeUrl={homeClub.badgeUrl}
+              size="lg"
+            />
+            <div className="min-w-0">
+              <div className="font-semibold text-slate-900 text-base truncate">
+                {homeClub.name}
+              </div>
+              <div className="text-[11px] text-slate-500">
+                Schüsse {session.homeShots} • Ballbesitz {session.homePossession}%
+              </div>
+            </div>
           </div>
 
-          <div className="text-center">
-            <div className="text-4xl font-black text-white tracking-wider">
+          {/* Center Large Clock + Score + Tactics */}
+          <div className="md:col-span-4 text-center bg-[#f8f9fa] border border-slate-200 rounded-xl p-3 space-y-2">
+            <div className="text-3xl font-semibold text-slate-900 tracking-wide">
               {session.homeScore} : {session.awayScore}
             </div>
-            <div className="mt-1 inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-slate-950 border border-emerald-500/40 text-xs font-bold text-emerald-400">
-              {session.isFinished ? 'Abpfiff (90’)' : `${session.minute}’`}
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-slate-300 text-sm font-mono font-semibold text-slate-900">
+              <Clock className="w-3.5 h-3.5 text-slate-500" />
+              {session.isFinished ? '90’ Abpfiff' : `${String(session.minute).padStart(2, '0')}’`}
             </div>
-            <div className="text-[11px] text-slate-400 mt-1">
-              Schüsse {session.homeShots}:{session.awayShots} • Ballbesitz {session.homePossession}%:{100 - session.homePossession}%
+            <div className="flex items-center justify-center gap-1.5 pt-1">
+              <select
+                value={myClub.tactics.formation}
+                onChange={(e) => switchFormation(e.target.value as FormationName)}
+                disabled={session.isFinished}
+                className="px-2 py-1 rounded-md bg-white border border-slate-200 text-[11px] font-medium text-slate-800"
+              >
+                {ALL_FORMATIONS.map((f) => (
+                  <option key={f} value={f}>
+                    {f}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={myClub.tactics.style}
+                onChange={(e) => switchStyle(e.target.value as TacticalStyle)}
+                disabled={session.isFinished}
+                className="px-2 py-1 rounded-md bg-white border border-slate-200 text-[11px] font-medium text-slate-800"
+              >
+                {STYLES.map((st) => (
+                  <option key={st} value={st}>
+                    {st}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 
-          <div className="flex items-center justify-end gap-3 w-56 text-right">
-            <div className="font-extrabold text-white text-base truncate">{awayClub.name}</div>
-            <ClubBadge shortName={awayClub.shortName} primaryColor={awayClub.primaryColor} secondaryColor={awayClub.secondaryColor} size="lg" />
+          {/* Away Club */}
+          <div className="md:col-span-4 flex items-center justify-end gap-3 text-right">
+            <div className="min-w-0">
+              <div className="font-semibold text-slate-900 text-base truncate">
+                {awayClub.name}
+              </div>
+              <div className="text-[11px] text-slate-500">
+                Schüsse {session.awayShots} • Ballbesitz {100 - session.homePossession}%
+              </div>
+            </div>
+            <ClubBadge
+              shortName={awayClub.shortName}
+              primaryColor={awayClub.primaryColor}
+              secondaryColor={awayClub.secondaryColor}
+              badgeUrl={awayClub.badgeUrl}
+              size="lg"
+            />
           </div>
         </div>
 
-        {/* Highlighted Key Events Summary (instant glance at 5x / Sofort) */}
+        {/* Key Events Summary */}
         {keyEvents.length > 0 && (
-          <div className="mt-4 pt-3 border-t border-slate-800 flex flex-wrap gap-2">
+          <div className="pt-3 border-t border-slate-100 flex flex-wrap gap-1.5 justify-center">
             {keyEvents.map((ev) => {
-              const pName = ev.primaryPlayerId ? gameState.players[ev.primaryPlayerId]?.lastName : '';
+              const pName = ev.primaryPlayerId
+                ? gameState.players[ev.primaryPlayerId]?.lastName
+                : '';
               const chipCls =
                 ev.type === 'GOAL'
-                  ? 'bg-emerald-950/90 border-emerald-400/60 text-emerald-200'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
                   : ev.type === 'INJURY'
-                    ? 'bg-orange-950/90 border-orange-400/60 text-orange-200'
-                    : 'bg-rose-950/90 border-rose-500/70 text-rose-200';
+                    ? 'bg-amber-50 border-amber-200 text-amber-900'
+                    : 'bg-rose-50 border-rose-200 text-rose-900';
               const tag =
                 ev.type === 'GOAL'
                   ? 'TOR'
@@ -267,10 +399,13 @@ export const LiveTickerPage: React.FC = () => {
                       ? 'G/R'
                       : 'ROT';
               return (
-                <span key={`sum-${ev.id}`} className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-bold ${chipCls}`}>
-                  <span className="font-mono opacity-80">{ev.minute}’</span>
-                  <span>{tag}</span>
-                  {pName && <span className="text-white">{pName}</span>}
+                <span
+                  key={`sum-${ev.id}`}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-medium ${chipCls}`}
+                >
+                  <span className="font-mono">{ev.minute}’</span>
+                  <strong>{tag}</strong>
+                  {pName && <span>{pName}</span>}
                 </span>
               );
             })}
@@ -278,41 +413,47 @@ export const LiveTickerPage: React.FC = () => {
         )}
       </div>
 
-      {/* Live Interventions Bar */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap gap-2">
+      {/* Live Interventions */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-1.5">
           <button
             onClick={() => setSubOpen((v) => !v)}
             disabled={session.isFinished}
-            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-xs font-bold text-white flex items-center gap-1.5"
+            className="px-3 py-1.5 rounded-lg border border-slate-200 bg-[#f8f9fa] hover:bg-slate-100 disabled:opacity-40 text-xs font-medium text-slate-800 flex items-center gap-1.5"
           >
-            <ArrowLeftRight className="w-3.5 h-3.5 text-emerald-400" /> Auswechseln ({isHome ? session.modifiers.homeSubsUsed : session.modifiers.awaySubsUsed}/5)
+            <ArrowLeftRight className="w-3.5 h-3.5" /> Wechsel (
+            {isHome ? session.modifiers.homeSubsUsed : session.modifiers.awaySubsUsed}/5)
           </button>
           <button
             onClick={() => intervene('TIME_WASTING')}
             disabled={session.isFinished}
-            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-amber-700 disabled:opacity-40 text-xs font-bold text-amber-200 flex items-center gap-1.5"
+            className="px-3 py-1.5 rounded-lg border border-slate-200 bg-[#f8f9fa] hover:bg-slate-100 disabled:opacity-40 text-xs font-medium text-slate-800 flex items-center gap-1.5"
           >
             <Clock className="w-3.5 h-3.5" /> Zeitspiel
           </button>
           <button
             onClick={() => intervene('ALL_OUT_ATTACK')}
             disabled={session.isFinished}
-            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-700 disabled:opacity-40 text-xs font-bold text-rose-200 flex items-center gap-1.5"
+            className="px-3 py-1.5 rounded-lg border border-slate-200 bg-[#f8f9fa] hover:bg-slate-100 disabled:opacity-40 text-xs font-medium text-slate-800 flex items-center gap-1.5"
           >
             <Zap className="w-3.5 h-3.5" /> Vollgas
           </button>
           <button
             onClick={() => intervene('PARK_THE_BUS')}
             disabled={session.isFinished}
-            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-sky-700 disabled:opacity-40 text-xs font-bold text-sky-200 flex items-center gap-1.5"
+            className="px-3 py-1.5 rounded-lg border border-slate-200 bg-[#f8f9fa] hover:bg-slate-100 disabled:opacity-40 text-xs font-medium text-slate-800 flex items-center gap-1.5"
           >
             <Shield className="w-3.5 h-3.5" /> Block dichtmachen
           </button>
           <button
             onClick={() => intervene('CAPTAIN_SPEECH')}
-            disabled={session.isFinished || (isHome ? session.modifiers.homeMoraleBoostUsed : session.modifiers.awayMoraleBoostUsed)}
-            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-emerald-700 disabled:opacity-40 text-xs font-bold text-emerald-200 flex items-center gap-1.5"
+            disabled={
+              session.isFinished ||
+              (isHome
+                ? session.modifiers.homeMoraleBoostUsed
+                : session.modifiers.awayMoraleBoostUsed)
+            }
+            className="px-3 py-1.5 rounded-lg border border-slate-200 bg-[#f8f9fa] hover:bg-slate-100 disabled:opacity-40 text-xs font-medium text-slate-800 flex items-center gap-1.5"
           >
             <Megaphone className="w-3.5 h-3.5" /> Kapitäns-Ansprache
           </button>
@@ -321,50 +462,59 @@ export const LiveTickerPage: React.FC = () => {
         {session.isFinished && (
           <button
             onClick={() => void finishMatchdayAndAdvance(session)}
-            className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold flex items-center gap-1.5"
+            className="px-4 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium flex items-center gap-1.5"
           >
-            <FastForward className="w-4 h-4" /> Spieltag abschließen & weiter
+            <FastForward className="w-3.5 h-3.5" /> Spieltag abschließen & weiter
           </button>
         )}
       </div>
 
       {/* Sub Selector */}
       {subOpen && !session.isFinished && (
-        <div className="bg-slate-900 border border-emerald-500/40 rounded-xl p-3 flex flex-wrap items-center gap-3 text-xs">
-          <select value={subOut} onChange={(e) => setSubOut(e.target.value)} className="px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-white">
+        <div className="bg-white border border-slate-200 rounded-xl p-3 flex flex-wrap items-center gap-2.5 text-xs">
+          <select
+            value={subOut}
+            onChange={(e) => setSubOut(e.target.value)}
+            className="px-2.5 py-1.5 rounded-lg bg-[#f8f9fa] border border-slate-200 text-slate-900"
+          >
             <option value="">Raus (Startelf)…</option>
             {myActiveLineup.map((id) => (
-              <option key={id} value={id}>{gameState.players[id]?.primaryPosition} – {gameState.players[id]?.lastName}</option>
+              <option key={id} value={id}>
+                {gameState.players[id]?.primaryPosition} – {gameState.players[id]?.lastName}
+              </option>
             ))}
           </select>
-          <select value={subIn} onChange={(e) => setSubIn(e.target.value)} className="px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-white">
+          <select
+            value={subIn}
+            onChange={(e) => setSubIn(e.target.value)}
+            className="px-2.5 py-1.5 rounded-lg bg-[#f8f9fa] border border-slate-200 text-slate-900"
+          >
             <option value="">Rein (Bank/Kader)…</option>
             {myBench.map((id) => (
-              <option key={id} value={id}>{gameState.players[id]?.primaryPosition} – {gameState.players[id]?.lastName} ({gameState.players[id]?.attributes.overall})</option>
+              <option key={id} value={id}>
+                {gameState.players[id]?.primaryPosition} – {gameState.players[id]?.lastName} (
+                {gameState.players[id]?.attributes.overall})
+              </option>
             ))}
           </select>
-          <button onClick={confirmSub} className="px-3 py-1.5 rounded bg-emerald-600 text-white font-bold">
+          <button
+            onClick={confirmSub}
+            className="px-3 py-1.5 rounded-lg bg-slate-900 text-white font-medium"
+          >
             Wechsel durchführen
           </button>
         </div>
       )}
 
-      {/* Event Stream */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 max-h-[440px] overflow-y-auto space-y-2">
-        {[...session.events].reverse().map((ev) => {
-          const vis = getEventVisual(ev.type);
-          const Icon = vis.Icon;
-          return (
-            <div key={ev.id} className={`px-3 py-2.5 rounded-xl border text-xs flex items-center gap-3 transition ${vis.rowCls}`}>
-              <span className="font-mono font-black text-slate-300 w-9 shrink-0">{ev.minute}’</span>
-              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-black tracking-wide shrink-0 ${vis.badgeCls}`}>
-                <Icon className="w-3 h-3" />
-                {vis.badgeLabel}
-              </span>
-              <span className="leading-snug">{ev.text}</span>
-            </div>
-          );
-        })}
+      {/* Split Left / Right Event Stream */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-4">
+        <div className="grid grid-cols-2 gap-3 pb-2.5 mb-3 border-b border-slate-100 text-[11px] font-semibold text-slate-500">
+          <div>{homeClub.name} (Heim)</div>
+          <div className="text-right">{awayClub.name} (Auswärts)</div>
+        </div>
+        <div className="max-h-[420px] overflow-y-auto space-y-2 pr-1">
+          {[...session.events].reverse().map(renderEventRow)}
+        </div>
       </div>
     </div>
   );

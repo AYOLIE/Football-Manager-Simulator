@@ -166,6 +166,8 @@ function finalizeOutgoingTransfer(
   players[player.id] = {
     ...player,
     clubId: buyingClub.id,
+    loanedFromClubId: terms.dealType === 'LOAN' ? sellingClub.id : undefined,
+    loanReturnDate: terms.dealType === 'LOAN' ? `${state.seasonStartYear + 1}-06-30` : undefined,
     morale: Math.min(95, player.morale + 5),
   };
 
@@ -315,7 +317,7 @@ export function counterIncomingOffer(
   }
 
   const sportdir = seller.staffIds.map((id) => state.staff[id]).find((s) => s?.role === 'Sportdirektor');
-  const sellerLeverage = sportdir ? Math.min(0.14, (sportdir.skill - 40) * 0.0025) : 0;
+  const sellerLeverage = sportdir ? Math.min(0.14, ((sportdir.attributes?.kommunikation ?? sportdir.skill) - 40) * 0.0025) : 0;
 
   const demandScore =
     counterTerms.dealType === 'LOAN'
@@ -510,7 +512,7 @@ export function submitClubOffer(state: GameState, terms: ClubTransferTerms): Gam
   const sportdir = buyingClub.staffIds
     .map((id) => state.staff[id])
     .find((s) => s?.role === 'Sportdirektor');
-  const discount = sportdir ? Math.min(0.12, (sportdir.skill - 40) * 0.0022) : 0;
+  const discount = sportdir ? Math.min(0.12, ((sportdir.attributes?.kommunikation ?? sportdir.skill) - 40) * 0.0022) : 0;
 
   if (terms.dealType === 'LOAN') {
     const minLoanFee = Math.round(player.marketValue * 0.06 * (1 - discount));
@@ -699,6 +701,9 @@ export function submitAgentContractOffer(state: GameState, terms: AgentContractT
     const updatedPlayer = {
       ...player,
       clubId: buyingClub.id,
+      loanedFromClubId: neg.clubTerms.dealType === 'LOAN' ? sellingClub?.id : undefined,
+      loanReturnDate:
+        neg.clubTerms.dealType === 'LOAN' ? `${state.seasonStartYear + 1}-06-30` : undefined,
       salary: terms.salaryYearly,
       contractUntil: state.seasonStartYear + terms.contractYears,
       releaseClause: terms.releaseClause ?? undefined,

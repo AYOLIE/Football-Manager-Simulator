@@ -80,6 +80,8 @@ export interface Player {
   salary: number;
   contractUntil: number;
   releaseClause?: number;
+  loanedFromClubId?: string;
+  loanReturnDate?: string;
   form: number;
   freshness: number;
   morale: number;

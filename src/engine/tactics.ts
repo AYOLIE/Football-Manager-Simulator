@@ -13,7 +13,7 @@ export const ALL_FORMATIONS: readonly FormationName[] = [
   '4-2-3-1',
   '3-5-2',
   '5-3-2',
-  '4-4-2 Raute',
+  '4-4-2',
   '4-1-4-1',
   '3-4-2-1',
   '4-3-2-1',
@@ -74,7 +74,7 @@ export const FORMATIONS: Record<FormationName, FormationSlot[]> = {
     { slotId: 'lst', label: 'ST', requiredPosition: 'ST', x: 36, y: 20 },
     { slotId: 'rst', label: 'ST', requiredPosition: 'ST', x: 64, y: 20 },
   ],
-  '4-4-2 Raute': [
+  '4-4-2': [
     { slotId: 'gk', label: 'TW', requiredPosition: 'TW', x: 50, y: 90 },
     { slotId: 'lb', label: 'LV', requiredPosition: 'LV', x: 16, y: 74 },
     { slotId: 'lcb', label: 'IV', requiredPosition: 'IV', x: 38, y: 76 },
@@ -172,7 +172,8 @@ export function autoPickLineup(
   playersMap: Record<string, Player>,
   formation: FormationName
 ): TacticsSetup {
-  const slots = FORMATIONS[formation];
+  const safeFormation: FormationName = FORMATIONS[formation] ? formation : '4-4-2';
+  const slots = FORMATIONS[safeFormation];
   const available = club.rosterIds
     .map((id) => playersMap[id])
     .filter((p): p is Player => Boolean(p && p.injuryDaysRemaining === 0 && p.suspensionMatches === 0));
@@ -213,7 +214,7 @@ export function autoPickLineup(
     null;
 
   return {
-    formation,
+    formation: safeFormation,
     style: club.tactics?.style ?? 'Ausgewogen',
     lineup,
     bench,
@@ -226,7 +227,7 @@ export function calculateTeamMatchRatings(
   playersMap: Record<string, Player>,
   staffMap: Record<string, StaffMember>
 ): { attack: number; midfield: number; defense: number; goalkeeper: number; overall: number; coachBonus: number } {
-  const slots = FORMATIONS[club.tactics.formation];
+  const slots = FORMATIONS[club.tactics.formation] ?? FORMATIONS['4-4-2'];
   const atk: number[] = [];
   const mid: number[] = [];
   const def: number[] = [];
@@ -247,7 +248,8 @@ export function calculateTeamMatchRatings(
   }
 
   const trainer = club.staffIds.map((id) => staffMap[id]).find((s) => s?.role === 'Trainer');
-  const coachBonus = trainer ? (trainer.skill - 50) * 0.08 : 0;
+  const trainerTaktik = trainer?.attributes?.taktik ?? trainer?.skill ?? 50;
+  const coachBonus = trainer ? (trainerTaktik - 50) * 0.08 : 0;
 
   const avg = (arr: number[]) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 50);
   const styleBonus =

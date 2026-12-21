@@ -10,7 +10,7 @@ export interface ElectronAPI {
     defaultFileName: string,
     jsonString: string
   ) => Promise<{ canceled: boolean; filePath?: string }>;
-  importFileDialog: () => Promise<{ fileName: string; content: string } | null>;
+  importFileDialog: () => Promise<{ fileName: string; content: string; base64?: string } | null>;
 }
 
 declare global {

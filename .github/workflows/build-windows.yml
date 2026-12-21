@@ -2,14 +2,16 @@ name: Build Windows Installer
 
 on:
   push:
-    branches: [main, master]
     tags: ['v*']
-  pull_request:
-    branches: [main, master]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optionales GitHub-Release-Tag (z. B. v0.1.0), um die EXE anzuhängen'
+        required: false
+        type: string
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-windows:
@@ -39,8 +41,21 @@ jobs:
       - name: Upload Windows Installer Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: fussball-manager-deutschland-windows
+          name: football-manager-simulator-windows
           path: |
             release/*.exe
-            release/*.yml
+            release/*.exe.blockmap
+            release/latest.yml
           if-no-files-found: error
+
+      - name: Attach Windows Installer to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}
+          name: Football Manager Simulator ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}
+          generate_release_notes: true
+          files: |
+            release/*.exe
+            release/*.exe.blockmap
+            release/latest.yml

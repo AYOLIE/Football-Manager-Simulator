@@ -40,8 +40,9 @@ function createWindow() {
     height: 900,
     minWidth: 1180,
     minHeight: 740,
-    backgroundColor: '#090d16',
-    title: 'Fußball-Manager Deutschland',
+    backgroundColor: '#f8f9fa',
+    title: 'Football Manager Simulator',
+    icon: path.join(__dirname, '../build/icon.ico'),
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -119,12 +120,24 @@ ipcMain.handle('save:exportDialog', async (_event, defaultFileName, jsonString) 
 
 ipcMain.handle('save:importDialog', async () => {
   const { canceled, filePaths } = await dialog.showOpenDialog({
-    title: 'Datei importieren (JSON / CSV)',
+    title: 'Datei importieren (JSON / CSV / Excel)',
     properties: ['openFile'],
-    filters: [{ name: 'JSON oder CSV', extensions: ['json', 'csv'] }],
+    filters: [
+      { name: 'Daten-Import (Excel, CSV, JSON)', extensions: ['json', 'csv', 'xlsx', 'xls'] },
+    ],
   });
   if (canceled || !filePaths || filePaths.length === 0) return null;
   const chosen = filePaths[0];
+  const ext = path.extname(chosen).toLowerCase();
+  const isBinary = ext === '.xlsx' || ext === '.xls';
+  if (isBinary) {
+    const buf = fs.readFileSync(chosen);
+    return {
+      fileName: path.basename(chosen),
+      content: '',
+      base64: buf.toString('base64'),
+    };
+  }
   return {
     fileName: path.basename(chosen),
     content: fs.readFileSync(chosen, 'utf-8'),

@@ -1,11 +1,14 @@
 import type {
   Club,
+  DayTrainingSchedule,
   GameState,
   MedicalReport,
   Player,
   StaffMember,
   TrainingDay,
   TrainingFocus,
+  WeeklyTrainingPlan,
+  WeeklyTrainingTimetable,
 } from '../types';
 import { TRAINING_DAYS } from '../types';
 
@@ -17,8 +20,53 @@ export const TRAINING_LOAD_IMPACT: Record<TrainingFocus, { freshness: number; at
   Defensivarbeit: { freshness: -5, attrBoost: 'DEF', injuryFactor: 1.2 },
   Athletik: { freshness: -8, attrBoost: 'PAC / PHY', injuryFactor: 2.0 },
   Standards: { freshness: -2, attrBoost: 'PAS / SHO', injuryFactor: 0.5 },
-  Regeneration: { freshness: +9, attrBoost: 'Frische +', injuryFactor: 0.2 },
+  Frei: { freshness: +9, attrBoost: 'Energie +', injuryFactor: 0.2 },
 };
+
+function getSafeImpact(focus: string): { freshness: number; attrBoost: string; injuryFactor: number } {
+  if (focus === 'Regeneration') return TRAINING_LOAD_IMPACT.Frei;
+  return TRAINING_LOAD_IMPACT[focus as TrainingFocus] ?? TRAINING_LOAD_IMPACT.Frei;
+}
+
+export function buildTimetableFromPlan(plan: WeeklyTrainingPlan): WeeklyTrainingTimetable {
+  const out = {} as WeeklyTrainingTimetable;
+  for (const day of TRAINING_DAYS) {
+    const raw = (plan[day] as string) === 'Regeneration' ? 'Frei' : plan[day];
+    const focus = (TRAINING_LOAD_IMPACT[raw] ? raw : 'Frei') as TrainingFocus;
+    const afternoon: TrainingFocus = focus === 'Frei' ? 'Frei' : focus === 'Athletik' || focus === 'Pressing' ? 'Passen' : 'Standards';
+    const sched: DayTrainingSchedule = [
+      { slot: 'Vormittag', timeLabel: '10:00–12:00', hours: 2, focus },
+      { slot: 'Nachmittag', timeLabel: '15:00–17:00', hours: 2, focus: afternoon },
+    ];
+    out[day] = sched;
+  }
+  return out;
+}
+
+export function syncPlanFromTimetable(timetable: WeeklyTrainingTimetable): WeeklyTrainingPlan {
+  const plan = {} as WeeklyTrainingPlan;
+  for (const day of TRAINING_DAYS) {
+    const [am, pm] = timetable[day];
+    if (am.focus === 'Frei' && pm.focus === 'Frei') {
+      plan[day] = 'Frei';
+    } else if (am.focus === 'Frei') {
+      plan[day] = pm.focus;
+    } else {
+      plan[day] = am.focus;
+    }
+  }
+  return plan;
+}
+
+export function getWeeklyTrainingHours(timetable: WeeklyTrainingTimetable): number {
+  let total = 0;
+  for (const day of TRAINING_DAYS) {
+    for (const block of timetable[day]) {
+      if (block.focus !== 'Frei') total += block.hours;
+    }
+  }
+  return total;
+}
 
 function findStaffByRole(club: Club, staffMap: Record<string, StaffMember>, role: StaffMember['role']): StaffMember | undefined {
   return club.staffIds.map((id) => staffMap[id]).find((s) => s?.role === role);
@@ -37,24 +85,38 @@ export function evaluateWeeklyTrainingPlan(
   const doctor = findStaffByRole(club, staffMap, 'Teamarzt');
   const athletik = findStaffByRole(club, staffMap, 'Athletiktrainer');
 
-  const physioMitigation = physio ? (physio.skill - 45) * 0.08 : -2;
-  const doctorMitigation = doctor ? (doctor.skill - 45) * 0.07 : -2;
-  const athletikMitigation = athletik ? (athletik.skill - 45) * 0.05 : -1;
+  const physioSkill = physio?.attributes?.fitness ?? physio?.skill ?? 45;
+  const doctorSkill = doctor?.attributes?.fitness ?? doctor?.skill ?? 45;
+  const athletikSkill = athletik?.attributes?.fitness ?? athletik?.skill ?? 45;
+
+  const physioMitigation = physio ? (physioSkill - 45) * 0.08 : -2;
+  const doctorMitigation = doctor ? (doctorSkill - 45) * 0.07 : -2;
+  const athletikMitigation = athletik ? (athletikSkill - 45) * 0.05 : -1;
 
   let rawFreshnessDelta = 0;
   let highIntensityDays = 0;
-  let regenDays = 0;
+  let freeDays = 0;
   const blockedDays: TrainingDay[] = [];
 
   for (const day of TRAINING_DAYS) {
-    const focus = club.trainingPlan[day];
-    const impact = TRAINING_LOAD_IMPACT[focus];
-    rawFreshnessDelta += impact.freshness;
-    if (impact.freshness <= -7) {
-      highIntensityDays++;
-    }
-    if (focus === 'Regeneration') {
-      regenDays++;
+    const tt = club.trainingTimetable?.[day];
+    if (tt) {
+      const amImp = getSafeImpact(tt[0].focus);
+      const pmImp = getSafeImpact(tt[1].focus);
+      const dayDelta = (amImp.freshness + pmImp.freshness) * 0.55;
+      rawFreshnessDelta += dayDelta;
+      if (dayDelta <= -6.5) highIntensityDays++;
+      if (tt[0].focus === 'Frei' && tt[1].focus === 'Frei') freeDays++;
+    } else {
+      const focus = club.trainingPlan[day];
+      const impact = getSafeImpact(focus);
+      rawFreshnessDelta += impact.freshness;
+      if (impact.freshness <= -7) {
+        highIntensityDays++;
+      }
+      if ((focus as string) === 'Frei' || (focus as string) === 'Regeneration') {
+        freeDays++;
+      }
     }
   }
 
@@ -81,16 +143,16 @@ export function evaluateWeeklyTrainingPlan(
       Math.round(
         8 +
           highIntensityDays * 9 -
-          regenDays * 5 +
+          freeDays * 5 +
           Math.max(0, 75 - avgFreshness) * 0.45 -
           doctorMitigation * 1.1
       )
     )
   );
 
-  if ((severelyFatiguedCount >= 3 || avgFreshness < 48) && highIntensityDays >= 2 && regenDays === 0) {
+  if ((severelyFatiguedCount >= 3 || avgFreshness < 48) && highIntensityDays >= 2 && freeDays === 0) {
     for (const day of TRAINING_DAYS) {
-      if (TRAINING_LOAD_IMPACT[club.trainingPlan[day]].freshness <= -7) {
+      if (getSafeImpact(club.trainingPlan[day]).freshness <= -7) {
         blockedDays.push(day);
       }
     }
@@ -98,7 +160,7 @@ export function evaluateWeeklyTrainingPlan(
       status: 'BLOCKED',
       weeklyFreshnessDelta: adjustedFreshnessDelta,
       injuryRiskPercent,
-      physioAdvice: `${physio ? `${physio.firstName} ${physio.lastName}` : 'Physio-Team'}: STOP! Akute Überlastung bei ${severelyFatiguedCount} Spielern. Mindestens einen Regenerationstag einplanen.`,
+      physioAdvice: `${physio ? `${physio.firstName} ${physio.lastName}` : 'Physio-Team'}: STOP! Akute Überlastung bei ${severelyFatiguedCount} Spielern. Mindestens einen freien Tag (Frei) einplanen.`,
       doctorAdvice: `${doctor ? `Dr. ${doctor.lastName}` : 'Teamarzt'}: Intensive Einheiten (${blockedDays.join(', ')}) medizinisch gesperrt – hohes Muskelverletzungs-Risiko (${injuryRiskPercent}%).`,
       criticalPlayerIds,
       blockedDays,
@@ -110,8 +172,8 @@ export function evaluateWeeklyTrainingPlan(
       status: 'WARNING',
       weeklyFreshnessDelta: adjustedFreshnessDelta,
       injuryRiskPercent,
-      physioAdvice: `${physio ? `${physio.firstName} ${physio.lastName}` : 'Physio-Team'}: Hohe Belastung erkannt. Ein zusätzlicher Regenerationstag schützt die Frische.`,
-      doctorAdvice: `${doctor ? `Dr. ${doctor.lastName}` : 'Teamarzt'}: Verletzungsrisiko liegt bei ${injuryRiskPercent}%. Bitte Frischewerte unter 55% beobachten.`,
+      physioAdvice: `${physio ? `${physio.firstName} ${physio.lastName}` : 'Physio-Team'}: Hohe Belastung erkannt. Ein zusätzlicher freier Tag (Frei) schützt die Energie.`,
+      doctorAdvice: `${doctor ? `Dr. ${doctor.lastName}` : 'Teamarzt'}: Verletzungsrisiko liegt bei ${injuryRiskPercent}%. Bitte Fitnesswerte unter 55% beobachten.`,
       criticalPlayerIds,
       blockedDays: [],
     };
@@ -121,7 +183,7 @@ export function evaluateWeeklyTrainingPlan(
     status: 'OK',
     weeklyFreshnessDelta: adjustedFreshnessDelta,
     injuryRiskPercent,
-    physioAdvice: `${physio ? `${physio.firstName} ${physio.lastName}` : 'Physio-Team'}: Gute Belastungssteuerung. Mannschaft bleibt spritzig.`,
+    physioAdvice: `${physio ? `${physio.firstName} ${physio.lastName}` : 'Physio-Team'}: Gute Belastungssteuerung. Mannschaft behält hohe Energie.`,
     doctorAdvice: `${doctor ? `Dr. ${doctor.lastName}` : 'Teamarzt'}: Medizinisch grünes Licht (${injuryRiskPercent}% Verletzungsrisiko).`,
     criticalPlayerIds,
     blockedDays: [],
@@ -159,11 +221,17 @@ export function applyWeeklyTraining(state: GameState, clubId: string): GameState
     let injuryDays = Math.max(0, p.injuryDaysRemaining - (doctor && doctor.skill >= 65 ? 8 : 7));
     let suspension = p.suspensionMatches;
 
-    // Apply freshness delta (blocked days count as Regeneration!)
+    // Apply energy delta (blocked days count as Frei!)
     let weeklyDelta = 0;
     for (const day of TRAINING_DAYS) {
-      const focus = report.blockedDays.includes(day) ? 'Regeneration' : club.trainingPlan[day];
-      weeklyDelta += TRAINING_LOAD_IMPACT[focus].freshness * 0.45;
+      if (report.blockedDays.includes(day)) {
+        weeklyDelta += TRAINING_LOAD_IMPACT.Frei.freshness * 0.45;
+      } else if (club.trainingTimetable?.[day]) {
+        const [am, pm] = club.trainingTimetable[day];
+        weeklyDelta += ((getSafeImpact(am.focus).freshness + getSafeImpact(pm.focus).freshness) * 0.5) * 0.45;
+      } else {
+        weeklyDelta += getSafeImpact(club.trainingPlan[day]).freshness * 0.45;
+      }
     }
     const freshness = Math.max(28, Math.min(100, Math.round(p.freshness + weeklyDelta + 5))); // weekend recovery included
 
@@ -175,7 +243,10 @@ export function applyWeeklyTraining(state: GameState, clubId: string): GameState
     // Attribute growth towards hidden potential
     const attrs = { ...p.attributes };
     if (p.attributes.overall < p.potential && injuryDays === 0) {
-      const coachSkill = p.age <= 21 ? (youthCoach?.skill ?? trainer?.skill ?? 50) : (trainer?.skill ?? 50);
+      const coachSkill =
+        p.age <= 21
+          ? (youthCoach?.attributes?.jugend ?? youthCoach?.skill ?? trainer?.attributes?.jugend ?? trainer?.skill ?? 50)
+          : (trainer?.attributes?.taktik ?? trainer?.skill ?? 50);
       const ageFactor = p.age <= 20 ? 1.5 : p.age <= 23 ? 1.0 : p.age <= 26 ? 0.45 : 0.1;
       const growthChance = (0.04 + coachSkill / 1200) * ageFactor * (p.isWonderkid ? 1.5 : 1.0);
       if (nextRand() < growthChance) {

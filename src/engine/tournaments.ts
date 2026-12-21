@@ -742,6 +742,17 @@ export function advanceTournamentNextRound(inputState: GameState, tournamentId: 
             : t.type === 'CHAMPIONS_LEAGUE' || t.type === 'EUROPA_LEAGUE' || t.type === 'CONFERENCE_LEAGUE' || t.type === 'UEFA_SUPERCUP'
               ? 'EUROPA'
               : 'POKAL';
+          const winClub = !t.isNationalTeam ? state.clubs[winnerId] : undefined;
+          const topScorer = winClub
+            ? winClub.rosterIds
+                .map((id) => state.players[id])
+                .filter(Boolean)
+                .sort((a, b) => b.seasonStats.goals - a.seasonStats.goals)[0]
+            : undefined;
+          const plaqueNote =
+            topScorer && topScorer.seasonStats.goals > 0
+              ? `Final-Saison Topscorer: ${topScorer.firstName} ${topScorer.lastName} (${topScorer.seasonStats.goals})`
+              : `Finale: ${round.name}`;
           const trophy = createTrophyEntry({
             competitionId: t.id,
             competitionName: t.name,
@@ -751,6 +762,7 @@ export function advanceTournamentNextRound(inputState: GameState, tournamentId: 
             clubId: !t.isNationalTeam ? winnerId : null,
             clubName: winnerName,
             icon,
+            plaqueNote,
           });
           state.trophies = [trophy, ...(state.trophies ?? [])];
           state.manager = {

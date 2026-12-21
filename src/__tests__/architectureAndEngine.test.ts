@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
+import * as XLSX from 'xlsx';
 import {
   computeInitialClubBudgets,
   generateWorld,
@@ -9,7 +10,8 @@ import {
 } from '../data/generator';
 import { ALL_CLUB_SEEDS } from '../data/clubsSeed';
 import { COUNTRIES_LIST } from '../data/countries';
-import { ALL_STAFF_ROLES, type GameState } from '../types';
+import { applyImportPreview, parseImportPreview } from '../data/importer';
+import { ALL_STAFF_ROLES, ALL_TRAINING_FOCUSES, type GameState } from '../types';
 import {
   acceptIncomingOffer,
   advanceTournamentNextRound,
@@ -28,10 +30,12 @@ import {
   rejectIncomingOffer,
   renameTrophy,
   simulateFixtureInstant,
+  STANDARD_TROPHIES_CATALOG,
   stepLiveMatchMinute,
   submitAgentContractOffer,
   submitClubOffer,
   triggerManualDismissal,
+  updateTrophyDetails,
 } from '../engine';
 
 describe('Architektur- & Domain-Invarianten', () => {
@@ -77,19 +81,27 @@ describe('Architektur- & Domain-Invarianten', () => {
     expect((ALL_STAFF_ROLES as readonly string[]).includes('Cheftrainer')).toBe(false);
   });
 
-  it('stellt alle 10 geforderten Grundordnungen bereit', () => {
+  it('stellt alle 10 geforderten Grundordnungen ohne Zusatz "Raute" bereit', () => {
     expect(ALL_FORMATIONS).toEqual([
       '4-3-3',
       '4-2-3-1',
       '3-5-2',
       '5-3-2',
-      '4-4-2 Raute',
+      '4-4-2',
       '4-1-4-1',
       '3-4-2-1',
       '4-3-2-1',
       '5-4-1',
       '4-2-2-2',
     ]);
+    expect((ALL_TRAINING_FOCUSES as readonly string[]).includes('Frei')).toBe(true);
+    expect((ALL_TRAINING_FOCUSES as readonly string[]).includes('Regeneration')).toBe(false);
+  });
+
+  it('enthält generierte App-Icons und Vereinswappen-Ordner', () => {
+    expect(fs.existsSync(path.resolve(process.cwd(), 'build/icon.ico'))).toBe(true);
+    expect(fs.existsSync(path.resolve(process.cwd(), 'public/logo.png'))).toBe(true);
+    expect(fs.existsSync(path.resolve(process.cwd(), 'public/badges/sample-crest.svg'))).toBe(true);
   });
 });
 
@@ -124,7 +136,7 @@ describe('World-Generator, Seeds & Spiellogik', () => {
   });
 
   it('bereinigt Städtenamen, Stadien und stellt ausgeglichene Kader & 9 Staff-Rollen überall sicher', () => {
-    const moreira = ALL_CLUB_SEEDS.find((c) => c.name.includes('Moreira'));
+    const moreira = ALL_CLUB_SEEDS.find((c) => c.name.includes('Moreiren'));
     expect(moreira?.city).toBe('Moreira de Cónegos');
     const milan = ALL_CLUB_SEEDS.filter((c) => c.city === 'Mailand');
     expect(milan).toHaveLength(2);
@@ -138,6 +150,15 @@ describe('World-Generator, Seeds & Spiellogik', () => {
       expect(bal.ok).toBe(true);
       expect(bal.goalkeepers).toBeGreaterThanOrEqual(2);
       expect(club.staffIds).toHaveLength(9);
+      for (const sid of club.staffIds) {
+        const s = world.staff[sid];
+        expect(s.attributes.taktik).toBeGreaterThanOrEqual(30);
+        expect(s.attributes.jugend).toBeGreaterThanOrEqual(30);
+        expect(s.attributes.fitness).toBeGreaterThanOrEqual(30);
+        expect(s.attributes.kommunikation).toBeGreaterThanOrEqual(30);
+      }
+      expect(club.trainingTimetable).toBeDefined();
+      expect(club.trainingPlan.Fr).toBe('Frei');
     }
   });
 
@@ -419,7 +440,8 @@ describe('World-Generator, Seeds & Spiellogik', () => {
     expect(lastAgentReply.reasons).toContain('Rolle im Kader zu klein');
   });
 
-  it('speichert gewonnene Trophäen und erlaubt frei editierbare Custom-Namen', () => {
+  it('speichert gewonnene Trophäen, bietet Standard-Katalog und editierbare Plaketten', () => {
+    expect(STANDARD_TROPHIES_CATALOG.length).toBeGreaterThanOrEqual(12);
     const trophy = createTrophyEntry({
       competitionId: 'de-bl1',
       competitionName: '1. Bundesliga',
@@ -435,5 +457,55 @@ describe('World-Generator, Seeds & Spiellogik', () => {
     const withTrophy = { ...world, trophies: [trophy] };
     const renamed = renameTrophy(withTrophy, trophy.id, 'Wunder-Schale 26/27');
     expect(renamed.trophies[0].customName).toBe('Wunder-Schale 26/27');
+
+    const updated = updateTrophyDetails(renamed, trophy.id, {
+      customName: 'Meister 26/27',
+      plaqueNote: 'Final-Held: M. Weber',
+    });
+    expect(updated.trophies[0].customName).toBe('Meister 26/27');
+    expect(updated.trophies[0].plaqueNote).toBe('Final-Held: M. Weber');
+  });
+
+  it('unterstützt Excel (.xlsx) und CSV Import-Vorschau inkl. Wappen-Mapping', () => {
+    const firstClub = world.clubs[startClubId];
+    const wb = XLSX.utils.book_new();
+    const clubsSheet = XLSX.utils.json_to_sheet([
+      { clubId: firstClub.id, newName: 'SC Test-Import', badgeUrl: 'sample-crest.svg' },
+    ]);
+    const playersSheet = XLSX.utils.json_to_sheet([
+      {
+        firstName: 'Lukas',
+        lastName: 'Import',
+        age: 21,
+        nationalityCode: 'DE',
+        clubId: firstClub.id,
+        position: 'ST',
+        overall: 68,
+      },
+    ]);
+    XLSX.utils.book_append_sheet(wb, clubsSheet, 'Clubs');
+    XLSX.utils.book_append_sheet(wb, playersSheet, 'Players');
+    const b64 = XLSX.write(wb, { type: 'base64', bookType: 'xlsx' }) as string;
+
+    const preview = parseImportPreview(world, { fileName: 'pack.xlsx', base64: b64 });
+    expect(preview.format).toBe('xlsx');
+    expect(preview.clubRenamesCount).toBe(1);
+    expect(preview.badgeMappingsCount).toBe(1);
+    expect(preview.players).toHaveLength(1);
+    expect(preview.clubUpdates[0].badgeUrl).toBe('./badges/sample-crest.svg');
+
+    const report = applyImportPreview(world, preview);
+    expect(report.renamedClubs).toBe(1);
+    expect(report.mappedBadges).toBe(1);
+    expect(report.importedPlayers).toBe(1);
+    expect(report.updatedState.clubs[firstClub.id].name).toBe('SC Test-Import');
+    expect(report.updatedState.clubs[firstClub.id].badgeUrl).toBe('./badges/sample-crest.svg');
+
+    const csvPreview = parseImportPreview(world, {
+      fileName: 'badges.csv',
+      content: `club,badge\n${firstClub.shortName},custom-logo.png`,
+    });
+    expect(csvPreview.badgeMappingsCount).toBe(1);
+    expect(csvPreview.clubUpdates[0].badgeUrl).toBe('./badges/custom-logo.png');
   });
 });

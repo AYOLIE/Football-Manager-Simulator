@@ -25,6 +25,7 @@ import { ALL_CLUB_SEEDS, LEAGUE_SEEDS, type ClubSeed } from './clubsSeed';
 import { autoPickLineup } from '../engine/tactics';
 import { computeMatchdayDate } from '../engine/competition';
 import { buildAllSeasonTournaments } from '../engine/tournaments';
+import { buildTimetableFromPlan } from '../engine/training';
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -164,7 +165,7 @@ const DEFAULT_TRAINING_PLAN: WeeklyTrainingPlan = {
   Di: 'Pressing',
   Mi: 'Schuss',
   Do: 'Standards',
-  Fr: 'Regeneration',
+  Fr: 'Frei',
 };
 
 const ROLE_SPECIALTIES: Record<StaffRole, readonly string[]> = {
@@ -474,6 +475,29 @@ export function generateWorld(options: GenerateWorldOptions): GameState {
     const baseSkill = tier === 1 ? 76 : tier === 2 ? 66 : tier === 3 ? 58 : 48;
     const skill = clamp(baseSkill + (rng() - 0.5) * 20, 35, 95);
     const id = `staff-${staffCounter++}`;
+
+    const bias = (t: number, j: number, f: number, k: number) => ({
+      taktik: clamp(skill + t + (rng() - 0.5) * 12, 30, 97),
+      jugend: clamp(skill + j + (rng() - 0.5) * 12, 30, 97),
+      fitness: clamp(skill + f + (rng() - 0.5) * 12, 30, 97),
+      kommunikation: clamp(skill + k + (rng() - 0.5) * 12, 30, 97),
+    });
+
+    const attributes =
+      role === 'Trainer'
+        ? bias(7, 0, 1, 3)
+        : role === 'Athletiktrainer'
+          ? bias(-4, -3, 9, -2)
+          : role === 'Physio' || role === 'Teamarzt'
+            ? bias(-8, -4, 10, 2)
+            : role === 'Sportdirektor'
+              ? bias(1, 0, -6, 9)
+              : role === 'Scout'
+                ? bias(4, 3, -5, 4)
+                : role === 'Jugendleiter' || role === 'Jugendcoach' || role === 'Jugendscout'
+                  ? bias(0, 9, -1, 3)
+                  : bias(0, 0, 0, 0);
+
     return {
       id,
       firstName: pick(rng, FIRST_NAMES[culture]),
@@ -483,7 +507,15 @@ export function generateWorld(options: GenerateWorldOptions): GameState {
       role,
       clubId,
       skill,
-      tacticalOrMedicalSkill: clamp(skill + (rng() - 0.5) * 10, 32, 97),
+      tacticalOrMedicalSkill:
+        role === 'Physio' || role === 'Teamarzt' || role === 'Athletiktrainer'
+          ? attributes.fitness
+          : role === 'Jugendleiter' || role === 'Jugendcoach' || role === 'Jugendscout'
+            ? attributes.jugend
+            : role === 'Sportdirektor'
+              ? attributes.kommunikation
+              : attributes.taktik,
+      attributes,
       salary: Math.round((tier === 1 ? 380000 : tier === 2 ? 120000 : tier === 3 ? 58000 : 28000) * (skill / 60) / 1000) * 1000,
       contractUntil: seasonStartYear + 1 + Math.floor(rng() * 3),
       specialty: pick(rng, ROLE_SPECIALTIES[role]),
@@ -614,6 +646,7 @@ export function generateWorld(options: GenerateWorldOptions): GameState {
       isSelectableStart: clubSeed.tier === 4 && isGerman,
       primaryColor: clubSeed.primaryColor,
       secondaryColor: clubSeed.secondaryColor,
+      badgeUrl: clubSeed.badgeUrl,
       stadiumName: clubSeed.stadiumName,
       stadiumCapacity: clubSeed.stadiumCapacity,
       reputation: clubSeed.reputation,
@@ -630,6 +663,7 @@ export function generateWorld(options: GenerateWorldOptions): GameState {
         captainId: null,
       },
       trainingPlan: { ...DEFAULT_TRAINING_PLAN },
+      trainingTimetable: buildTimetableFromPlan(DEFAULT_TRAINING_PLAN),
     };
 
     club.tactics = autoPickLineup(club, players, '4-2-3-1');

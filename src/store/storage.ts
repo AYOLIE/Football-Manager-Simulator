@@ -93,19 +93,43 @@ export async function exportSaveFile(state: GameState): Promise<boolean> {
   return true;
 }
 
-export async function openImportFile(): Promise<{ fileName: string; content: string } | null> {
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+export async function openImportFile(): Promise<{
+  fileName: string;
+  content: string;
+  base64?: string;
+} | null> {
   if (typeof window !== 'undefined' && window.electronAPI) {
     return window.electronAPI.importFileDialog();
   }
   return new Promise((resolve) => {
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = '.json,.csv';
+    input.accept = '.json,.csv,.xlsx,.xls';
     input.onchange = async () => {
       const file = input.files?.[0];
       if (!file) return resolve(null);
-      const content = await file.text();
-      resolve({ fileName: file.name, content });
+      const lower = file.name.toLowerCase();
+      if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) {
+        const buf = await file.arrayBuffer();
+        resolve({
+          fileName: file.name,
+          content: '',
+          base64: arrayBufferToBase64(buf),
+        });
+      } else {
+        const content = await file.text();
+        resolve({ fileName: file.name, content });
+      }
     };
     input.click();
   });

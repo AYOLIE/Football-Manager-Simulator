@@ -10,7 +10,7 @@ export type TrainingFocus =
   | 'Defensivarbeit'
   | 'Athletik'
   | 'Standards'
-  | 'Regeneration';
+  | 'Frei';
 
 export const ALL_TRAINING_FOCUSES: readonly TrainingFocus[] = [
   'Dribbling',
@@ -20,10 +20,21 @@ export const ALL_TRAINING_FOCUSES: readonly TrainingFocus[] = [
   'Defensivarbeit',
   'Athletik',
   'Standards',
-  'Regeneration',
+  'Frei',
 ] as const;
 
 export type WeeklyTrainingPlan = Record<TrainingDay, TrainingFocus>;
+
+export interface TrainingSessionBlock {
+  slot: 'Vormittag' | 'Nachmittag';
+  timeLabel: string;
+  hours: number;
+  focus: TrainingFocus;
+}
+
+export type DayTrainingSchedule = [TrainingSessionBlock, TrainingSessionBlock];
+
+export type WeeklyTrainingTimetable = Record<TrainingDay, DayTrainingSchedule>;
 
 export interface MedicalReport {
   status: 'OK' | 'WARNING' | 'BLOCKED';

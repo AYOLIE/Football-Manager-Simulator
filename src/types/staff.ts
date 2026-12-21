@@ -21,6 +21,13 @@ export const ALL_STAFF_ROLES: readonly StaffRole[] = [
   'Jugendscout',
 ] as const;
 
+export interface StaffSubAttributes {
+  taktik: number;
+  jugend: number;
+  fitness: number;
+  kommunikation: number;
+}
+
 export interface StaffMember {
   id: string;
   firstName: string;
@@ -31,6 +38,7 @@ export interface StaffMember {
   clubId: string | null;
   skill: number;
   tacticalOrMedicalSkill: number;
+  attributes: StaffSubAttributes;
   salary: number;
   contractUntil: number;
   specialty: string;

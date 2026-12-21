@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <path d="M32 4 L54 12 V30 C54 44.5 44.4 55.2 32 60 C19.6 55.2 10 44.5 10 30 V12 Z" fill="#1e293b" stroke="#cbd5e1" stroke-width="2.5"/>
+  <path d="M32 9 L49 15.5 V29.5 C49 41.2 41.6 49.9 32 54.2 C22.4 49.9 15 41.2 15 29.5 V15.5 Z" fill="#f8fafc"/>
+  <path d="M32 9 L49 15.5 V29.5 C49 41.2 41.6 49.9 32 54.2 Z" fill="#2563eb" opacity="0.9"/>
+  <circle cx="32" cy="31" r="10" fill="#0f172a" opacity="0.14"/>
+  <text x="32" y="36" text-anchor="middle" font-family="Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a">FC</text>
+</svg>

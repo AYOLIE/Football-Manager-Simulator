@@ -39,6 +39,31 @@ export function computeMatchdayDate(
     .slice(0, 10);
 }
 
+export interface StandardTrophyTemplate {
+  competitionId: string;
+  title: string;
+  subtitle: string;
+  icon: TrophyIconType;
+}
+
+export const STANDARD_TROPHIES_CATALOG: readonly StandardTrophyTemplate[] = [
+  { competitionId: 'de-bl1', title: 'Deutsche Meisterschaft', subtitle: '1. Bundesliga – Meister-Schale', icon: 'SCHALE' },
+  { competitionId: 'de-bl2', title: '2. Bundesliga', subtitle: 'Zweitliga-Meisterschale', icon: 'SCHALE' },
+  { competitionId: 'de-l3', title: '3. Liga', subtitle: 'Drittliga-Meisterschale', icon: 'SCHALE' },
+  { competitionId: 'dfb-pokal', title: 'DFB-Pokal', subtitle: 'Deutscher Pokalsieger', icon: 'POKAL' },
+  { competitionId: 'dfl-supercup', title: 'DFL-Supercup', subtitle: 'Meister vs. Pokalsieger', icon: 'POKAL' },
+  { competitionId: 'ucl', title: 'Champions League', subtitle: 'Europapokal der Landesmeister', icon: 'EUROPA' },
+  { competitionId: 'uel', title: 'Europa League', subtitle: 'Europäischer Pokalwettbewerb', icon: 'EUROPA' },
+  { competitionId: 'uecl', title: 'Conference League', subtitle: 'UEFA Conference Trophäe', icon: 'EUROPA' },
+  { competitionId: 'uefa-supercup', title: 'UEFA Super Cup', subtitle: 'CL-Sieger vs. EL-Sieger', icon: 'EUROPA' },
+  { competitionId: 'club-wc', title: 'Klub-WM', subtitle: 'FIFA Klub-Weltmeister', icon: 'WELT' },
+  { competitionId: 'wm', title: 'Weltmeisterschaft (WM)', subtitle: 'Nationalmannschafts-Weltpokal', icon: 'WELT' },
+  { competitionId: 'em', title: 'Europameisterschaft (EM)', subtitle: 'UEFA-Europameister', icon: 'EUROPA' },
+  { competitionId: 'copa-america', title: 'Copa América', subtitle: 'Südamerika-Meister', icon: 'WELT' },
+  { competitionId: 'afrika-cup', title: 'Afrika-Cup', subtitle: 'CAF-Afrikameister', icon: 'WELT' },
+  { competitionId: 'asien-cup', title: 'Asien-Cup', subtitle: 'AFC-Asienmeister', icon: 'WELT' },
+] as const;
+
 export function createTrophyEntry(params: {
   competitionId: string;
   competitionName: string;
@@ -49,6 +74,7 @@ export function createTrophyEntry(params: {
   clubName: string;
   icon: TrophyIconType;
   customName?: string;
+  plaqueNote?: string;
 }): TrophyEntry {
   const defaultName =
     params.competitionId === 'de-bl1'
@@ -72,6 +98,7 @@ export function createTrophyEntry(params: {
     clubName: params.clubName,
     icon: params.icon,
     customName: params.customName?.trim() || defaultName,
+    plaqueNote: params.plaqueNote?.trim() || undefined,
   };
 }
 
@@ -80,11 +107,24 @@ export function renameTrophy(
   trophyId: string,
   customName: string
 ): GameState {
-  const trimmed = customName.trim();
-  if (!trimmed) return state;
-  const trophies = (state.trophies ?? []).map((t) =>
-    t.id === trophyId ? { ...t, customName: trimmed } : t
-  );
+  return updateTrophyDetails(state, trophyId, { customName });
+}
+
+export function updateTrophyDetails(
+  state: GameState,
+  trophyId: string,
+  patch: { customName?: string; plaqueNote?: string }
+): GameState {
+  const trophies = (state.trophies ?? []).map((t) => {
+    if (t.id !== trophyId) return t;
+    const nextCustomName = patch.customName !== undefined ? patch.customName.trim() : t.customName;
+    const nextPlaque = patch.plaqueNote !== undefined ? patch.plaqueNote.trim() : t.plaqueNote;
+    return {
+      ...t,
+      customName: nextCustomName || t.customName,
+      plaqueNote: nextPlaque || undefined,
+    };
+  });
   return {
     ...state,
     trophies,
@@ -492,6 +532,14 @@ export function resolveSeasonPromotionAndRelegation(state: GameState): {
       userLeague.table[0]?.clubId === userClub.id &&
       userLeague.table[0]?.played > 0
     ) {
+      const topScorer = userClub.rosterIds
+        .map((id) => state.players[id])
+        .filter(Boolean)
+        .sort((a, b) => b.seasonStats.goals - a.seasonStats.goals)[0];
+      const plaqueNote =
+        topScorer && topScorer.seasonStats.goals > 0
+          ? `Topscorer: ${topScorer.firstName} ${topScorer.lastName} (${topScorer.seasonStats.goals} Tore)`
+          : undefined;
       const trophy = createTrophyEntry({
         competitionId: userLeague.id,
         competitionName: userLeague.name,
@@ -501,6 +549,7 @@ export function resolveSeasonPromotionAndRelegation(state: GameState): {
         clubId: userClub.id,
         clubName: userClub.name,
         icon: 'SCHALE',
+        plaqueNote,
       });
       trophies.unshift(trophy);
       manager = {

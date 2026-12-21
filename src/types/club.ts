@@ -1,5 +1,5 @@
 import type { TacticsSetup } from './tactics';
-import type { WeeklyTrainingPlan } from './training';
+import type { WeeklyTrainingPlan, WeeklyTrainingTimetable } from './training';
 
 export interface Club {
   id: string;
@@ -12,6 +12,7 @@ export interface Club {
   isSelectableStart: boolean;
   primaryColor: string;
   secondaryColor: string;
+  badgeUrl?: string;
   stadiumName: string;
   stadiumCapacity: number;
   reputation: number;
@@ -22,4 +23,5 @@ export interface Club {
   staffIds: string[];
   tactics: TacticsSetup;
   trainingPlan: WeeklyTrainingPlan;
+  trainingTimetable?: WeeklyTrainingTimetable;
 }

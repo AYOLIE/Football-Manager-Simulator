@@ -82,6 +82,7 @@ export interface TrophyEntry {
   clubName: string;
   icon: TrophyIconType;
   customName: string;
+  plaqueNote?: string;
 }
 
 export interface LogbookEntry {
