@@ -34,12 +34,23 @@ export type PotentialAssessment =
   | 'Top-Talent'
   | 'Wunderkind';
 
+export type PlayerPersonality = 'Loyal' | 'Söldner' | 'Hitzkopf' | 'Profi' | 'Rampensau';
+
+export type RelegationClauseType =
+  | 'KEINE'
+  | 'GEHALTSREDUKTION_25'
+  | 'FREIGABE_ABLOESEFREI'
+  | 'FIXE_AUSSTIEGSKLAUSEL';
+
+export type DevelopmentArchetype = 'Naturtalent' | 'Spätstarter' | 'Hohes Potenzial' | 'Standard';
+
 export interface ScoutingIntel {
   status: ScoutingStatus;
   progress: number;
   assignedScoutId: string | null;
   estimatedRanges: Record<AttributeKey, AttributeRange>;
   potentialAssessment?: PotentialAssessment;
+  developmentArchetype?: DevelopmentArchetype;
   lastUpdatedDate?: string;
 }
 
@@ -88,8 +99,31 @@ export interface Player {
   rehabIntensity?: 'Konservativ' | 'Standard' | 'Forciert';
   recentInjuryProneUntilMatchday?: number;
   guaranteedStarter?: boolean;
+  personality?: PlayerPersonality;
+  retiringAtSeasonEnd?: boolean;
+  consecutiveBenchMatches?: number;
+  consecutiveTribuneMatches?: number;
+  promisedRole?: 'Schlüsselspieler' | 'Stammspieler' | 'Rotationsspieler' | 'Ergänzungsspieler' | 'Perspektivspieler';
+  appearanceBonus?: number;
+  goalBonus?: number;
+  cleanSheetBonus?: number;
+  relegationClause?: RelegationClauseType;
+  relegationReleaseFee?: number;
+  sellOnClausePercent?: number;
+  sellOnBeneficiaryClubId?: string;
+  loanFee?: number;
+  loanBuyOption?: number;
+  loanRecallAllowed?: boolean;
+  contractFrozen?: boolean;
+  contractUltimatum?: {
+    deadlineMatchday: number;
+    minSalaryDemand: number;
+    status: 'ACTIVE' | 'RESOLVED' | 'EXPIRED';
+  };
   acclimationWeeksRemaining?: number;
   acclimationNote?: string;
+  acclimationFactors?: string[];
+  languageBuddyAssigned?: boolean;
   preContract?: {
     targetClubId: string;
     salaryYearly: number;

@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, FastForward } from 'lucide-react';
 import { useGame } from '../store/gameStore';
-import { resolveSeasonPromotionAndRelegation } from '../engine';
+import { executeFullSeasonTransition } from '../engine';
 import { ClubBadge } from '../components/Shared';
+import { CupBackgroundTicker } from '../components/CupBackgroundTicker';
 
 const MONTH_NAMES = [
   'Januar', 'Februar', 'März', 'April', 'Mai', 'Juni',
@@ -182,9 +183,9 @@ export const CalendarPage: React.FC = () => {
   };
 
   const handleSeasonTransition = () => {
-    const res = resolveSeasonPromotionAndRelegation(gameState);
+    const res = executeFullSeasonTransition(gameState);
     updateState(() => res.nextState, false);
-    showToast('Saisonwechsel mit Auf-/Abstieg, Bosman-Wechseln, Awards & 5-Jahres-Wertung abgeschlossen.', 'success');
+    showToast('Saisonwechsel mit Saison-Archiv, Auf-/Abstieg, Bosman-Wechseln & neuen Turnieren abgeschlossen.', 'success');
   };
 
   const getEventStyle = (ev: DayEvent) => {
@@ -307,6 +308,10 @@ export const CalendarPage: React.FC = () => {
           <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-rose-950 border border-rose-800" /> Deadline Day</span>
         </div>
       </div>
+
+      {(gameState.recentCupResults ?? []).some((c) => !c.dismissed) && (
+        <CupBackgroundTicker compact />
+      )}
     </div>
   );
 };

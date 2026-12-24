@@ -9,7 +9,7 @@ export type TrainingFocus =
   | 'Pressing'
   | 'Defensivarbeit'
   | 'Athletik'
-  | 'Standards'
+  | 'Positionsspiel'
   | 'Frei';
 
 export const ALL_TRAINING_FOCUSES: readonly TrainingFocus[] = [
@@ -19,7 +19,7 @@ export const ALL_TRAINING_FOCUSES: readonly TrainingFocus[] = [
   'Pressing',
   'Defensivarbeit',
   'Athletik',
-  'Standards',
+  'Positionsspiel',
   'Frei',
 ] as const;
 

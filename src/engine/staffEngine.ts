@@ -1,10 +1,12 @@
 import {
   STAFF_ROLE_STAT_LABELS,
   type GameState,
+  type Player,
   type StaffMember,
   type StaffRole,
   type StaffSubAttributes,
 } from '../types';
+import { autoPickLineup } from './tactics';
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, Math.round(v)));
@@ -91,6 +93,160 @@ export function getRoleSpecificStats(member: StaffMember): Array<{ label: string
       ? member.roleAttributes
       : computeRoleSpecificAttributes(member.role, baseAttrs, member.skill);
   return labels.map((label) => ({ label, value: map[label] ?? member.skill }));
+}
+
+export function getStaffRoleOverall(member: StaffMember): number {
+  const stats = getRoleSpecificStats(member);
+  if (stats.length === 0) return member.skill;
+  return Math.round(stats.reduce((s, st) => s + st.value, 0) / stats.length);
+}
+
+export function canConvertPlayerToStaff(player: Player): boolean {
+  return player.age >= 32 || Boolean(player.retiringAtSeasonEnd) || (player.age >= 30 && player.injuryDaysRemaining >= 35);
+}
+
+export type PlayerStaffTrack = 'CO_TRAINER' | 'SCOUT' | 'JUGENDCOACH';
+
+/**
+ * Karriereende & Umschulung eines Veteranen zu Co-Trainer (als Rolle 'Trainer'), Scout oder Jugendcoach.
+ * Bewahrt exakt die 9 verbindlichen Staff-Rollen.
+ */
+export function convertRetiringPlayerToStaff(
+  state: GameState,
+  playerId: string,
+  targetTrack: PlayerStaffTrack,
+  assignDirectlyToClub = false
+): { state: GameState; error?: string; createdStaff?: StaffMember } {
+  const clubId = state.manager.currentClubId;
+  if (!clubId) return { state, error: 'Kein Verein aktiv.' };
+  const club = state.clubs[clubId];
+  const player = state.players[playerId];
+  if (!player || player.clubId !== clubId) {
+    return { state, error: 'Spieler nicht im eigenen Kader.' };
+  }
+  if (!canConvertPlayerToStaff(player)) {
+    return { state, error: 'Umschulung erst ab 32 Jahren, bei Karriereende-Ankündigung oder schwerer Verletzung ab 30 J.' };
+  }
+  if (club.rosterIds.length <= 14) {
+    return { state, error: 'Kader würde unter 14 Spieler fallen.' };
+  }
+  if (player.primaryPosition === 'TW') {
+    const otherGk = club.rosterIds.filter((id) => id !== playerId && state.players[id]?.primaryPosition === 'TW').length;
+    if (otherGk < 1) {
+      return { state, error: 'Mindestens 1 Torwart muss im Kader bleiben.' };
+    }
+  }
+
+  const mappedRole: StaffRole =
+    targetTrack === 'CO_TRAINER'
+      ? 'Trainer'
+      : targetTrack === 'SCOUT'
+        ? 'Scout'
+        : 'Jugendcoach';
+  const specialty =
+    targetTrack === 'CO_TRAINER'
+      ? 'Ex-Profi (Co-Trainer & Spielanalyse)'
+      : targetTrack === 'SCOUT'
+        ? 'Ex-Profi (Spielersichtung & Netzwerk)'
+        : 'Ex-Profi (Nachwuchsförderung)';
+
+  const personalityBonus = player.personality === 'Profi' || player.personality === 'Loyal' ? 6 : 0;
+  const baseSkill = clamp(
+    player.attributes.overall * 0.72 + player.age * 0.45 + personalityBonus,
+    42,
+    88
+  );
+  const subAttrs: StaffSubAttributes = {
+    taktik: clamp(player.attributes.passing * 0.45 + player.attributes.defending * 0.35 + baseSkill * 0.2, 35, 92),
+    jugend: clamp(baseSkill + (targetTrack === 'JUGENDCOACH' ? 8 : 0) + (player.personality === 'Loyal' ? 4 : 0), 35, 92),
+    fitness: clamp(player.attributes.physical * 0.55 + baseSkill * 0.45, 35, 92),
+    kommunikation: clamp(baseSkill + (player.personality === 'Profi' || player.personality === 'Loyal' ? 6 : -2), 35, 92),
+  };
+  const roleAttributes = computeRoleSpecificAttributes(mappedRole, subAttrs, baseSkill);
+  const staffId = `staff-expro-${Date.now()}-${player.id.slice(-4)}`;
+  const createdStaff: StaffMember = {
+    id: staffId,
+    firstName: player.firstName,
+    lastName: player.lastName,
+    age: Math.max(32, player.age),
+    nationalityCode: player.nationalityCode,
+    role: mappedRole,
+    clubId: assignDirectlyToClub ? clubId : null,
+    skill: baseSkill,
+    tacticalOrMedicalSkill: mappedRole === 'Trainer' ? subAttrs.taktik : subAttrs.jugend,
+    attributes: subAttrs,
+    roleAttributes,
+    salary: Math.max(18000, Math.round((player.salary * 0.5) / 1000) * 1000),
+    contractUntil: state.seasonStartYear + 2,
+    specialty,
+  };
+
+  const clubs = { ...state.clubs };
+  const staffMap = { ...state.staff, [staffId]: createdStaff };
+  let nextFreeAgents = [staffId, ...state.freeAgentStaffIds];
+  let nextStaffIds = [...club.staffIds];
+
+  if (assignDirectlyToClub) {
+    nextFreeAgents = nextFreeAgents.filter((id) => id !== staffId);
+    const existingIdx = nextStaffIds.findIndex((id) => staffMap[id]?.role === mappedRole);
+    if (existingIdx >= 0) {
+      const oldId = nextStaffIds[existingIdx];
+      nextStaffIds[existingIdx] = staffId;
+      if (staffMap[oldId]) {
+        staffMap[oldId] = { ...staffMap[oldId], clubId: null };
+        nextFreeAgents.unshift(oldId);
+      }
+    } else {
+      nextStaffIds.push(staffId);
+    }
+  }
+
+  const nextPlayers = {
+    ...state.players,
+    [playerId]: {
+      ...player,
+      clubId: null,
+      retiringAtSeasonEnd: true,
+      transferListed: false,
+      loanListed: false,
+    },
+  };
+  const updatedClub = {
+    ...club,
+    rosterIds: club.rosterIds.filter((id) => id !== playerId),
+    staffIds: nextStaffIds,
+  };
+  clubs[clubId] = {
+    ...updatedClub,
+    tactics: autoPickLineup(updatedClub, nextPlayers, updatedClub.tactics.formation),
+  };
+
+  return {
+    createdStaff,
+    state: {
+      ...state,
+      clubs,
+      players: nextPlayers,
+      staff: staffMap,
+      freeAgentStaffIds: nextFreeAgents,
+      reserveTeam: {
+        ...state.reserveTeam,
+        playerIds: state.reserveTeam.playerIds.filter((id) => id !== playerId),
+      },
+      logbook: [
+        {
+          id: `log-retire-conv-${Date.now()}`,
+          date: state.currentDate,
+          season: formatSeasonLabel(state.seasonStartYear),
+          category: 'KARRIERE',
+          title: `Karriereende & Umschulung: ${player.firstName} ${player.lastName}`,
+          description: `${player.lastName} beendet seine aktive Laufbahn und wechselt als ${specialty} in den ${assignDirectlyToClub ? 'eigenen Trainerstab' : 'Staff-Markt'}.`,
+          clubId,
+        },
+        ...state.logbook,
+      ],
+    },
+  };
 }
 
 export function calculateStaffSeverance(staff: StaffMember, seasonStartYear: number): number {

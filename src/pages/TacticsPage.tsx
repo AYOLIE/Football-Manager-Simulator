@@ -20,6 +20,8 @@ import {
   getTacticsImpactSummary,
 } from '../engine';
 import { PositionPill } from '../components/Shared';
+import { SubstitutionCompareModal } from '../components/SubstitutionCompareModal';
+import type { PlayerPosition } from '../types';
 
 const PRESSING_OPTS: readonly PressingIntensity[] = ['Niedrig', 'Normal', 'Hoch', 'Extrem'];
 const TEMPO_OPTS: readonly TempoSetting[] = ['Geduldig', 'Normal', 'Schnell'];
@@ -38,6 +40,12 @@ const DNA_OPTS: readonly ClubPhilosophy[] = [
 export const TacticsPage: React.FC = () => {
   const { gameState, updateState, showToast } = useGame();
   const [activeSlotId, setActiveSlotId] = useState<string | null>(null);
+  const [pendingSub, setPendingSub] = useState<{
+    slotId: string;
+    outId: string;
+    inId: string;
+    targetPos: PlayerPosition;
+  } | null>(null);
 
   if (!gameState || !gameState.manager.currentClubId) return null;
   const club = gameState.clubs[gameState.manager.currentClubId];
@@ -105,16 +113,15 @@ export const TacticsPage: React.FC = () => {
     });
   };
 
-  const assignPlayerToSlot = (playerId: string) => {
-    if (!activeSlotId) return;
+  const commitAssignPlayerToSlot = (slotId: string, playerId: string) => {
     updateState((prev) => {
       const c = prev.clubs[club.id];
       const nextLineup = { ...c.tactics.lineup };
-      const prevPlayer = nextLineup[activeSlotId];
+      const prevPlayer = nextLineup[slotId];
       for (const k of Object.keys(nextLineup)) {
         if (nextLineup[k] === playerId) nextLineup[k] = prevPlayer ?? null;
       }
-      nextLineup[activeSlotId] = playerId;
+      nextLineup[slotId] = playerId;
       const used = new Set(Object.values(nextLineup).filter(Boolean));
       const nextBench = c.tactics.bench.filter((id) => !used.has(id));
       if (prevPlayer && !used.has(prevPlayer) && nextBench.length < 7) {
@@ -129,6 +136,22 @@ export const TacticsPage: React.FC = () => {
       };
     });
     setActiveSlotId(null);
+  };
+
+  const assignPlayerToSlot = (playerId: string) => {
+    if (!activeSlotId) return;
+    const prevPlayerId = club.tactics.lineup[activeSlotId];
+    if (prevPlayerId && prevPlayerId !== playerId) {
+      const slot = slots.find((s) => s.slotId === activeSlotId);
+      setPendingSub({
+        slotId: activeSlotId,
+        outId: prevPlayerId,
+        inId: playerId,
+        targetPos: slot?.requiredPosition ?? 'ZM',
+      });
+      return;
+    }
+    commitAssignPlayerToSlot(activeSlotId, playerId);
   };
 
   const toggleBenchPlayer = (playerId: string) => {
@@ -358,7 +381,7 @@ export const TacticsPage: React.FC = () => {
 
       {/* Pitch + Bench/Reserve */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <section className="lg:col-span-7 relative rounded-xl border border-[#234230] overflow-hidden bg-[#112218] aspect-[4/4.1]">
+        <section className="lg:col-span-7 relative rounded border border-[#234230] overflow-hidden bg-[#112218] aspect-[4/4.1]">
           <div className="absolute inset-4 border border-zinc-300/20 rounded pointer-events-none" />
           <div className="absolute left-4 right-4 top-1/2 h-px bg-zinc-300/20 pointer-events-none" />
           <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-28 h-28 rounded-full border border-zinc-300/20 pointer-events-none" />
@@ -374,8 +397,8 @@ export const TacticsPage: React.FC = () => {
                 key={slot.slotId}
                 onClick={() => setActiveSlotId(selected ? null : slot.slotId)}
                 style={{ left: `${slot.x}%`, top: `${slot.y}%` }}
-                className={`absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center transition ${
-                  selected ? 'scale-105 z-20' : 'hover:scale-105 z-10'
+                className={`absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center ${
+                  selected ? 'z-20' : 'z-10'
                 }`}
               >
                 <div
@@ -505,6 +528,20 @@ export const TacticsPage: React.FC = () => {
           </div>
         </section>
       </div>
+
+      <SubstitutionCompareModal
+        open={Boolean(pendingSub)}
+        outPlayer={pendingSub ? gameState.players[pendingSub.outId] : null}
+        inPlayer={pendingSub ? gameState.players[pendingSub.inId] : null}
+        targetPosition={pendingSub?.targetPos ?? 'ZM'}
+        title="Positionswechsel bestätigen & vergleichen"
+        confirmLabel="Auswechslung bestätigen"
+        onConfirm={() => {
+          if (pendingSub) commitAssignPlayerToSlot(pendingSub.slotId, pendingSub.inId);
+          setPendingSub(null);
+        }}
+        onCancel={() => setPendingSub(null)}
+      />
     </div>
   );
 };

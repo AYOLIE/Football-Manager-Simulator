@@ -7,6 +7,12 @@ export type PlayingTimePromise =
 
 export type TransferDealType = 'BUY' | 'LOAN';
 
+export type AgentAgendaType =
+  | 'PROVISION_MAXIMIEREN'
+  | 'SPIELZEIT_GARANTIE'
+  | 'SCHAUFENSTER_KLAUSEL'
+  | 'LETZTER_GROSSVERTRAG';
+
 export interface ClubTransferTerms {
   dealType: TransferDealType;
   upfrontFee: number;
@@ -15,6 +21,7 @@ export interface ClubTransferTerms {
   sellOnPercentage: number;
   loanFee?: number;
   loanBuyOption?: number;
+  loanRecallAllowed?: boolean;
 }
 
 export interface AgentContractTerms {
@@ -26,6 +33,9 @@ export interface AgentContractTerms {
   agentFee?: number;
   appearanceBonus?: number;
   goalBonus?: number;
+  cleanSheetBonus?: number;
+  relegationClause?: 'KEINE' | 'GEHALTSREDUKTION_25' | 'FREIGABE_ABLOESEFREI' | 'FIXE_AUSSTIEGSKLAUSEL';
+  relegationReleaseFee?: number;
   guaranteedStarter?: boolean;
 }
 
@@ -43,6 +53,7 @@ export interface NegotiationSession {
   buyingClubId: string;
   stage: 'CLUB_FEE' | 'AGENT_CONTRACT' | 'COMPLETED' | 'COLLAPSED';
   patience: number;
+  agentAgenda?: AgentAgendaType;
   clubTerms: ClubTransferTerms;
   agentTerms: AgentContractTerms;
   dialogue: NegotiationDialogueEntry[];

@@ -8,6 +8,24 @@ import type {
   PressTriggerTag,
 } from '../types';
 import { PRESS_QUESTIONS_POOL, type PressQuestionTemplate } from '../data/pressQuestions';
+import { applyClubFanDelta } from './financeAndSponsors';
+
+export const PRESS_QUESTION_COOLDOWN_LIMIT = 28;
+
+export function recordAskedPressQuestions(state: GameState, questionIds: string[]): string[] {
+  const incoming = questionIds.filter((id) => Boolean(id));
+  if (incoming.length === 0) return (state.recentPressQuestionIds ?? []).slice(0, PRESS_QUESTION_COOLDOWN_LIMIT);
+  const existing = state.recentPressQuestionIds ?? [];
+  const merged: string[] = [];
+  const seen = new Set<string>();
+  for (const id of [...incoming, ...existing]) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    merged.push(id);
+    if (merged.length >= PRESS_QUESTION_COOLDOWN_LIMIT) break;
+  }
+  return merged;
+}
 
 function hashStr(s: string): number {
   let h = 2166136261;
@@ -100,27 +118,65 @@ export function createDynamicPressConference(
 
   const chosenTemplates: PressQuestionTemplate[] = [];
   const usedIds = new Set<string>();
+  const recentOrder = state.recentPressQuestionIds ?? [];
+  const cooldownSet = new Set<string>(recentOrder);
+  if (state.activePressConference?.questionsQueue) {
+    for (const q of state.activePressConference.questionsQueue) {
+      cooldownSet.add(q.id);
+    }
+  }
+  const sortOldestFirst = (items: PressQuestionTemplate[]) =>
+    [...items].sort((a, b) => {
+      const ia = recentOrder.indexOf(a.id);
+      const ib = recentOrder.indexOf(b.id);
+      const ra = ia === -1 ? -1 : recentOrder.length - ia;
+      const rb = ib === -1 ? -1 : recentOrder.length - ib;
+      return ra - rb;
+    });
 
-  // Prioritize special trigger questions first
+  // Prioritize special trigger questions first (preferring non-cooldown templates)
   for (const trig of triggered) {
-    const matching = PRESS_QUESTIONS_POOL.filter((item) => item.triggerTag === trig && !usedIds.has(item.id));
-    if (matching.length > 0) {
-      const picked = matching[Math.floor(nextRand(seed) * matching.length)];
+    const allMatching = PRESS_QUESTIONS_POOL.filter(
+      (item) => item.triggerTag === trig && !usedIds.has(item.id)
+    );
+    if (allMatching.length === 0) continue;
+    const freshMatching = allMatching.filter((item) => !cooldownSet.has(item.id));
+    const picked =
+      freshMatching.length > 0
+        ? freshMatching[Math.floor(nextRand(seed) * freshMatching.length)]
+        : sortOldestFirst(allMatching)[0];
+    chosenTemplates.push(picked);
+    usedIds.add(picked.id);
+  }
+
+  // Fill remaining slots from phase general pool (fresh first, then oldest-asked fallback)
+  const freshGeneralPool = PRESS_QUESTIONS_POOL.filter(
+    (item) =>
+      item.phase === targetPhase &&
+      item.triggerTag === 'GENERAL' &&
+      !usedIds.has(item.id) &&
+      !cooldownSet.has(item.id)
+  );
+  while (chosenTemplates.length < count && freshGeneralPool.length > 0) {
+    const idx = Math.floor(nextRand(seed) * freshGeneralPool.length);
+    const picked = freshGeneralPool.splice(idx, 1)[0];
+    if (!usedIds.has(picked.id)) {
       chosenTemplates.push(picked);
       usedIds.add(picked.id);
     }
   }
-
-  // Fill remaining slots from phase general pool
-  const generalPool = PRESS_QUESTIONS_POOL.filter(
-    (item) => item.phase === targetPhase && item.triggerTag === 'GENERAL' && !usedIds.has(item.id)
-  );
-  while (chosenTemplates.length < count && chosenTemplates.length < count + 5 && generalPool.length > 0) {
-    const idx = Math.floor(nextRand(seed) * generalPool.length);
-    const picked = generalPool.splice(idx, 1)[0];
-    if (!usedIds.has(picked.id)) {
-      chosenTemplates.push(picked);
-      usedIds.add(picked.id);
+  if (chosenTemplates.length < count) {
+    const fallbackGeneralPool = sortOldestFirst(
+      PRESS_QUESTIONS_POOL.filter(
+        (item) => item.phase === targetPhase && item.triggerTag === 'GENERAL' && !usedIds.has(item.id)
+      )
+    );
+    for (const picked of fallbackGeneralPool) {
+      if (chosenTemplates.length >= count) break;
+      if (!usedIds.has(picked.id)) {
+        chosenTemplates.push(picked);
+        usedIds.add(picked.id);
+      }
     }
   }
 
@@ -163,8 +219,10 @@ export function respondPressOptIn(state: GameState, join: boolean): GameState {
   if (!pk || !pk.optInPending) return state;
 
   if (join) {
+    const queuedIds = pk.questionsQueue?.map((q) => q.id) ?? [];
     return {
       ...state,
+      recentPressQuestionIds: recordAskedPressQuestions(state, queuedIds),
       activePressConference: {
         ...pk,
         optInPending: false,
@@ -173,20 +231,10 @@ export function respondPressOptIn(state: GameState, join: boolean): GameState {
     };
   }
 
-  // Declining causes a noticeable small media/fan/board backlash
   const clubId = state.manager.currentClubId;
-  const clubs = { ...state.clubs };
-  if (clubId && clubs[clubId]) {
-    clubs[clubId] = {
-      ...clubs[clubId],
-      fanApproval: Math.max(5, clubs[clubId].fanApproval - 2),
-    };
-  }
-
   const season = `${state.seasonStartYear}/${String((state.seasonStartYear + 1) % 100).padStart(2, '0')}`;
-  return {
+  const baseState: GameState = {
     ...state,
-    clubs,
     board: {
       ...state.board,
       confidence: Math.max(0, state.board.confidence - 1),
@@ -204,12 +252,13 @@ export function respondPressOptIn(state: GameState, join: boolean): GameState {
         season,
         category: 'KARRIERE',
         title: 'Pressekonferenz abgelehnt',
-        description: `${state.manager.name} hat das Gespräch mit der Presse (${pk.occasion}) abgesagt. Fans (-2%) und Vorstand (-1%) reagieren leicht verschnupft.`,
+        description: `${state.manager.name} hat das Gespräch mit der Presse (${pk.occasion}) abgesagt. Das Umfeld reagiert verstimmt.`,
         clubId: clubId ?? undefined,
       },
       ...state.logbook,
     ],
   };
+  return clubId ? applyClubFanDelta(baseState, clubId, -2) : baseState;
 }
 
 export function answerDynamicPressConference(state: GameState, optionId: string): GameState {
@@ -224,10 +273,6 @@ export function answerDynamicPressConference(state: GameState, optionId: string)
 
   if (clubId && clubs[clubId]) {
     const club = clubs[clubId];
-    clubs[clubId] = {
-      ...club,
-      fanApproval: Math.max(5, Math.min(100, club.fanApproval + opt.fanDelta)),
-    };
     for (const pid of club.rosterIds) {
       const p = players[pid];
       if (!p) continue;
@@ -246,13 +291,18 @@ export function answerDynamicPressConference(state: GameState, optionId: string)
   };
 
   const queue = pk.questionsQueue;
-  const nextIdx = (pk.currentQuestionIndex ?? 0) + 1;
+  const currentIdx = pk.currentQuestionIndex ?? 0;
+  const answeredQuestionId = queue?.[currentIdx]?.id;
+  const nextIdx = currentIdx + 1;
   const hasMore = Boolean(queue && nextIdx < queue.length);
 
-  return {
+  const nextState: GameState = {
     ...state,
     clubs,
     players,
+    recentPressQuestionIds: answeredQuestionId
+      ? recordAskedPressQuestions(state, [answeredQuestionId])
+      : state.recentPressQuestionIds ?? [],
     board: {
       ...state.board,
       confidence: Math.max(0, Math.min(100, state.board.confidence + opt.boardDelta)),
@@ -273,4 +323,6 @@ export function answerDynamicPressConference(state: GameState, optionId: string)
         },
     updatedAt: new Date().toISOString(),
   };
+
+  return clubId && opt.fanDelta !== 0 ? applyClubFanDelta(nextState, clubId, opt.fanDelta) : nextState;
 }

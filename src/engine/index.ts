@@ -13,4 +13,5 @@ export * from './historyCoefficientsAwards';
 export * from './pressEngine';
 export * from './staffEngine';
 export * from './inboxEngine';
+export * from './seasonArchive';
 export * from './career';

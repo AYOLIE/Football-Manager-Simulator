@@ -1,5 +1,6 @@
 import type {
   Club,
+  CupRoundResultItem,
   CupRoundSummary,
   Fixture,
   GameState,
@@ -16,6 +17,7 @@ import {
   simulateKnockoutResolutionIfDraw,
 } from './matchEngine';
 import { addUefaCoefficientPoints, recordMatchForRivalryAndRecords } from './historyCoefficientsAwards';
+import { applyClubFanDelta } from './financeAndSponsors';
 
 function createEmptyTable(ids: string[]): LeagueStandingRow[] {
   return ids.map((clubId) => ({
@@ -798,6 +800,9 @@ export function advanceTournamentNextRound(inputState: GameState, tournamentId: 
             reputation: Math.min(100, state.manager.reputation + 12),
             careerTitles: [...state.manager.careerTitles, `${t.name} ${seasonLabel}`],
           };
+          if (!t.isNationalTeam && state.manager.currentClubId === winnerId) {
+            state = applyClubFanDelta(state, winnerId, 10, 5000);
+          }
         }
 
         state.logbook.unshift({
@@ -835,27 +840,106 @@ export function advanceTournamentNextRound(inputState: GameState, tournamentId: 
   t.currentRoundIndex = Math.max(0, t.rounds.findIndex((r) => !r.completed));
   state.tournaments[tournamentId] = t;
 
-  // Compact summary for Dashboard / Cup Results overview
+  // Compact summary for Dashboard / Cup Results background ticker (non-blocking)
   const userClubId = state.manager.currentClubId;
-  const userFx = userClubId
+  const userFx = userClubId && !t.isNationalTeam
     ? updatedFixtures.find((fx) => fx.homeClubId === userClubId || fx.awayClubId === userClubId)
     : undefined;
   const nameOf = (id: string) =>
     t.isNationalTeam ? state.countries[id]?.code ?? id : state.clubs[id]?.shortName ?? id;
+  const fmtScore = (fx: Fixture) =>
+    `${fx.homeScore}:${fx.awayScore}${fx.decidedBy === 'PENALTIES' ? ` (${fx.penaltyHome}:${fx.penaltyAway} i.E.)` : fx.decidedBy === 'EXTRA_TIME' ? ' n.V.' : ''}`;
   const fmtFx = (fx: Fixture) =>
     `${nameOf(fx.homeClubId)} ${fx.homeScore}:${fx.awayScore} ${nameOf(fx.awayClubId)}${fx.decidedBy === 'PENALTIES' ? ' i.E.' : fx.decidedBy === 'EXTRA_TIME' ? ' n.V.' : ''}`;
+
+  const toResultItem = (fx: Fixture): CupRoundResultItem => {
+    const involvesUser = Boolean(
+      userClubId && !t.isNationalTeam && (fx.homeClubId === userClubId || fx.awayClubId === userClubId)
+    );
+    const fxWinner = fx.played ? getFixtureWinnerId(fx) : undefined;
+    const homeTier = !t.isNationalTeam ? state.clubs[fx.homeClubId]?.tier ?? 1 : 1;
+    const awayTier = !t.isNationalTeam ? state.clubs[fx.awayClubId]?.tier ?? 1 : 1;
+    const isUpset = Boolean(
+      !t.isNationalTeam &&
+        fxWinner &&
+        ((fxWinner === fx.homeClubId && homeTier > awayTier) ||
+          (fxWinner === fx.awayClubId && awayTier > homeTier))
+    );
+    return {
+      id: fx.id,
+      homeName: nameOf(fx.homeClubId),
+      awayName: nameOf(fx.awayClubId),
+      scoreLabel: fmtScore(fx),
+      involvesUser,
+      userAdvanced: involvesUser && fxWinner ? fxWinner === userClubId : undefined,
+      isUpset,
+    };
+  };
+
+  const resultCandidates = updatedFixtures.map(toResultItem);
+  const prioritizedResults: CupRoundResultItem[] = [];
+  const userItem = resultCandidates.find((r) => r.involvesUser);
+  if (userItem) prioritizedResults.push(userItem);
+  for (const item of resultCandidates) {
+    if (prioritizedResults.length >= 6) break;
+    if (item.involvesUser) continue;
+    if (item.isUpset) prioritizedResults.push(item);
+  }
+  for (const item of resultCandidates) {
+    if (prioritizedResults.length >= 6) break;
+    if (prioritizedResults.some((p) => p.id === item.id)) continue;
+    prioritizedResults.push(item);
+  }
+
+  const resolvedWinnerName = t.winnerId
+    ? t.isNationalTeam
+      ? state.countries[t.winnerId]?.name ?? t.winnerId
+      : state.clubs[t.winnerId]?.name ?? t.winnerId
+    : undefined;
+
   const summary: CupRoundSummary = {
     id: `cs-${t.id}-${round.id}-${Date.now()}`,
     tournamentId: t.id,
     tournamentName: t.name,
     roundName: round.name,
     date: round.date,
+    matchday: state.currentMatchday,
+    isNationalTeam: t.isNationalTeam,
+    winnerName: resolvedWinnerName,
     headlines: updatedFixtures.slice(0, 3).map(fmtFx),
     userMatchLine: userFx ? fmtFx(userFx) : undefined,
+    results: prioritizedResults,
+    dismissed: false,
   };
   state.recentCupResults = [summary, ...(state.recentCupResults ?? [])].slice(0, 12);
 
   return state;
+}
+
+export function dismissCupTickerSummary(state: GameState, summaryId?: string): GameState {
+  const list = state.recentCupResults ?? [];
+  if (list.length === 0) return state;
+  const nextList = list.map((item) =>
+    !summaryId || item.id === summaryId ? { ...item, dismissed: true } : item
+  );
+  return { ...state, recentCupResults: nextList };
+}
+
+export function completeAllOpenTournamentsForSeasonEnd(state: GameState): GameState {
+  let next = state;
+  for (const tid of Object.keys(next.tournaments)) {
+    let guard = 0;
+    while (next.tournaments[tid] && !next.tournaments[tid].winnerId && guard < 12) {
+      const before = next.tournaments[tid];
+      const nextIdx = before.rounds.findIndex((r) => !r.completed);
+      if (nextIdx < 0 && before.stage === 'COMPLETED') break;
+      const updated = advanceTournamentNextRound(next, tid);
+      if (updated === next) break;
+      next = updated;
+      guard++;
+    }
+  }
+  return next;
 }
 
 const MATCHDAY_TOURNAMENT_SCHEDULE: Record<number, string[]> = {

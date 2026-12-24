@@ -12,6 +12,7 @@ import type {
 } from '../types';
 import { buildSeasonAwards, reallocateEuroSlotsFromCoefficients } from './historyCoefficientsAwards';
 import { generateYouthProspectsForSeason } from './youthAndReserve';
+import { buildSeasonArchiveSnapshot } from './seasonArchive';
 
 /**
  * Berechnet ein sauberes Spieltagsdatum anhand der tatsächlichen Hinrunden-Länge
@@ -436,6 +437,10 @@ export function resolveSeasonPromotionAndRelegation(state: GameState): {
   nextState: GameState;
   summaryLines: string[];
 } {
+  const prevSeasonLabel = `${state.seasonStartYear}/${String((state.seasonStartYear + 1) % 100).padStart(2, '0')}`;
+  // Snapshot MUSS vor dem Tabellen-, Kader- und Statistik-Reset erstellt werden!
+  const archiveSnapshot = buildSeasonArchiveSnapshot(state, prevSeasonLabel);
+
   const summaryLines: string[] = [];
   const leagues = { ...state.leagues };
   const clubs = { ...state.clubs };
@@ -526,7 +531,6 @@ export function resolveSeasonPromotionAndRelegation(state: GameState): {
   applyLeagueIds('de-l3', newL3Ids, 3);
 
   const nextSeasonStart = state.seasonStartYear + 1;
-  const prevSeasonLabel = `${state.seasonStartYear}/${String((state.seasonStartYear + 1) % 100).padStart(2, '0')}`;
   const seasonLabel = `${nextSeasonStart}/${String((nextSeasonStart + 1) % 100).padStart(2, '0')}`;
 
   // Check if user's club won its league championship before resetting tables
@@ -640,13 +644,37 @@ export function resolveSeasonPromotionAndRelegation(state: GameState): {
     };
   }
 
-  // Age players by 1, return loans, and reset season stats
+  // Age players by 1, evaluate relegation clauses, return loans, handle retirements & reset season stats
+  const relegatedClubIds = new Set<string>([
+    ...bl1Down,
+    ...bl2Down,
+    ...l3Down,
+    ...(p12.loser === bl1Playoff ? [bl1Playoff] : []),
+    ...(p23.loser === bl2RelPlayoff ? [bl2RelPlayoff] : []),
+  ]);
   const players = { ...state.players };
   for (const pid of Object.keys(players)) {
     const p = players[pid];
     let nextClubId = p.clubId;
     let loanedFrom = p.loanedFromClubId;
     let loanReturn = p.loanReturnDate;
+    let nextSalary = p.salary;
+    let nextClause = p.releaseClause;
+    let nextTransferListed = p.transferListed;
+
+    // Abstiegsklauseln anwenden
+    if (p.clubId && relegatedClubIds.has(p.clubId) && p.relegationClause && p.relegationClause !== 'KEINE') {
+      if (p.relegationClause === 'GEHALTSREDUKTION_25') {
+        nextSalary = Math.max(12000, Math.round((p.salary * 0.75) / 500) * 500);
+      } else if (p.relegationClause === 'FREIGABE_ABLOESEFREI') {
+        nextClause = 0;
+        nextTransferListed = true;
+      } else if (p.relegationClause === 'FIXE_AUSSTIEGSKLAUSEL' && p.relegationReleaseFee) {
+        nextClause = p.relegationReleaseFee;
+        nextTransferListed = true;
+      }
+    }
+
     if (p.loanedFromClubId && clubs[p.loanedFromClubId] && p.clubId && clubs[p.clubId]) {
       // Return player to parent club
       const oldClub = clubs[p.clubId];
@@ -666,12 +694,34 @@ export function resolveSeasonPromotionAndRelegation(state: GameState): {
       loanReturn = undefined;
     }
 
+    // Automatisches Karriereende für angekündigte Rentner / >= 38 J. (sofern Kader > 15 bleibt)
+    const retiringNow = Boolean((p.retiringAtSeasonEnd || p.age >= 38) && nextClubId && clubs[nextClubId] && clubs[nextClubId].rosterIds.length > 15);
+    if (retiringNow && nextClubId) {
+      clubs[nextClubId] = {
+        ...clubs[nextClubId],
+        rosterIds: clubs[nextClubId].rosterIds.filter((id) => id !== pid),
+      };
+      nextClubId = null;
+      nextTransferListed = false;
+      summaryLines.push(`Karriereende: ${p.firstName} ${p.lastName} (${p.age} J.)`);
+    }
+
     players[pid] = {
       ...p,
       clubId: nextClubId,
+      salary: nextSalary,
+      releaseClause: nextClause,
+      transferListed: nextTransferListed,
       loanedFromClubId: loanedFrom,
       loanReturnDate: loanReturn,
+      loanFee: loanedFrom ? p.loanFee : undefined,
+      loanBuyOption: loanedFrom ? p.loanBuyOption : undefined,
+      loanRecallAllowed: loanedFrom ? p.loanRecallAllowed : undefined,
       age: p.age + 1,
+      retiringAtSeasonEnd: retiringNow ? true : p.age + 1 >= 36,
+      consecutiveBenchMatches: 0,
+      consecutiveTribuneMatches: 0,
+      contractFrozen: false,
       freshness: 92,
       matchRust: 10,
       suspensionMatches: 0,
@@ -777,6 +827,7 @@ export function resolveSeasonPromotionAndRelegation(state: GameState): {
     uefaCoefficients: uefaRes.coefficients,
     seasonAwards,
     hallOfFame,
+    seasonArchive: [archiveSnapshot, ...(state.seasonArchive ?? [])],
     youthAcademy: nextYouth,
     partnerships: (state.partnerships ?? []).map((pt) => ({ ...pt, loanedPlayerIds: [] })),
     finances: { ...state.finances, pointsDeductedThisSeason: 0 },

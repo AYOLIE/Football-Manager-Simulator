@@ -1,4 +1,5 @@
 import type {
+  AttributeKey,
   Club,
   ClubPhilosophy,
   FormationName,
@@ -401,4 +402,205 @@ export function calculateTeamMatchRatings(
   const overall = Math.round(((attack + midfield + defense + goalkeeper) / 4) * 10) / 10;
 
   return { attack, midfield, defense, goalkeeper, overall, coachBonus: Math.round(coachBonus * 10) / 10 };
+}
+
+type OutfieldStatKey = Exclude<AttributeKey, 'overall'>;
+
+export const POSITION_ATTRIBUTE_WEIGHTS: Record<PlayerPosition, Record<OutfieldStatKey, number>> = {
+  TW: { pace: 0.08, shooting: 0.02, passing: 0.14, dribbling: 0.06, defending: 0.50, physical: 0.20 },
+  IV: { pace: 0.12, shooting: 0.01, passing: 0.10, dribbling: 0.03, defending: 0.44, physical: 0.30 },
+  LV: { pace: 0.24, shooting: 0.04, passing: 0.18, dribbling: 0.12, defending: 0.28, physical: 0.14 },
+  RV: { pace: 0.24, shooting: 0.04, passing: 0.18, dribbling: 0.12, defending: 0.28, physical: 0.14 },
+  ZDM: { pace: 0.08, shooting: 0.04, passing: 0.24, dribbling: 0.08, defending: 0.34, physical: 0.22 },
+  ZM: { pace: 0.08, shooting: 0.08, passing: 0.32, dribbling: 0.20, defending: 0.18, physical: 0.14 },
+  ZOM: { pace: 0.12, shooting: 0.20, passing: 0.30, dribbling: 0.26, defending: 0.04, physical: 0.08 },
+  LM: { pace: 0.26, shooting: 0.12, passing: 0.22, dribbling: 0.26, defending: 0.06, physical: 0.08 },
+  RM: { pace: 0.26, shooting: 0.12, passing: 0.22, dribbling: 0.26, defending: 0.06, physical: 0.08 },
+  LF: { pace: 0.26, shooting: 0.24, passing: 0.14, dribbling: 0.28, defending: 0.02, physical: 0.06 },
+  RF: { pace: 0.26, shooting: 0.24, passing: 0.14, dribbling: 0.28, defending: 0.02, physical: 0.06 },
+  ST: { pace: 0.20, shooting: 0.34, passing: 0.10, dribbling: 0.20, defending: 0.02, physical: 0.14 },
+};
+
+const STAT_LABELS: Record<OutfieldStatKey, string> = {
+  pace: 'Tempo',
+  shooting: 'Abschluss',
+  passing: 'Passen',
+  dribbling: 'Dribbling',
+  defending: 'Defensiv',
+  physical: 'Physis',
+};
+
+export interface PlayerComparisonRow {
+  key: OutfieldStatKey;
+  label: string;
+  weightPercent: number;
+  isKeyStat: boolean;
+  outVal: number;
+  inVal: number;
+  delta: number;
+}
+
+export interface PlayerPositionComparison {
+  targetPosition: PlayerPosition;
+  outFitLabel: string;
+  inFitLabel: string;
+  outFitFactor: number;
+  inFitFactor: number;
+  outWeightedScore: number;
+  inWeightedScore: number;
+  weightedDelta: number;
+  outEffectiveScore: number;
+  inEffectiveScore: number;
+  effectiveDelta: number;
+  energyOut: number;
+  energyIn: number;
+  energyDelta: number;
+  formOut: number;
+  formIn: number;
+  formDelta: number;
+  rows: PlayerComparisonRow[];
+  verdictTone: 'positive' | 'neutral' | 'negative';
+  verdictText: string;
+}
+
+function describeFit(player: Player, target: PlayerPosition): { factor: number; label: string } {
+  if (player.primaryPosition === target) return { factor: 1.0, label: 'Optimal (Hauptposition)' };
+  if (player.positions.includes(target)) return { factor: 0.94, label: 'Gut (Nebenposition)' };
+  if (target === 'TW' || player.primaryPosition === 'TW') return { factor: 0.35, label: 'Fehlbesetzung' };
+  const grp = (p: PlayerPosition) =>
+    p === 'LV' || p === 'IV' || p === 'RV'
+      ? 'DEF'
+      : p === 'ZDM' || p === 'ZM' || p === 'ZOM' || p === 'LM' || p === 'RM'
+        ? 'MID'
+        : 'ATT';
+  if (grp(player.primaryPosition) === grp(target)) return { factor: 0.85, label: 'Behelfsmäßig' };
+  return { factor: 0.68, label: 'Fehlbesetzung' };
+}
+
+export function comparePlayersForPosition(
+  outPlayer: Player,
+  inPlayer: Player,
+  targetPosition: PlayerPosition
+): PlayerPositionComparison {
+  const weights = POSITION_ATTRIBUTE_WEIGHTS[targetPosition];
+  const keys: OutfieldStatKey[] = ['pace', 'shooting', 'passing', 'dribbling', 'defending', 'physical'];
+
+  const outFit = describeFit(outPlayer, targetPosition);
+  const inFit = describeFit(inPlayer, targetPosition);
+
+  let outRaw = 0;
+  let inRaw = 0;
+  const rows: PlayerComparisonRow[] = keys.map((key) => {
+    const w = weights[key];
+    const outVal = outPlayer.attributes[key];
+    const inVal = inPlayer.attributes[key];
+    outRaw += outVal * w;
+    inRaw += inVal * w;
+    return {
+      key,
+      label: STAT_LABELS[key],
+      weightPercent: Math.round(w * 100),
+      isKeyStat: w >= 0.18,
+      outVal,
+      inVal,
+      delta: inVal - outVal,
+    };
+  });
+
+  const outWeightedScore = Math.round(outRaw * outFit.factor * 10) / 10;
+  const inWeightedScore = Math.round(inRaw * inFit.factor * 10) / 10;
+  const weightedDelta = Math.round((inWeightedScore - outWeightedScore) * 10) / 10;
+
+  const readiness = (p: Player) => {
+    const rust = Math.min(0.07, ((p.matchRust ?? 0) / 100) * 0.07);
+    return Math.max(0.7, Math.min(1.12, (0.86 + (p.freshness - 60) / 360 + (p.form - 65) / 480) * (1 - rust)));
+  };
+  const outEffectiveScore = Math.round(outWeightedScore * readiness(outPlayer) * 10) / 10;
+  const inEffectiveScore = Math.round(inWeightedScore * readiness(inPlayer) * 10) / 10;
+  const effectiveDelta = Math.round((inEffectiveScore - outEffectiveScore) * 10) / 10;
+
+  const energyDelta = inPlayer.freshness - outPlayer.freshness;
+  const formDelta = inPlayer.form - outPlayer.form;
+
+  const keyDiffs = rows.filter((r) => r.isKeyStat).sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
+  const bestUp = keyDiffs.find((r) => r.delta > 0);
+  const worstDown = keyDiffs.find((r) => r.delta < 0);
+
+  let verdictTone: 'positive' | 'neutral' | 'negative' = 'neutral';
+  let verdictText = '';
+
+  if (inFit.factor < 0.85) {
+    verdictTone = 'negative';
+    verdictText = `Positions-Warnung: ${inPlayer.lastName} (${inPlayer.primaryPosition}) ist auf ${targetPosition} eine Fehlbesetzung (${effectiveDelta >= 0 ? '+' : ''}${effectiveDelta.toFixed(1)} Pkt.).`;
+  } else if (effectiveDelta >= 2.0) {
+    verdictTone = 'positive';
+    verdictText = `Klare Verstärkung für ${targetPosition} (+${effectiveDelta.toFixed(1)} Einsatzwert)${bestUp ? `, vor allem bei ${bestUp.label} (+${bestUp.delta})` : ''}.`;
+  } else if (effectiveDelta >= 0.4) {
+    verdictTone = 'positive';
+    verdictText = `Leichte Verbesserung auf ${targetPosition} (+${effectiveDelta.toFixed(1)})${energyDelta >= 8 ? ' dank deutlich mehr Energie' : ''}.`;
+  } else if (effectiveDelta <= -2.0) {
+    verdictTone = 'negative';
+    verdictText = `Spürbarer Qualitätsverlust auf ${targetPosition} (${effectiveDelta.toFixed(1)})${worstDown ? `, vor allem bei ${worstDown.label} (${worstDown.delta})` : ''}.`;
+  } else if (effectiveDelta <= -0.4) {
+    verdictTone = 'negative';
+    verdictText = `Leichter Rückschritt auf ${targetPosition} (${effectiveDelta.toFixed(1)})${worstDown ? ` (${worstDown.label} ${worstDown.delta})` : ''}.`;
+  } else {
+    verdictTone = 'neutral';
+    verdictText = `Ausgeglichener Wechsel auf ${targetPosition} (${effectiveDelta >= 0 ? '+' : ''}${effectiveDelta.toFixed(1)})${energyDelta >= 8 ? ' – bringt frische Beine.' : '.'}`;
+  }
+
+  return {
+    targetPosition,
+    outFitLabel: outFit.label,
+    inFitLabel: inFit.label,
+    outFitFactor: outFit.factor,
+    inFitFactor: inFit.factor,
+    outWeightedScore,
+    inWeightedScore,
+    weightedDelta,
+    outEffectiveScore,
+    inEffectiveScore,
+    effectiveDelta,
+    energyOut: outPlayer.freshness,
+    energyIn: inPlayer.freshness,
+    energyDelta,
+    formOut: outPlayer.form,
+    formIn: inPlayer.form,
+    formDelta,
+    rows,
+    verdictTone,
+    verdictText,
+  };
+}
+
+export interface BenchMatrixEntry {
+  player: Player;
+  comparison: PlayerPositionComparison;
+  rank: number;
+}
+
+/**
+ * Positionsgewichtete Wechsel-Matrix für alle fitten, verfügbaren Bankspieler.
+ */
+export function buildBenchSubstitutionMatrix(
+  outPlayer: Player,
+  benchPlayers: Player[],
+  targetPosition: PlayerPosition
+): BenchMatrixEntry[] {
+  const eligible = benchPlayers.filter(
+    (p) => p && p.id !== outPlayer.id && p.injuryDaysRemaining === 0 && p.suspensionMatches === 0
+  );
+  const scored = eligible.map((player) => ({
+    player,
+    comparison: comparePlayersForPosition(outPlayer, player, targetPosition),
+  }));
+  scored.sort(
+    (a, b) =>
+      b.comparison.effectiveDelta - a.comparison.effectiveDelta ||
+      b.comparison.inWeightedScore - a.comparison.inWeightedScore
+  );
+  return scored.map((entry, idx) => ({
+    ...entry,
+    rank: idx + 1,
+  }));
 }

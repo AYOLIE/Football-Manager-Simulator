@@ -64,6 +64,47 @@ export const AVAILABLE_TRAINING_CAMPS: readonly TrainingCampOption[] = [
   },
 ];
 
+export function getTrainingCampWindowStatus(state: GameState): {
+  openWindow: 'SOMMER' | 'WINTER' | null;
+  nextWindowHint: string;
+} {
+  const clubId = state.manager.currentClubId;
+  const club = clubId ? state.clubs[clubId] : null;
+  const league = club ? state.leagues[club.leagueId] : null;
+  const roundsPerHalf = league ? Math.max(1, league.clubIds.length - 1) : 17;
+  const winterStartMd = roundsPerHalf + 1;
+
+  const myPlayedCount = league
+    ? league.fixtures.filter((f) => f.played && (f.homeClubId === clubId || f.awayClubId === clubId)).length
+    : 0;
+  const winterStarted = league
+    ? league.fixtures.some((f) => f.matchday === winterStartMd && f.played && (f.homeClubId === clubId || f.awayClubId === clubId))
+    : false;
+
+  if (state.currentMatchday === 1 && myPlayedCount === 0) {
+    return {
+      openWindow: 'SOMMER',
+      nextWindowHint: 'Sommervorbereitung offen (vor Spieltag 1).',
+    };
+  }
+  if (state.currentMatchday === winterStartMd && !winterStarted) {
+    return {
+      openWindow: 'WINTER',
+      nextWindowHint: `Winterpause offen (vor Rückrundenstart, Spieltag ${winterStartMd}).`,
+    };
+  }
+  if (state.currentMatchday < winterStartMd) {
+    return {
+      openWindow: null,
+      nextWindowHint: `Gesperrt im laufenden Spielbetrieb. Nächstes Fenster: Winterpause vor Spieltag ${winterStartMd}.`,
+    };
+  }
+  return {
+    openWindow: null,
+    nextWindowHint: 'Gesperrt im laufenden Spielbetrieb. Nächstes Fenster: Sommervorbereitung der neuen Saison (vor Spieltag 1).',
+  };
+}
+
 export function bookTrainingCamp(
   state: GameState,
   campId: string
@@ -74,13 +115,12 @@ export function bookTrainingCamp(
   const camp = AVAILABLE_TRAINING_CAMPS.find((c) => c.id === campId);
   if (!camp) return { state, error: 'Trainingslager nicht gefunden.' };
 
-  const inSummerWindow = state.currentMatchday >= 1 && state.currentMatchday <= 4;
-  const inWinterWindow = state.currentMatchday >= 17 && state.currentMatchday <= 20;
-  if (camp.window === 'SOMMER' && !inSummerWindow) {
-    return { state, error: 'Sommer-Trainingslager nur an Spieltag 1–4 buchbar.' };
-  }
-  if (camp.window === 'WINTER' && !inWinterWindow) {
-    return { state, error: 'Winter-Trainingslager nur an Spieltag 17–20 buchbar.' };
+  const winStatus = getTrainingCampWindowStatus(state);
+  if (winStatus.openWindow !== camp.window) {
+    return {
+      state,
+      error: `${camp.window === 'SOMMER' ? 'Sommer' : 'Winter'}-Trainingslager aktuell gesperrt. ${winStatus.nextWindowHint}`,
+    };
   }
 
   const tc = state.trainingCamps ?? { history: [] };
@@ -165,44 +205,185 @@ export const TRAINING_LOAD_IMPACT: Record<TrainingFocus, { freshness: number; at
   Dribbling: { freshness: -4, attrBoost: 'DRI', injuryFactor: 1.0 },
   Passen: { freshness: -3, attrBoost: 'PAS', injuryFactor: 0.8 },
   Schuss: { freshness: -4, attrBoost: 'SHO', injuryFactor: 1.1 },
-  Pressing: { freshness: -7, attrBoost: 'PAC / PHY', injuryFactor: 1.8 },
-  Defensivarbeit: { freshness: -5, attrBoost: 'DEF', injuryFactor: 1.2 },
-  Athletik: { freshness: -8, attrBoost: 'PAC / PHY', injuryFactor: 2.0 },
-  Standards: { freshness: -2, attrBoost: 'PAS / SHO', injuryFactor: 0.5 },
+  Pressing: { freshness: -7, attrBoost: 'PAC / PHY', injuryFactor: 1.5 },
+  Defensivarbeit: { freshness: -5, attrBoost: 'DEF', injuryFactor: 1.0 },
+  Athletik: { freshness: -8, attrBoost: 'PAC / PHY', injuryFactor: 1.6 },
+  Positionsspiel: { freshness: -3, attrBoost: 'PAS / DEF', injuryFactor: 0.6 },
   Frei: { freshness: +9, attrBoost: 'Energie +', injuryFactor: 0.2 },
 };
 
 function getSafeImpact(focus: string): { freshness: number; attrBoost: string; injuryFactor: number } {
   if (focus === 'Regeneration') return TRAINING_LOAD_IMPACT.Frei;
+  if (focus === 'Standards') return TRAINING_LOAD_IMPACT.Passen;
   return TRAINING_LOAD_IMPACT[focus as TrainingFocus] ?? TRAINING_LOAD_IMPACT.Frei;
 }
 
+export interface TrainingSynergyInfo {
+  day?: TrainingDay;
+  pairLabel: string;
+  title: string;
+  bonusAttrs: Array<'pace' | 'shooting' | 'passing' | 'dribbling' | 'defending' | 'physical'>;
+  growthBonusPercent: number;
+}
+
+const SYNERGY_RULES: Array<{
+  a: TrainingFocus;
+  b: TrainingFocus;
+  title: string;
+  bonusAttrs: TrainingSynergyInfo['bonusAttrs'];
+  growthBonusPercent: number;
+}> = [
+  {
+    a: 'Passen',
+    b: 'Pressing',
+    title: 'Gegenpressing-Automatismen',
+    bonusAttrs: ['passing', 'pace'],
+    growthBonusPercent: 25,
+  },
+  {
+    a: 'Dribbling',
+    b: 'Schuss',
+    title: 'Abschluss aus dem Tempodribbling',
+    bonusAttrs: ['dribbling', 'shooting'],
+    growthBonusPercent: 25,
+  },
+  {
+    a: 'Defensivarbeit',
+    b: 'Athletik',
+    title: 'Physische Abwehrkompaktheit',
+    bonusAttrs: ['defending', 'physical'],
+    growthBonusPercent: 25,
+  },
+  {
+    a: 'Passen',
+    b: 'Positionsspiel',
+    title: 'Raumaufteilung & Ballzirkulation',
+    bonusAttrs: ['passing', 'defending'],
+    growthBonusPercent: 20,
+  },
+  {
+    a: 'Pressing',
+    b: 'Defensivarbeit',
+    title: 'Kompaktes Anlaufen',
+    bonusAttrs: ['defending', 'pace'],
+    growthBonusPercent: 20,
+  },
+];
+
+export function evaluateDayTrainingSynergies(
+  blocks: DayTrainingSchedule,
+  day?: TrainingDay
+): TrainingSynergyInfo[] {
+  const activeFocuses = new Set(
+    blocks.filter((b) => b.focus !== 'Frei').map((b) => b.focus)
+  );
+  const found: TrainingSynergyInfo[] = [];
+  for (const rule of SYNERGY_RULES) {
+    if (activeFocuses.has(rule.a) && activeFocuses.has(rule.b)) {
+      found.push({
+        day,
+        pairLabel: `${rule.a} + ${rule.b}`,
+        title: rule.title,
+        bonusAttrs: rule.bonusAttrs,
+        growthBonusPercent: rule.growthBonusPercent,
+      });
+    }
+  }
+  return found;
+}
+
+export function evaluateWeeklyTrainingSynergies(
+  timetable: WeeklyTrainingTimetable
+): TrainingSynergyInfo[] {
+  const all: TrainingSynergyInfo[] = [];
+  for (const day of TRAINING_DAYS) {
+    all.push(...evaluateDayTrainingSynergies(timetable[day] ?? [], day));
+  }
+  return all;
+}
+
+export interface EveningFatigueCurveReport {
+  eveningSessionsCount: number;
+  tripleShiftDays: TrainingDay[];
+  extraEnergyDrain: number;
+  curveLevel: 'NIEDRIG' | 'MODERAT' | 'HOCH' | 'KRITISCH';
+  summary: string;
+}
+
+export function computeEveningFatigueCurve(
+  timetable: WeeklyTrainingTimetable
+): EveningFatigueCurveReport {
+  const curveTable = [0, 1, 3, 7, 12, 18];
+  let eveningSessionsCount = 0;
+  const tripleShiftDays: TrainingDay[] = [];
+
+  for (const day of TRAINING_DAYS) {
+    const blocks = timetable[day] ?? [];
+    const eveningActive = blocks.some((b) => b.slot === 'Abend' && b.focus !== 'Frei');
+    if (eveningActive) eveningSessionsCount++;
+    const activeCount = blocks.filter((b) => b.focus !== 'Frei').length;
+    if (activeCount >= 3) tripleShiftDays.push(day);
+  }
+
+  const baseDrain = curveTable[Math.min(5, eveningSessionsCount)];
+  const extraEnergyDrain = baseDrain + tripleShiftDays.length * 2;
+  const curveLevel: EveningFatigueCurveReport['curveLevel'] =
+    extraEnergyDrain >= 14
+      ? 'KRITISCH'
+      : extraEnergyDrain >= 8
+        ? 'HOCH'
+        : extraEnergyDrain >= 3
+          ? 'MODERAT'
+          : 'NIEDRIG';
+
+  const summary =
+    eveningSessionsCount === 0
+      ? 'Keine Abendeinheiten (18:00–19:30) – normale Regeneration.'
+      : `${eveningSessionsCount} Abendeinheit(en) (18:00–19:30)${tripleShiftDays.length > 0 ? `, Dreifachbelastung: ${tripleShiftDays.join(', ')}` : ''} → Zusatz-Müdigkeit -${extraEnergyDrain} Energie.`;
+
+  return {
+    eveningSessionsCount,
+    tripleShiftDays,
+    extraEnergyDrain,
+    curveLevel,
+    summary,
+  };
+}
+
 export function ensureThreeSlotDay(sched: DayTrainingSchedule | undefined, fallbackFocus: TrainingFocus = 'Frei'): DayTrainingSchedule {
+  const cleanFocus = (f: string): TrainingFocus =>
+    f === 'Standards' ? 'Passen' : f === 'Regeneration' ? 'Frei' : (TRAINING_LOAD_IMPACT[f as TrainingFocus] ? (f as TrainingFocus) : 'Frei');
+  const safeFallback = cleanFocus(fallbackFocus);
   if (!sched || sched.length === 0) {
     return [
-      { slot: 'Vormittag', timeLabel: '09:30–11:30', hours: 2, focus: fallbackFocus },
-      { slot: 'Nachmittag', timeLabel: '14:30–16:30', hours: 2, focus: fallbackFocus },
-      { slot: 'Abend', timeLabel: '18:30–20:00', hours: 1.5, focus: 'Frei' },
+      { slot: 'Vormittag', timeLabel: '09:30–11:30', hours: 2, focus: safeFallback },
+      { slot: 'Nachmittag', timeLabel: '14:30–16:30', hours: 2, focus: safeFallback },
+      { slot: 'Abend', timeLabel: '18:00–19:30', hours: 1.5, focus: 'Frei' },
     ];
   }
-  const hasEvening = sched.some((b) => b.slot === 'Abend');
-  if (hasEvening) return sched;
+  const normalized = sched.map((b) => ({
+    ...b,
+    timeLabel: b.slot === 'Abend' ? '18:00–19:30' : b.timeLabel,
+    focus: cleanFocus(b.focus),
+  }));
+  const hasEvening = normalized.some((b) => b.slot === 'Abend');
+  if (hasEvening) return normalized;
   return [
-    ...sched,
-    { slot: 'Abend', timeLabel: '18:30–20:00', hours: 1.5, focus: 'Frei' },
+    ...normalized,
+    { slot: 'Abend', timeLabel: '18:00–19:30', hours: 1.5, focus: 'Frei' },
   ];
 }
 
 export function buildTimetableFromPlan(plan: WeeklyTrainingPlan): WeeklyTrainingTimetable {
   const out = {} as WeeklyTrainingTimetable;
   for (const day of TRAINING_DAYS) {
-    const raw = (plan[day] as string) === 'Regeneration' ? 'Frei' : plan[day];
+    const raw = (plan[day] as string) === 'Regeneration' ? 'Frei' : (plan[day] as string) === 'Standards' ? 'Passen' : plan[day];
     const focus = (TRAINING_LOAD_IMPACT[raw] ? raw : 'Frei') as TrainingFocus;
-    const afternoon: TrainingFocus = focus === 'Frei' ? 'Frei' : focus === 'Athletik' || focus === 'Pressing' ? 'Passen' : 'Standards';
+    const afternoon: TrainingFocus = focus === 'Frei' ? 'Frei' : focus === 'Athletik' || focus === 'Pressing' ? 'Passen' : 'Positionsspiel';
     const sched: DayTrainingSchedule = [
       { slot: 'Vormittag', timeLabel: '09:30–11:30', hours: 2, focus },
       { slot: 'Nachmittag', timeLabel: '14:30–16:30', hours: 2, focus: afternoon },
-      { slot: 'Abend', timeLabel: '18:30–20:00', hours: 1.5, focus: 'Frei' },
+      { slot: 'Abend', timeLabel: '18:00–19:30', hours: 1.5, focus: 'Frei' },
     ];
     out[day] = sched;
   }
@@ -290,8 +471,10 @@ export function evaluateWeeklyTrainingPlan(
     }
   }
 
+  const timetableForCurve = club.trainingTimetable ?? buildTimetableFromPlan(club.trainingPlan);
+  const eveningCurve = computeEveningFatigueCurve(timetableForCurve);
   const adjustedFreshnessDelta = Math.round(
-    rawFreshnessDelta + Math.max(-2, (physioMitigation + athletikMitigation) * 0.7)
+    rawFreshnessDelta - eveningCurve.extraEnergyDrain * 0.45 + Math.max(-2, (physioMitigation + athletikMitigation) * 0.7)
   );
 
   const squadPlayers = club.rosterIds
@@ -411,11 +594,17 @@ export function applyWeeklyTraining(state: GameState, clubId: string): GameState
         }
       }
     } else {
-      matchRust = Math.max(0, matchRust - 10);
+      matchRust = Math.max(0, matchRust - (p.personality === 'Profi' ? 14 : 10));
     }
+    const nextFrozen = injuryDays === 0 ? false : p.contractFrozen;
     let suspension = p.suspensionMatches;
 
-    // Apply energy delta (blocked days count as Frei!)
+    const effectiveTt = club.trainingTimetable ?? buildTimetableFromPlan(club.trainingPlan);
+    const eveningCurve = computeEveningFatigueCurve(effectiveTt);
+    const weeklySynergies = evaluateWeeklyTrainingSynergies(effectiveTt);
+    const synergyGrowthMult = 1 + Math.min(0.45, weeklySynergies.reduce((s, syn) => s + syn.growthBonusPercent, 0) / 100);
+
+    // Apply energy delta (blocked days count as Frei!, evening curve adds progressive drain)
     let weeklyDelta = 0;
     for (const day of TRAINING_DAYS) {
       if (report.blockedDays.includes(day)) {
@@ -428,14 +617,12 @@ export function applyWeeklyTraining(state: GameState, clubId: string): GameState
         weeklyDelta += getSafeImpact(club.trainingPlan[day]).freshness * 0.45;
       }
     }
-    const freshness = Math.max(28, Math.min(100, Math.round(p.freshness + weeklyDelta + 5))); // weekend recovery included
+    const freshness = Math.max(
+      28,
+      Math.min(100, Math.round(p.freshness + weeklyDelta - eveningCurve.extraEnergyDrain * 0.4 + 5))
+    ); // weekend recovery included
 
-    // Rare training injury if warning/blocked
-    if (injuryDays === 0 && nextRand() * 100 < report.injuryRiskPercent * 0.08) {
-      injuryDays = 7 + Math.floor(nextRand() * 14);
-    }
-
-    // Attribute growth towards hidden potential
+    // Attribute growth towards hidden potential (no training-duel injuries)
     const attrs = { ...p.attributes };
     if (p.attributes.overall < p.potential && injuryDays === 0) {
       const coachSkill =
@@ -443,18 +630,24 @@ export function applyWeeklyTraining(state: GameState, clubId: string): GameState
           ? (youthCoach?.attributes?.jugend ?? youthCoach?.skill ?? trainer?.attributes?.jugend ?? trainer?.skill ?? 50)
           : (trainer?.attributes?.taktik ?? trainer?.skill ?? 50);
       const ageFactor = p.age <= 20 ? 1.5 : p.age <= 23 ? 1.0 : p.age <= 26 ? 0.45 : 0.1;
-      const growthChance = (0.04 + coachSkill / 1200) * ageFactor * (p.isWonderkid ? 1.5 : 1.0);
+      const personalityMult = p.personality === 'Profi' ? 1.15 : 1.0;
+      const growthChance =
+        (0.04 + coachSkill / 1200) * ageFactor * (p.isWonderkid ? 1.5 : 1.0) * synergyGrowthMult * personalityMult;
       if (nextRand() < growthChance) {
         attrs.overall = Math.min(p.potential, attrs.overall + 1);
         const focusList = Object.values(club.trainingPlan);
         const picked = focusList[Math.floor(nextRand() * focusList.length)];
         if (picked === 'Dribbling') attrs.dribbling = Math.min(99, attrs.dribbling + 1);
-        else if (picked === 'Passen') attrs.passing = Math.min(99, attrs.passing + 1);
+        else if (picked === 'Passen' || picked === 'Positionsspiel') attrs.passing = Math.min(99, attrs.passing + 1);
         else if (picked === 'Schuss') attrs.shooting = Math.min(99, attrs.shooting + 1);
         else if (picked === 'Defensivarbeit') attrs.defending = Math.min(99, attrs.defending + 1);
         else if (picked === 'Pressing' || picked === 'Athletik') {
           attrs.pace = Math.min(99, attrs.pace + 1);
           attrs.physical = Math.min(99, attrs.physical + 1);
+        }
+        if (weeklySynergies.length > 0) {
+          const bonusAttr = weeklySynergies[0].bonusAttrs[0];
+          attrs[bonusAttr] = Math.min(99, attrs[bonusAttr] + 1);
         }
       }
     }
@@ -468,6 +661,7 @@ export function applyWeeklyTraining(state: GameState, clubId: string): GameState
       attributes: attrs,
       freshness,
       matchRust,
+      contractFrozen: nextFrozen,
       recentInjuryProneUntilMatchday: injuryProneUntil,
       injuryDaysRemaining: injuryDays,
       suspensionMatches: suspension,

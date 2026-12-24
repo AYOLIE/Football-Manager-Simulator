@@ -44,6 +44,12 @@ export interface LiveMatchModifier {
   awayMoraleBoostUsed: boolean;
   homeSubsUsed: number;
   awaySubsUsed: number;
+  homeSubSlotsUsed?: number;
+  awaySubSlotsUsed?: number;
+  homeLastSubMinute?: number;
+  awayLastSubMinute?: number;
+  homeInjuryExceptionUsed?: boolean;
+  awayInjuryExceptionUsed?: boolean;
 }
 
 export interface LiveMatchSession {
@@ -65,6 +71,8 @@ export interface LiveMatchSession {
   activeAwayLineup: string[];
   sentOffPlayerIds: string[];
   yellowCardedPlayerIds: string[];
+  injuredPlayerIds?: string[];
   weather?: MatchWeatherInfo;
   referee?: RefereeProfile;
+  introConfirmed?: boolean;
 }

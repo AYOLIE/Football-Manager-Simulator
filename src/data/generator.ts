@@ -28,6 +28,7 @@ import { buildAllSeasonTournaments } from '../engine/tournaments';
 import { buildTimetableFromPlan, ensureThreeSlotDay } from '../engine/training';
 import { createInitialReserveTeam, createInitialYouthAcademy } from '../engine/youthAndReserve';
 import {
+  computeInitialFanBase,
   createInitialAttendanceState,
   createInitialFinances,
   createInitialMerchandising,
@@ -181,9 +182,29 @@ const DEFAULT_TRAINING_PLAN: WeeklyTrainingPlan = {
   Mo: 'Passen',
   Di: 'Pressing',
   Mi: 'Schuss',
-  Do: 'Standards',
+  Do: 'Passen',
   Fr: 'Frei',
 };
+
+export function deriveDeterministicPersonality(
+  seedKey: string
+): 'Loyal' | 'Söldner' | 'Hitzkopf' | 'Profi' | 'Rampensau' {
+  let h = 2166136261;
+  for (let i = 0; i < seedKey.length; i++) {
+    h ^= seedKey.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const pool: readonly ('Loyal' | 'Söldner' | 'Hitzkopf' | 'Profi' | 'Rampensau')[] = [
+    'Loyal',
+    'Profi',
+    'Söldner',
+    'Profi',
+    'Hitzkopf',
+    'Loyal',
+    'Rampensau',
+  ];
+  return pool[(h >>> 0) % pool.length];
+}
 
 const ROLE_SPECIALTIES: Record<StaffRole, readonly string[]> = {
   Trainer: ['Gegenpressing', 'Ballbesitz', 'Standard-Experte', 'Umschaltspiel', 'Defensiv-Stabilität'],
@@ -603,8 +624,10 @@ export function generateWorld(options: GenerateWorldOptions): GameState {
         freshness: 84 + Math.floor(rng() * 14),
         morale: 68 + Math.floor(rng() * 20),
         matchRust: 0,
-        transferListed: !isOwnStartClub && (overall >= 79 ? rng() < 0.007 : rng() < 0.055),
-        loanListed: !isOwnStartClub && age <= 22 && rng() < 0.06,
+        transferListed: !isOwnStartClub && (overall >= 79 ? rng() < 0.005 : rng() < 0.048),
+        loanListed: !isOwnStartClub && age <= 22 && rng() < 0.055,
+        personality: deriveDeterministicPersonality(id),
+        retiringAtSeasonEnd: age >= 36 || (age >= 34 && rng() < 0.25),
         injuryDaysRemaining: 0,
         suspensionMatches: 0,
         seasonStats: {
@@ -732,6 +755,8 @@ export function generateWorld(options: GenerateWorldOptions): GameState {
       contractUntil: seasonStartYear,
       transferListed: true,
       loanListed: false,
+      personality: deriveDeterministicPersonality(id),
+      retiringAtSeasonEnd: age >= 36,
       form: 60 + Math.floor(rng() * 15),
       freshness: 88,
       morale: 70,
@@ -839,7 +864,7 @@ export function generateWorld(options: GenerateWorldOptions): GameState {
   const safeNat = COUNTRIES_MAP[options.managerNationality] ? options.managerNationality : 'DE';
 
   const baseState: GameState = {
-    version: '0.4.0',
+    version: '0.4.1',
     saveId,
     saveName: options.saveName?.trim() || `${safeManagerName} – ${startClub.shortName}`,
     createdAt: nowIso,
@@ -947,6 +972,9 @@ export function generateWorld(options: GenerateWorldOptions): GameState {
     inbox: [],
     wishlistProfile: createDefaultWishlistProfile(),
     lastMatchContextForPk: null,
+    recentPressQuestionIds: [],
+    seasonArchive: [],
+    engineErrorLog: [],
     logbook: [
       {
         id: `log-start-${seasonStartYear}`,
@@ -975,17 +1003,43 @@ export function ensureSaveCompatibility(raw: GameState): GameState {
   const updatedClubs = { ...raw.clubs };
   const c = updatedClubs[club.id];
   if (c) {
-    const tt = c.trainingTimetable ?? buildTimetableFromPlan(c.trainingPlan);
+    const normalizeFocus = (f: string) => (f === 'Standards' || f === 'Regeneration' ? 'Passen' : f);
+    const fixedPlan = {
+      Mo: normalizeFocus(c.trainingPlan.Mo) as WeeklyTrainingPlan['Mo'],
+      Di: normalizeFocus(c.trainingPlan.Di) as WeeklyTrainingPlan['Di'],
+      Mi: normalizeFocus(c.trainingPlan.Mi) as WeeklyTrainingPlan['Mi'],
+      Do: normalizeFocus(c.trainingPlan.Do) as WeeklyTrainingPlan['Do'],
+      Fr: normalizeFocus(c.trainingPlan.Fr) as WeeklyTrainingPlan['Fr'],
+    };
+    const tt = c.trainingTimetable ?? buildTimetableFromPlan(fixedPlan);
+    const fixBlocks = (day: keyof WeeklyTrainingPlan) =>
+      ensureThreeSlotDay(tt[day], fixedPlan[day]).map((b) => ({
+        ...b,
+        timeLabel: b.slot === 'Abend' ? '18:00–19:30' : b.timeLabel,
+        focus: normalizeFocus(b.focus) as WeeklyTrainingPlan['Mo'],
+      }));
     updatedClubs[club.id] = {
       ...c,
+      trainingPlan: fixedPlan,
       trainingTimetable: {
-        Mo: ensureThreeSlotDay(tt.Mo, c.trainingPlan.Mo),
-        Di: ensureThreeSlotDay(tt.Di, c.trainingPlan.Di),
-        Mi: ensureThreeSlotDay(tt.Mi, c.trainingPlan.Mi),
-        Do: ensureThreeSlotDay(tt.Do, c.trainingPlan.Do),
-        Fr: ensureThreeSlotDay(tt.Fr, c.trainingPlan.Fr),
+        Mo: fixBlocks('Mo'),
+        Di: fixBlocks('Di'),
+        Mi: fixBlocks('Mi'),
+        Do: fixBlocks('Do'),
+        Fr: fixBlocks('Fr'),
       },
     };
+  }
+
+  const updatedPlayers = { ...raw.players };
+  for (const pid of Object.keys(updatedPlayers)) {
+    const p = updatedPlayers[pid];
+    if (p && !p.personality) {
+      updatedPlayers[pid] = {
+        ...p,
+        personality: deriveDeterministicPersonality(p.id),
+      };
+    }
   }
 
   const updatedStaff = { ...raw.staff };
@@ -1001,8 +1055,9 @@ export function ensureSaveCompatibility(raw: GameState): GameState {
 
   const base: GameState = {
     ...raw,
-    version: '0.4.0',
+    version: '0.4.1',
     clubs: updatedClubs,
+    players: updatedPlayers,
     staff: updatedStaff,
     currentDate: raw.currentDate || fallbackDate,
     trophies: raw.trophies ?? [],
@@ -1010,7 +1065,18 @@ export function ensureSaveCompatibility(raw: GameState): GameState {
     watchlistPlayerIds: raw.watchlistPlayerIds ?? [],
     recentCupResults: raw.recentCupResults ?? [],
     reserveTeam: raw.reserveTeam ?? createInitialReserveTeam(club),
-    youthAcademy: raw.youthAcademy ?? createInitialYouthAcademy(club, raw.seasonStartYear),
+    youthAcademy: raw.youthAcademy
+      ? {
+          ...raw.youthAcademy,
+          trainingFocus: raw.youthAcademy.trainingFocus ?? 'Technik & Ballbesitz',
+          cohortProfile: raw.youthAcademy.cohortProfile ?? {
+            season: `${raw.seasonStartYear}/${String((raw.seasonStartYear + 1) % 100).padStart(2, '0')}`,
+            strengths: ['Einsatzbereitschaft', 'Grundtechnik'],
+            weaknesses: ['Konstanz unter Druck'],
+            summary: 'Ausgeglichener Jahrgang mit Entwicklungsbedarf in der Konstanz.',
+          },
+        }
+      : createInitialYouthAcademy(club, raw.seasonStartYear),
     partnerships: raw.partnerships ?? [],
     rivalries: raw.rivalries ?? createInitialRivalries(club, raw.clubs),
     clubRecords: raw.clubRecords ?? createInitialClubRecords(),
@@ -1025,13 +1091,22 @@ export function ensureSaveCompatibility(raw: GameState): GameState {
     hallOfFame: raw.hallOfFame ?? [],
     merchandising: raw.merchandising ?? createInitialMerchandising(club),
     trainingCamps: raw.trainingCamps ?? { history: [] },
-    attendance: raw.attendance ?? createInitialAttendanceState(club),
+    attendance: raw.attendance
+      ? {
+          ...raw.attendance,
+          totalFans: raw.attendance.totalFans ?? computeInitialFanBase(club),
+          lastFanDelta: raw.attendance.lastFanDelta ?? 0,
+        }
+      : createInitialAttendanceState(club),
     activeDisciplineCase: raw.activeDisciplineCase ?? null,
     scoutingNetwork: raw.scoutingNetwork ?? createInitialScoutingNetwork(),
     allTimeTable: raw.allTimeTable ?? createInitialAllTimeTable(raw.clubs),
     wishlistProfile: raw.wishlistProfile ?? createDefaultWishlistProfile(),
     inbox: raw.inbox ?? [],
     lastMatchContextForPk: raw.lastMatchContextForPk ?? null,
+    recentPressQuestionIds: raw.recentPressQuestionIds ?? [],
+    seasonArchive: raw.seasonArchive ?? [],
+    engineErrorLog: raw.engineErrorLog ?? [],
   };
   if (base.dressingRoom.leaderIds.length === 0) {
     base.dressingRoom = computeDressingRoom(updatedClubs[club.id], base, base.dressingRoom.cohesion);

@@ -1,6 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowDownLeft, ArrowUpRight, Eye, Globe2, Handshake, Search, Star, X } from 'lucide-react';
-import type { ClubTransferTerms, IncomingTransferOffer, PlayingTimePromise, ScoutingRegion } from '../types';
+import type {
+  ClubTransferTerms,
+  IncomingTransferOffer,
+  PlayingTimePromise,
+  RelegationClauseType,
+  ScoutingRegion,
+  TalentReportFocus,
+} from '../types';
 import { useGame } from '../store/gameStore';
 import {
   acceptIncomingOffer,
@@ -11,11 +18,15 @@ import {
   createInitialScoutingNetwork,
   generateIncomingAiOffers,
   getDisplayedPlayerCard,
+  getRegionalTalentReportCost,
   isBosmanEligible,
   isDeadlineDayMatchday,
   openBosmanNegotiation,
   openTransferNegotiation,
+  previewContractBudgetImpact,
+  recallLoanedPlayer,
   rejectIncomingOffer,
+  requestRegionalTalentReport,
   startPlayerScouting,
   submitAgentContractOffer,
   submitClubOffer,
@@ -39,14 +50,21 @@ export const TransfersPage: React.FC = () => {
   const [upfrontFee, setUpfrontFee] = useState(0);
   const [installmentsFee, setInstallmentsFee] = useState(0);
   const [sellOn, setSellOn] = useState(10);
+  const [loanFee, setLoanFee] = useState(0);
+  const [loanBuyOption, setLoanBuyOption] = useState(0);
+  const [loanRecallAllowed, setLoanRecallAllowed] = useState(true);
   const [salary, setSalary] = useState(50000);
   const [signingBonus, setSigningBonus] = useState(10000);
   const [agentFee, setAgentFee] = useState(5000);
   const [appBonus, setAppBonus] = useState(1500);
   const [goalBonus, setGoalBonus] = useState(1000);
+  const [cleanSheetBonus, setCleanSheetBonus] = useState(0);
+  const [relegationClause, setRelegationClause] = useState<RelegationClauseType>('KEINE');
+  const [relegationReleaseFee, setRelegationReleaseFee] = useState(0);
   const [releaseClause, setReleaseClause] = useState(0);
   const [playingTime, setPlayingTime] = useState<PlayingTimePromise>('Stammspieler');
   const [guaranteedStarter, setGuaranteedStarter] = useState(true);
+  const [regionFocusDraft, setRegionFocusDraft] = useState<Record<string, TalentReportFocus>>({});
 
   const [counterOfferId, setCounterOfferId] = useState<string | null>(null);
   const [counterTerms, setCounterTerms] = useState<ClubTransferTerms | null>(null);
@@ -62,7 +80,13 @@ export const TransfersPage: React.FC = () => {
   const scouts = userClub.staffIds
     .map((id) => gameState.staff[id])
     .filter((s) => s && (s.role === 'Scout' || s.role === 'Jugendscout'));
-  const currentWageBill = userClub.rosterIds.reduce((s, id) => s + (gameState.players[id]?.salary ?? 0), 0);
+  const loanedOutPlayers = useMemo(
+    () =>
+      Object.values(gameState.players).filter(
+        (p) => p.loanedFromClubId === userClub.id && p.clubId !== userClub.id
+      ),
+    [gameState.players, userClub.id]
+  );
 
   const market = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -101,6 +125,9 @@ export const TransfersPage: React.FC = () => {
       setAgentFee(Math.round(p.salary * 0.06 / 500) * 500);
       setAppBonus(Math.round(p.salary * 0.015 / 100) * 100);
       setGoalBonus(Math.round(p.salary * 0.01 / 100) * 100);
+      setCleanSheetBonus(['TW', 'IV', 'LV', 'RV', 'ZDM'].includes(p.primaryPosition) ? Math.round(p.salary * 0.012 / 100) * 100 : 0);
+      setRelegationClause('KEINE');
+      setRelegationReleaseFee(Math.round(p.marketValue * 0.65 / 5000) * 5000);
       setReleaseClause(0);
       setPlayingTime('Stammspieler');
       setGuaranteedStarter(false);
@@ -110,11 +137,17 @@ export const TransfersPage: React.FC = () => {
     setUpfrontFee(Math.round(p.marketValue * 0.9 / 5000) * 5000);
     setInstallmentsFee(Math.round(p.marketValue * 0.1 / 5000) * 5000);
     setSellOn(10);
+    setLoanFee(Math.round(p.marketValue * 0.08 / 1000) * 1000);
+    setLoanBuyOption(Math.round(p.marketValue * 0.9 / 5000) * 5000);
+    setLoanRecallAllowed(true);
     setSalary(Math.round(p.salary * 1.12 / 500) * 500);
     setSigningBonus(Math.round(p.salary * 0.15 / 500) * 500);
     setAgentFee(Math.round(p.salary * 0.06 / 500) * 500);
     setAppBonus(Math.round(p.salary * 0.015 / 100) * 100);
     setGoalBonus(Math.round(p.salary * 0.01 / 100) * 100);
+    setCleanSheetBonus(['TW', 'IV', 'LV', 'RV', 'ZDM'].includes(p.primaryPosition) ? Math.round(p.salary * 0.012 / 100) * 100 : 0);
+    setRelegationClause('KEINE');
+    setRelegationReleaseFee(Math.round(p.marketValue * 0.65 / 5000) * 5000);
     setReleaseClause(Math.round(p.marketValue * 1.5 / 5000) * 5000);
     setPlayingTime('Stammspieler');
     setGuaranteedStarter(true);
@@ -145,6 +178,16 @@ export const TransfersPage: React.FC = () => {
 
   const neg = gameState.activeNegotiation;
   const negPlayer = neg ? gameState.players[neg.playerId] : null;
+  const negBudgetPreview = negPlayer
+    ? previewContractBudgetImpact(gameState, userClub.id, salary, {
+        appearanceBonus: appBonus,
+        goalBonus,
+        cleanSheetBonus,
+        immediateCashCost:
+          (neg?.clubTerms.dealType === 'LOAN' ? loanFee : upfrontFee) + signingBonus + agentFee,
+        position: negPlayer.primaryPosition,
+      })
+    : null;
 
   return (
     <div className="max-w-6xl mx-auto space-y-4">
@@ -251,6 +294,61 @@ export const TransfersPage: React.FC = () => {
                   onChange={(e) => updateState((prev) => assignScoutToRegion(prev, reg.region as ScoutingRegion, reg.assignedScoutId, Number(e.target.value)), false)}
                   className="w-full accent-emerald-500"
                 />
+              </div>
+              <div className="pt-2 border-t border-zinc-800 space-y-2">
+                <div className="flex gap-1.5">
+                  <select
+                    value={regionFocusDraft[reg.region] ?? reg.reportFocus ?? 'HOHES_POTENZIAL'}
+                    onChange={(e) =>
+                      setRegionFocusDraft((prev) => ({
+                        ...prev,
+                        [reg.region]: e.target.value as TalentReportFocus,
+                      }))
+                    }
+                    className="flex-1 px-2 py-1 rounded-sm bg-[#0b0d10] border border-zinc-700 text-[11px] text-zinc-200"
+                  >
+                    <option value="HOHES_POTENZIAL">Hohes Potenzial</option>
+                    <option value="NATURTALENTE">Naturtalente</option>
+                    <option value="SPAETSTARTER">Spätstarter</option>
+                  </select>
+                  <button
+                    onClick={() => {
+                      const focus = regionFocusDraft[reg.region] ?? reg.reportFocus ?? 'HOHES_POTENZIAL';
+                      const res = requestRegionalTalentReport(gameState, reg.region as ScoutingRegion, focus);
+                      if (res.error) return showToast(res.error, 'error');
+                      updateState(() => res.state, false);
+                      showToast(`Talent-Report (${res.reports.length} Treffer, ${formatEuro(res.cost)}) erstellt.`, 'success');
+                    }}
+                    className="px-2 py-1 rounded-sm bg-emerald-700 hover:bg-emerald-600 text-white text-[10px] font-medium shrink-0"
+                  >
+                    Report ({formatEuro(getRegionalTalentReportCost(reg.region as ScoutingRegion))})
+                  </button>
+                </div>
+                {reg.lastReports && reg.lastReports.length > 0 && (
+                  <div className="space-y-1">
+                    {reg.lastReports.map((rep) => {
+                      const rp = gameState.players[rep.playerId];
+                      return (
+                        <div key={rep.playerId} className="px-2 py-1.5 rounded-sm bg-[#0b0d10] border border-zinc-800 flex items-center justify-between gap-2 text-[10px]">
+                          <div className="min-w-0">
+                            <div className="text-zinc-100 font-medium truncate">
+                              {rp ? `${rp.firstName} ${rp.lastName} (${rp.primaryPosition}, ${rp.age} J.)` : rep.playerId}
+                            </div>
+                            <div className="text-zinc-500">
+                              OVR {rep.estimatedOverallLabel} • {rep.archetype}
+                            </div>
+                          </div>
+                          <button
+                            onClick={() => handleStartScout(rep.playerId)}
+                            className="px-1.5 py-0.5 rounded-sm border border-zinc-700 bg-zinc-900 text-zinc-200 shrink-0"
+                          >
+                            Scouten
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
           ))}
@@ -413,6 +511,48 @@ export const TransfersPage: React.FC = () => {
             )}
           </section>
 
+          <section className="bg-[#12151a] border border-zinc-800 rounded overflow-hidden">
+            <div className="p-3.5 border-b border-zinc-800 text-xs font-semibold text-zinc-200">
+              Ausgeliehene eigene Spieler ({loanedOutPlayers.length})
+            </div>
+            {loanedOutPlayers.length === 0 ? (
+              <div className="p-4 text-xs text-zinc-500">Aktuell keine eigenen Spieler verliehen.</div>
+            ) : (
+              <table className="w-full text-xs">
+                <tbody className="divide-y divide-zinc-800/70">
+                  {loanedOutPlayers.map((p) => {
+                    const host = p.clubId ? gameState.clubs[p.clubId] : null;
+                    return (
+                      <tr key={p.id} className="hover:bg-zinc-900/60">
+                        <td className="py-2 px-3 text-zinc-100">{p.firstName} {p.lastName}</td>
+                        <td className="py-2 px-2"><PositionPill position={p.primaryPosition} size="xs" /></td>
+                        <td className="py-2 px-2 text-zinc-400">{host?.name ?? 'Leihverein'}</td>
+                        <td className="py-2 px-2 text-zinc-500 text-[11px]">
+                          {p.loanRecallAllowed === false ? 'Kein Rückruf' : 'Rückruf erlaubt'}
+                          {p.loanBuyOption ? ` • KO ${formatEuro(p.loanBuyOption)}` : ''}
+                        </td>
+                        <td className="py-2 px-3 text-right">
+                          <button
+                            disabled={p.loanRecallAllowed === false}
+                            onClick={() => {
+                              const res = recallLoanedPlayer(gameState, p.id);
+                              if (res.error) return showToast(res.error, 'error');
+                              updateState(() => res.state, false);
+                              showToast(`${p.lastName} vorzeitig zurückgerufen.`, 'info');
+                            }}
+                            className="px-2 py-1 rounded-sm border border-zinc-700 bg-[#0b0d10] hover:bg-zinc-800 disabled:opacity-40 text-[10px] text-zinc-200"
+                          >
+                            Leih-Rückruf
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </section>
+
           <section className="bg-[#12151a] border border-zinc-800 rounded-xl overflow-hidden">
             <div className="p-3.5 border-b border-zinc-800 text-xs font-semibold text-zinc-200">Eigene Spieler anbieten</div>
             <table className="w-full text-xs">
@@ -440,10 +580,15 @@ export const TransfersPage: React.FC = () => {
         <div className="fixed inset-0 bg-black/75 z-50 flex items-center justify-center p-4">
           <div className="bg-[#12151a] border border-zinc-800 rounded-xl max-w-2xl w-full p-5 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 font-semibold text-zinc-100 text-sm">
+              <div className="flex items-center gap-2 font-semibold text-zinc-100 text-sm flex-wrap">
                 <Handshake className="w-4 h-4 text-emerald-400" />
                 <span>{negPlayer.firstName} {negPlayer.lastName}</span>
                 <PositionPill position={negPlayer.primaryPosition} size="xs" />
+                {neg.agentAgenda && (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded-sm border border-zinc-700 bg-zinc-900 text-zinc-300 font-normal">
+                    Berater-Agenda: {neg.agentAgenda}
+                  </span>
+                )}
               </div>
               <button onClick={() => updateState((prev) => closeNegotiation(prev), false)} className="text-zinc-400 hover:text-white"><X className="w-4 h-4" /></button>
             </div>
@@ -463,13 +608,71 @@ export const TransfersPage: React.FC = () => {
             </div>
 
             {neg.stage === 'CLUB_FEE' && (
-              <div className="grid grid-cols-3 gap-3 text-xs">
-                <div><label className="block text-zinc-400 mb-1">Sofort (€)</label><input type="number" step={5000} value={upfrontFee} onChange={(e) => setUpfrontFee(Number(e.target.value))} className="w-full px-2.5 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-zinc-100" /></div>
-                <div><label className="block text-zinc-400 mb-1">Raten (€)</label><input type="number" step={5000} value={installmentsFee} onChange={(e) => setInstallmentsFee(Number(e.target.value))} className="w-full px-2.5 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-zinc-100" /></div>
-                <div><label className="block text-zinc-400 mb-1">Weiterverk. (%)</label><input type="number" value={sellOn} onChange={(e) => setSellOn(Number(e.target.value))} className="w-full px-2.5 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-zinc-100" /></div>
+              <div className="space-y-3 text-xs">
+                {neg.clubTerms.dealType === 'LOAN' ? (
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-zinc-400 mb-1">Leihgebühr (€)</label>
+                      <input type="number" step={1000} value={loanFee} onChange={(e) => setLoanFee(Number(e.target.value))} className="w-full px-2.5 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-zinc-100" />
+                    </div>
+                    <div>
+                      <label className="block text-zinc-400 mb-1">Kaufoption (€)</label>
+                      <input type="number" step={5000} value={loanBuyOption} onChange={(e) => setLoanBuyOption(Number(e.target.value))} className="w-full px-2.5 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-zinc-100" />
+                    </div>
+                    <label className="col-span-2 flex items-center gap-2 text-zinc-300">
+                      <input type="checkbox" checked={loanRecallAllowed} onChange={(e) => setLoanRecallAllowed(e.target.checked)} />
+                      Leih-Rückruf-Klausel erlauben
+                    </label>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-3 gap-3">
+                    <div><label className="block text-zinc-400 mb-1">Sofort (€)</label><input type="number" step={5000} value={upfrontFee} onChange={(e) => setUpfrontFee(Number(e.target.value))} className="w-full px-2.5 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-zinc-100" /></div>
+                    <div><label className="block text-zinc-400 mb-1">Raten (€)</label><input type="number" step={5000} value={installmentsFee} onChange={(e) => setInstallmentsFee(Number(e.target.value))} className="w-full px-2.5 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-zinc-100" /></div>
+                    <div><label className="block text-zinc-400 mb-1">Weiterverk. (%)</label><input type="number" value={sellOn} onChange={(e) => setSellOn(Number(e.target.value))} className="w-full px-2.5 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-zinc-100" /></div>
+                  </div>
+                )}
+                {neg.clubTerms.dealType === 'BUY' && negPlayer.releaseClause && negPlayer.releaseClause > 0 && (
+                  <button
+                    onClick={() => {
+                      const rc = negPlayer.releaseClause ?? 0;
+                      setUpfrontFee(rc);
+                      setInstallmentsFee(0);
+                      setSellOn(0);
+                      updateState(
+                        (prev) =>
+                          submitClubOffer(prev, {
+                            dealType: 'BUY',
+                            upfrontFee: rc,
+                            installmentsFee: 0,
+                            installmentsYears: 0,
+                            sellOnPercentage: 0,
+                          }),
+                        false
+                      );
+                    }}
+                    className="w-full py-1.5 rounded-sm border border-amber-800 bg-amber-950/35 hover:bg-amber-950 text-amber-200 font-medium"
+                  >
+                    Ausstiegsklausel ziehen ({formatEuro(negPlayer.releaseClause)})
+                  </button>
+                )}
                 <button
-                  onClick={() => updateState((prev) => submitClubOffer(prev, { dealType: neg.clubTerms.dealType, upfrontFee, installmentsFee, installmentsYears: 2, sellOnPercentage: sellOn, loanFee: Math.round(negPlayer.marketValue * 0.08), loanBuyOption: upfrontFee }), false)}
-                  className="col-span-3 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-semibold"
+                  onClick={() =>
+                    updateState(
+                      (prev) =>
+                        submitClubOffer(prev, {
+                          dealType: neg.clubTerms.dealType,
+                          upfrontFee: neg.clubTerms.dealType === 'LOAN' ? 0 : upfrontFee,
+                          installmentsFee: neg.clubTerms.dealType === 'LOAN' ? 0 : installmentsFee,
+                          installmentsYears: neg.clubTerms.dealType === 'LOAN' ? 0 : 2,
+                          sellOnPercentage: neg.clubTerms.dealType === 'LOAN' ? 0 : sellOn,
+                          loanFee: neg.clubTerms.dealType === 'LOAN' ? loanFee : 0,
+                          loanBuyOption: neg.clubTerms.dealType === 'LOAN' ? loanBuyOption : 0,
+                          loanRecallAllowed: neg.clubTerms.dealType === 'LOAN' ? loanRecallAllowed : undefined,
+                        }),
+                      false
+                    )
+                  }
+                  className="w-full py-2 rounded bg-emerald-700 hover:bg-emerald-600 text-white font-semibold"
                 >
                   Angebot an Verein senden
                 </button>
@@ -490,16 +693,46 @@ export const TransfersPage: React.FC = () => {
                       </button>
                     ))}
                   </div>
-                  <div className="text-[11px] bg-[#0b0d10] border border-zinc-800 rounded p-2 text-zinc-400">
-                    Budget-Impact Gehalt: neu <strong className={currentWageBill + salary > userClub.salaryBudgetYearly ? 'text-rose-400' : 'text-emerald-400'}>{formatEuro(currentWageBill + salary)}</strong> / {formatEuro(userClub.salaryBudgetYearly)}
-                  </div>
+                  {negBudgetPreview && (
+                    <div className="text-[11px] bg-[#0b0d10] border border-zinc-800 rounded p-2 text-zinc-400 space-y-0.5">
+                      <div>
+                        Budget-Impact Gehalt: neu{' '}
+                        <strong className={negBudgetPreview.overWageBudget ? 'text-rose-400' : 'text-emerald-400'}>
+                          {formatEuro(negBudgetPreview.newEffectiveWageBill)}
+                        </strong>{' '}
+                        / {formatEuro(negBudgetPreview.salaryBudgetYearly)}
+                      </div>
+                      <div className="text-[10px] text-zinc-500">
+                        Gesch. Prämien: {formatEuro(negBudgetPreview.estimatedYearlyBonuses)} / Jahr • Sofortkosten:{' '}
+                        <span className={negBudgetPreview.overTransferBudget ? 'text-rose-400' : 'text-zinc-300'}>
+                          {formatEuro(negBudgetPreview.immediateCashCost)}
+                        </span>
+                      </div>
+                    </div>
+                  )}
                 </div>
                 <div className="grid grid-cols-3 gap-2.5">
                   <div><label className="block text-zinc-400 mb-1">Handgeld (€)</label><input type="number" step={500} value={signingBonus} onChange={(e) => setSigningBonus(Number(e.target.value))} className="w-full px-2 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-zinc-100" /></div>
                   <div><label className="block text-zinc-400 mb-1">Berater-Gebühr (€)</label><input type="number" step={500} value={agentFee} onChange={(e) => setAgentFee(Number(e.target.value))} className="w-full px-2 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-zinc-100" /></div>
                   <div><label className="block text-zinc-400 mb-1">Einsatzprämie (€)</label><input type="number" step={100} value={appBonus} onChange={(e) => setAppBonus(Number(e.target.value))} className="w-full px-2 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-zinc-100" /></div>
                   <div><label className="block text-zinc-400 mb-1">Torprämie (€)</label><input type="number" step={100} value={goalBonus} onChange={(e) => setGoalBonus(Number(e.target.value))} className="w-full px-2 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-zinc-100" /></div>
+                  <div><label className="block text-zinc-400 mb-1">Zu-Null-Prämie (€)</label><input type="number" step={100} value={cleanSheetBonus} onChange={(e) => setCleanSheetBonus(Number(e.target.value))} className="w-full px-2 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-zinc-100" /></div>
                   <div><label className="block text-zinc-400 mb-1">Klausel (€)</label><input type="number" step={5000} value={releaseClause} onChange={(e) => setReleaseClause(Number(e.target.value))} className="w-full px-2 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-zinc-100" /></div>
+                  <div>
+                    <label className="block text-zinc-400 mb-1">Abstiegsklausel</label>
+                    <select value={relegationClause} onChange={(e) => setRelegationClause(e.target.value as RelegationClauseType)} className="w-full px-2 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-zinc-100">
+                      <option value="KEINE">Keine</option>
+                      <option value="GEHALTSREDUKTION_25">Gehalt -25%</option>
+                      <option value="FIXE_AUSSTIEGSKLAUSEL">Fixe Ablöse</option>
+                      <option value="FREIGABE_ABLOESEFREI">Ablösefrei</option>
+                    </select>
+                  </div>
+                  {relegationClause === 'FIXE_AUSSTIEGSKLAUSEL' && (
+                    <div>
+                      <label className="block text-zinc-400 mb-1">Abstiegs-AK (€)</label>
+                      <input type="number" step={5000} value={relegationReleaseFee} onChange={(e) => setRelegationReleaseFee(Number(e.target.value))} className="w-full px-2 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-zinc-100" />
+                    </div>
+                  )}
                   <select value={playingTime} onChange={(e) => setPlayingTime(e.target.value as PlayingTimePromise)} className="px-2 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-zinc-100 self-end">
                     <option value="Schlüsselspieler">Schlüsselspieler</option>
                     <option value="Stammspieler">Stammspieler</option>
@@ -511,7 +744,26 @@ export const TransfersPage: React.FC = () => {
                   <input type="checkbox" checked={guaranteedStarter} onChange={(e) => setGuaranteedStarter(e.target.checked)} /> Stammplatz-Garantie gewähren
                 </label>
                 <button
-                  onClick={() => updateState((prev) => submitAgentContractOffer(prev, { salaryYearly: salary, contractYears: 3, signingBonus, agentFee, appearanceBonus: appBonus, goalBonus, guaranteedStarter, releaseClause: releaseClause > 0 ? releaseClause : null, playingTime }), false)}
+                  onClick={() =>
+                    updateState(
+                      (prev) =>
+                        submitAgentContractOffer(prev, {
+                          salaryYearly: salary,
+                          contractYears: 3,
+                          signingBonus,
+                          agentFee,
+                          appearanceBonus: appBonus,
+                          goalBonus,
+                          cleanSheetBonus,
+                          relegationClause,
+                          relegationReleaseFee: relegationClause === 'FIXE_AUSSTIEGSKLAUSEL' ? relegationReleaseFee : undefined,
+                          guaranteedStarter,
+                          releaseClause: releaseClause > 0 ? releaseClause : null,
+                          playingTime,
+                        }),
+                      false
+                    )
+                  }
                   className="w-full py-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-semibold"
                 >
                   Vertrags-Poker abgeben

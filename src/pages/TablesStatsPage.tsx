@@ -9,6 +9,9 @@ type SubTab = 'tabelle' | 'torjaeger' | 'assists' | 'zunull' | 'karten' | 'uefa'
 
 interface TableZoneInfo {
   stripCls: string;
+  hexColor: string;
+  code?: string;
+  rowTintCls: string;
   legendKey?: string;
   legendLabel?: string;
   swatchCls?: string;
@@ -20,6 +23,9 @@ function getTableZoneInfo(league: League, rank: number, totalTeams: number): Tab
     if (cl > 0 && rank <= cl) {
       return {
         stripCls: 'border-l-4 border-l-blue-500',
+        hexColor: '#3b82f6',
+        code: 'CL',
+        rowTintCls: 'bg-blue-950/15',
         legendKey: 'cl',
         legendLabel: 'Champions League (CL)',
         swatchCls: 'bg-blue-500',
@@ -28,6 +34,9 @@ function getTableZoneInfo(league: League, rank: number, totalTeams: number): Tab
     if (el > 0 && rank <= cl + el) {
       return {
         stripCls: 'border-l-4 border-l-orange-500',
+        hexColor: '#f97316',
+        code: 'EL',
+        rowTintCls: 'bg-orange-950/15',
         legendKey: 'el',
         legendLabel: 'Europa League (EL)',
         swatchCls: 'bg-orange-500',
@@ -36,6 +45,9 @@ function getTableZoneInfo(league: League, rank: number, totalTeams: number): Tab
     if (ecl > 0 && rank <= cl + el + ecl) {
       return {
         stripCls: 'border-l-4 border-l-teal-500',
+        hexColor: '#14b8a6',
+        code: 'ECL',
+        rowTintCls: 'bg-teal-950/15',
         legendKey: 'ecl',
         legendLabel: 'Conference League (ECL)',
         swatchCls: 'bg-teal-500',
@@ -46,16 +58,22 @@ function getTableZoneInfo(league: League, rank: number, totalTeams: number): Tab
   if (league.rules.directPromotionCount > 0 && rank <= league.rules.directPromotionCount) {
     return {
       stripCls: 'border-l-4 border-l-emerald-500',
+      hexColor: '#10b981',
+      code: 'AUF',
+      rowTintCls: 'bg-emerald-950/15',
       legendKey: 'prom-direct',
-      legendLabel: 'Direkter Aufstieg',
+      legendLabel: 'Direkter Aufstieg (AUF)',
       swatchCls: 'bg-emerald-500',
     };
   }
 
   if (league.rules.promotionPlayoffRanks.includes(rank)) {
-    const label = league.tier === 4 ? 'Aufstiegs-Playoff' : 'Relegation (Aufstieg)';
+    const label = league.tier === 4 ? 'Aufstiegs-Playoff (REL)' : 'Relegation Aufstieg (REL)';
     return {
       stripCls: 'border-l-4 border-l-lime-500',
+      hexColor: '#84cc16',
+      code: 'REL',
+      rowTintCls: 'bg-lime-950/10',
       legendKey: 'prom-playoff',
       legendLabel: label,
       swatchCls: 'bg-lime-500',
@@ -65,8 +83,11 @@ function getTableZoneInfo(league: League, rank: number, totalTeams: number): Tab
   if (league.rules.relegationPlayoffRanks.includes(rank)) {
     return {
       stripCls: 'border-l-4 border-l-amber-500',
+      hexColor: '#f59e0b',
+      code: 'REL',
+      rowTintCls: 'bg-amber-950/15',
       legendKey: 'rel-playoff',
-      legendLabel: 'Relegation (Abstieg)',
+      legendLabel: 'Relegation Abstieg (REL)',
       swatchCls: 'bg-amber-500',
     };
   }
@@ -74,13 +95,16 @@ function getTableZoneInfo(league: League, rank: number, totalTeams: number): Tab
   if (league.rules.directRelegationCount > 0 && rank > totalTeams - league.rules.directRelegationCount) {
     return {
       stripCls: 'border-l-4 border-l-rose-500',
+      hexColor: '#f43f5e',
+      code: 'AB',
+      rowTintCls: 'bg-rose-950/15',
       legendKey: 'rel-direct',
-      legendLabel: 'Direkter Abstieg',
+      legendLabel: 'Direkter Abstieg (AB)',
       swatchCls: 'bg-rose-500',
     };
   }
 
-  return { stripCls: 'border-l-4 border-l-transparent' };
+  return { stripCls: 'border-l-4 border-l-transparent', hexColor: 'transparent', rowTintCls: '' };
 }
 
 function buildFormTooltip(form: ('W' | 'D' | 'L')[]): string {
@@ -117,12 +141,12 @@ export const TablesStatsPage: React.FC = () => {
   const legendItems = useMemo(() => {
     if (!league) return [];
     const seen = new Set<string>();
-    const items: { key: string; label: string; swatchCls: string }[] = [];
+    const items: { key: string; label: string; hexColor: string }[] = [];
     for (let rank = 1; rank <= league.table.length; rank++) {
       const z = getTableZoneInfo(league, rank, league.table.length);
       if (z.legendKey && !seen.has(z.legendKey)) {
         seen.add(z.legendKey);
-        items.push({ key: z.legendKey, label: z.legendLabel!, swatchCls: z.swatchCls! });
+        items.push({ key: z.legendKey, label: z.legendLabel!, hexColor: z.hexColor });
       }
     }
     return items;
@@ -140,7 +164,7 @@ export const TablesStatsPage: React.FC = () => {
 
   return (
     <div className="max-w-6xl mx-auto space-y-4">
-      <div className="bg-[#12151a] border border-zinc-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-[#12151a] border border-zinc-800 rounded p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
           <Trophy className="w-4 h-4 text-zinc-400" />
           <select
@@ -149,7 +173,7 @@ export const TablesStatsPage: React.FC = () => {
               setSelectedCompId(e.target.value);
               setSubTab('tabelle');
             }}
-            className="px-3 py-1.5 rounded-lg bg-[#0b0d10] border border-zinc-700 text-xs font-semibold text-zinc-100"
+            className="px-3 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-xs font-semibold text-zinc-100"
           >
             <optgroup label="Deutschland">
               {Object.values(gameState.leagues)
@@ -171,13 +195,13 @@ export const TablesStatsPage: React.FC = () => {
           {isLeague && (
             <>
               {([['tabelle', 'Tabelle'], ['torjaeger', 'Torjäger'], ['assists', 'Assists'], ['zunull', 'Zu-Null'], ['karten', 'Karten']] as const).map(([key, label]) => (
-                <button key={key} onClick={() => setSubTab(key)} className={`px-3 py-1.5 rounded-lg border font-medium ${subTab === key ? 'bg-zinc-100 text-zinc-950 border-zinc-100' : 'bg-[#0b0d10] text-zinc-400 border-zinc-800'}`}>
+                <button key={key} onClick={() => setSubTab(key)} className={`px-3 py-1.5 rounded border font-medium ${subTab === key ? 'bg-zinc-100 text-zinc-950 border-zinc-100' : 'bg-[#0b0d10] text-zinc-400 border-zinc-800'}`}>
                   {label}
                 </button>
               ))}
             </>
           )}
-          <button onClick={() => setSubTab('uefa')} className={`px-3 py-1.5 rounded-lg border font-medium ${subTab === 'uefa' ? 'bg-zinc-100 text-zinc-950 border-zinc-100' : 'bg-[#0b0d10] text-zinc-400 border-zinc-800'}`}>
+          <button onClick={() => setSubTab('uefa')} className={`px-3 py-1.5 rounded border font-medium ${subTab === 'uefa' ? 'bg-zinc-100 text-zinc-950 border-zinc-100' : 'bg-[#0b0d10] text-zinc-400 border-zinc-800'}`}>
             5-Jahres-Wertung
           </button>
         </div>
@@ -227,7 +251,7 @@ export const TablesStatsPage: React.FC = () => {
             { title: 'Top-3 Assists', list: leaderboards.assists.slice(0, 3), val: (p: (typeof leaderboards.assists)[number]) => p.seasonStats.assists },
             { title: 'Top-3 Karten (G/GR/R)', list: leaderboards.cards.slice(0, 3), val: (p: (typeof leaderboards.cards)[number]) => `${p.seasonStats.yellowCards}/${p.seasonStats.yellowRedCards}/${p.seasonStats.redCards}` },
           ].map((box) => (
-            <div key={box.title} className="bg-[#12151a] border border-zinc-800 rounded-xl p-3.5 space-y-2">
+            <div key={box.title} className="bg-[#12151a] border border-zinc-800 rounded p-3.5 space-y-2">
               <div className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wide">{box.title}</div>
               <div className="space-y-1.5">
                 {box.list.map((p, idx) => (
@@ -248,12 +272,28 @@ export const TablesStatsPage: React.FC = () => {
 
       {/* League Table */}
       {league && subTab === 'tabelle' && (
-        <div className="bg-[#12151a] border border-zinc-800 rounded-xl overflow-hidden">
+        <div className="bg-[#12151a] border border-zinc-800 rounded overflow-hidden">
+          {legendItems.length > 0 && (
+            <div className="px-4 py-2 bg-[#0b0d10] border-b border-zinc-800 flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-300">
+              <div className="flex flex-wrap items-center gap-3.5">
+                {legendItems.map((item) => (
+                  <span key={item.key} className="inline-flex items-center gap-1.5">
+                    <span
+                      className="inline-block w-2 h-3 shrink-0"
+                      style={{ backgroundColor: item.hexColor }}
+                    />
+                    {item.label}
+                  </span>
+                ))}
+              </div>
+              <span className="text-[10px] text-zinc-500 font-mono">Form/Serie per Hover</span>
+            </div>
+          )}
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
               <thead className="bg-[#0b0d10] text-zinc-500 uppercase text-[10px] border-b border-zinc-800">
                 <tr>
-                  <th className="py-2.5 px-3 text-center w-10">#</th>
+                  <th className="py-2.5 px-2 text-center w-20"># / Zone</th>
                   <th className="py-2.5 px-3 text-left">Verein</th>
                   <th className="py-2.5 px-2 text-center">Sp</th>
                   <th className="py-2.5 px-2 text-center">S</th>
@@ -274,10 +314,30 @@ export const TablesStatsPage: React.FC = () => {
                   return (
                     <tr
                       key={row.clubId}
-                      title={buildFormTooltip(row.form)}
-                      className={`${zone.stripCls} ${isMine ? 'bg-zinc-800/70 font-semibold' : 'hover:bg-zinc-900/60'}`}
+                      title={zone.legendLabel ? `${zone.legendLabel} • ${buildFormTooltip(row.form)}` : buildFormTooltip(row.form)}
+                      className={`${isMine ? 'bg-zinc-800/80 font-semibold' : `${zone.rowTintCls} hover:bg-zinc-900/70`}`}
                     >
-                      <td className="py-2 px-3 text-center text-zinc-400">{rank}</td>
+                      <td
+                        className="py-2 pl-2 pr-2 text-zinc-300"
+                        style={{ borderLeft: `5px solid ${zone.hexColor}` }}
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className="inline-block w-1.5 h-4 shrink-0"
+                            style={{ backgroundColor: zone.hexColor }}
+                            aria-hidden="true"
+                          />
+                          <span className="font-mono text-zinc-300 w-5 text-right">{rank}</span>
+                          {zone.code && (
+                            <span
+                              className="text-[9px] font-mono font-bold px-1 border rounded-sm leading-tight"
+                              style={{ borderColor: zone.hexColor, color: zone.hexColor }}
+                            >
+                              {zone.code}
+                            </span>
+                          )}
+                        </div>
+                      </td>
                       <td className="py-2 px-3">
                         <div className="flex items-center gap-2 text-zinc-100">
                           <ClubBadge shortName={c.shortName} primaryColor={c.primaryColor} secondaryColor={c.secondaryColor} badgeUrl={c.badgeUrl} size="sm" />
@@ -305,11 +365,14 @@ export const TablesStatsPage: React.FC = () => {
             </table>
           </div>
 
-          <div className="px-4 py-2.5 bg-[#0b0d10] border-t border-zinc-800 flex flex-wrap items-center justify-between gap-3 text-[11px] text-zinc-400">
+          <div className="px-4 py-2 bg-[#0b0d10] border-t border-zinc-800 flex flex-wrap items-center justify-between gap-3 text-[11px] text-zinc-400">
             <div className="flex flex-wrap items-center gap-4">
               {legendItems.map((item) => (
                 <span key={item.key} className="inline-flex items-center gap-1.5">
-                  <span className={`w-2 h-3.5 rounded-sm ${item.swatchCls}`} />
+                  <span
+                    className="inline-block w-2 h-3 shrink-0"
+                    style={{ backgroundColor: item.hexColor }}
+                  />
                   {item.label}
                 </span>
               ))}
@@ -356,7 +419,7 @@ export const TablesStatsPage: React.FC = () => {
 
       {/* Automatic Cup / Tournament Results Overview (OHNE prominenten "Nächste Runde simulieren"-Button!) */}
       {tournament && subTab !== 'uefa' && (
-        <div className="bg-[#12151a] border border-zinc-800 rounded-xl p-5 space-y-5">
+        <div className="bg-[#12151a] border border-zinc-800 rounded p-5 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-base font-semibold text-zinc-100">{tournament.name}</h3>
@@ -391,8 +454,11 @@ export const TablesStatsPage: React.FC = () => {
                       <table className="w-full text-[11px]">
                         <tbody className="divide-y divide-zinc-800/60">
                           {grp.table.map((r, i) => (
-                            <tr key={r.clubId} className={i < 2 ? 'border-l-[3px] border-l-emerald-500' : 'border-l-[3px] border-l-transparent'}>
-                              <td className="py-1 px-2 text-zinc-200 flex items-center gap-1.5 truncate max-w-[130px]">
+                            <tr key={r.clubId}>
+                              <td
+                                className="py-1 px-2 text-zinc-200 flex items-center gap-1.5 truncate max-w-[140px]"
+                                style={{ borderLeft: `4px solid ${i < 2 ? '#10b981' : 'transparent'}` }}
+                              >
                                 {tournament.isNationalTeam && <CountryFlag code={r.clubId} size="xs" />}
                                 <span className="truncate">{formatTeamName(r.clubId, tournament.isNationalTeam)}</span>
                               </td>
@@ -452,8 +518,13 @@ export const TablesStatsPage: React.FC = () => {
                   <table className="w-full text-[11px]">
                     <tbody className="divide-y divide-zinc-800/60">
                       {tournament.leaguePhaseTable.map((r, i) => (
-                        <tr key={r.clubId} className={i < 8 ? 'border-l-[3px] border-l-emerald-500' : 'border-l-[3px] border-l-transparent'}>
-                          <td className="py-1.5 px-2 text-center text-zinc-500">{i + 1}</td>
+                        <tr key={r.clubId}>
+                          <td
+                            className="py-1.5 px-2 text-center text-zinc-500 font-mono"
+                            style={{ borderLeft: `4px solid ${i < 8 ? '#10b981' : 'transparent'}` }}
+                          >
+                            {i + 1}
+                          </td>
                           <td className="py-1.5 px-2 text-zinc-100 font-medium">{formatTeamName(r.clubId, false)}</td>
                           <td className="py-1.5 px-2 text-center text-zinc-400">{r.played} Sp</td>
                           <td className="py-1.5 px-2 text-center text-zinc-400">{r.goalDifference > 0 ? `+${r.goalDifference}` : r.goalDifference}</td>

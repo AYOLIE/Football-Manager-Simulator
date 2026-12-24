@@ -1,12 +1,159 @@
 import type {
+  AgentAgendaType,
   AgentContractTerms,
   ClubTransferTerms,
   GameState,
   IncomingTransferOffer,
   NegotiationSession,
+  Player,
   TransferDealType,
 } from '../types';
 import { autoPickLineup } from './tactics';
+
+export interface ContractBudgetPreview {
+  currentEffectiveWageBill: number;
+  newEffectiveWageBill: number;
+  yearlySalaryDelta: number;
+  estimatedYearlyBonuses: number;
+  totalYearlyCommitment: number;
+  salaryBudgetYearly: number;
+  remainingSalaryBudget: number;
+  immediateCashCost: number;
+  remainingTransferBudget: number;
+  overWageBudget: boolean;
+  overTransferBudget: boolean;
+}
+
+export function getEffectivePlayerSalary(player: Player): number {
+  return player.contractFrozen ? Math.round(player.salary * 0.4) : player.salary;
+}
+
+export function previewContractBudgetImpact(
+  state: GameState,
+  clubId: string,
+  newSalaryYearly: number,
+  options?: {
+    replacingPlayerId?: string;
+    appearanceBonus?: number;
+    goalBonus?: number;
+    cleanSheetBonus?: number;
+    immediateCashCost?: number;
+    position?: Player['primaryPosition'];
+  }
+): ContractBudgetPreview {
+  const club = state.clubs[clubId];
+  if (!club) {
+    return {
+      currentEffectiveWageBill: 0,
+      newEffectiveWageBill: newSalaryYearly,
+      yearlySalaryDelta: newSalaryYearly,
+      estimatedYearlyBonuses: 0,
+      totalYearlyCommitment: newSalaryYearly,
+      salaryBudgetYearly: 0,
+      remainingSalaryBudget: -newSalaryYearly,
+      immediateCashCost: options?.immediateCashCost ?? 0,
+      remainingTransferBudget: -(options?.immediateCashCost ?? 0),
+      overWageBudget: true,
+      overTransferBudget: true,
+    };
+  }
+  const currentEffectiveWageBill = club.rosterIds.reduce((sum, id) => {
+    const p = state.players[id];
+    return sum + (p ? getEffectivePlayerSalary(p) : 0);
+  }, 0);
+  const replacedOldSalary =
+    options?.replacingPlayerId && state.players[options.replacingPlayerId]?.clubId === clubId
+      ? getEffectivePlayerSalary(state.players[options.replacingPlayerId])
+      : 0;
+  const newEffectiveWageBill = Math.max(0, currentEffectiveWageBill - replacedOldSalary + newSalaryYearly);
+  const pos = options?.position ?? (options?.replacingPlayerId ? state.players[options.replacingPlayerId]?.primaryPosition : undefined);
+  const estGoals = pos === 'ST' || pos === 'LF' || pos === 'RF' ? 12 : pos === 'ZOM' || pos === 'LM' || pos === 'RM' ? 6 : 2;
+  const estCleanSheets = pos === 'TW' || pos === 'IV' || pos === 'LV' || pos === 'RV' || pos === 'ZDM' ? 10 : 4;
+  const estimatedYearlyBonuses =
+    (options?.appearanceBonus ?? 0) * 24 +
+    (options?.goalBonus ?? 0) * estGoals +
+    (options?.cleanSheetBonus ?? 0) * estCleanSheets;
+  const totalYearlyCommitment = newEffectiveWageBill + estimatedYearlyBonuses;
+  const immediateCashCost = options?.immediateCashCost ?? 0;
+
+  return {
+    currentEffectiveWageBill,
+    newEffectiveWageBill,
+    yearlySalaryDelta: newSalaryYearly - replacedOldSalary,
+    estimatedYearlyBonuses,
+    totalYearlyCommitment,
+    salaryBudgetYearly: club.salaryBudgetYearly,
+    remainingSalaryBudget: club.salaryBudgetYearly - newEffectiveWageBill,
+    immediateCashCost,
+    remainingTransferBudget: club.transferBudget - immediateCashCost,
+    overWageBudget: newEffectiveWageBill > club.salaryBudgetYearly,
+    overTransferBudget: club.transferBudget < immediateCashCost,
+  };
+}
+
+export interface PoachingResistanceReport {
+  level: 'GERING' | 'MITTEL' | 'HOCH' | 'UNVERKÄUFLICH';
+  multiplier: number;
+  reason: string;
+  blocksTalks: boolean;
+}
+
+export function evaluatePoachingResistance(
+  state: GameState,
+  player: Player
+): PoachingResistanceReport {
+  const buyerId = state.manager.currentClubId;
+  const buyer = buyerId ? state.clubs[buyerId] : null;
+  const seller = player.clubId ? state.clubs[player.clubId] : null;
+  if (!seller || !buyer) {
+    return { level: 'GERING', multiplier: 0, reason: 'Vertragslos – keine Ablöseforderung.', blocksTalks: false };
+  }
+  if (player.transferListed || player.loanListed) {
+    return { level: 'GERING', multiplier: 0.96, reason: 'Steht auf der Transfer-/Leihliste.', blocksTalks: false };
+  }
+  const remYears = Math.max(0, player.contractUntil - state.seasonStartYear);
+  const isCaptain = seller.tactics.captainId === player.id;
+  const repGap = seller.reputation - buyer.reputation;
+  const rivalry = state.rivalries?.[seller.id]?.intensity ?? 0;
+  let score = 1.25 + Math.min(0.45, remYears * 0.12);
+  const notes: string[] = ['nicht auf der Transferliste'];
+
+  if (isCaptain) {
+    score += 0.3;
+    notes.push('Mannschaftskapitän');
+  }
+  if (player.personality === 'Loyal') {
+    score += 0.28;
+    notes.push('sehr loyal');
+  } else if (player.personality === 'Söldner') {
+    score -= 0.15;
+    notes.push('offen für Angebote');
+  }
+  if (repGap >= 15) {
+    score += 0.35;
+    notes.push('deutlich höherer Vereins-Status');
+  } else if (repGap <= -15) {
+    score -= 0.12;
+  }
+  if (rivalry >= 65) {
+    score += 0.3;
+    notes.push('direkter Rivale');
+  }
+
+  const multiplier = Math.round(Math.max(1.15, Math.min(2.6, score)) * 100) / 100;
+  const level: PoachingResistanceReport['level'] =
+    multiplier >= 2.05
+      ? 'UNVERKÄUFLICH'
+      : multiplier >= 1.65
+        ? 'HOCH'
+        : 'MITTEL';
+  return {
+    level,
+    multiplier,
+    reason: `Widerstand (${notes.join(', ')}) – Richtwert ab ${Math.round(multiplier * 100)}% Marktwert${player.releaseClause ? ` oder AK ${player.releaseClause.toLocaleString('de-DE')} €` : ''}.`,
+    blocksTalks: level === 'UNVERKÄUFLICH' && !player.releaseClause,
+  };
+}
 
 function hashStr(s: string): number {
   let h = 2166136261;
@@ -152,10 +299,20 @@ function finalizeOutgoingTransfer(
   const clubs = { ...state.clubs };
   const players = { ...state.players };
 
+  const sellOnPayout =
+    terms.dealType === 'BUY' &&
+    player.sellOnClausePercent &&
+    player.sellOnBeneficiaryClubId &&
+    player.sellOnBeneficiaryClubId !== sellingClub.id &&
+    state.clubs[player.sellOnBeneficiaryClubId]
+      ? Math.round((immediateIncome * player.sellOnClausePercent) / 100)
+      : 0;
+  const netSellerIncome = Math.max(0, immediateIncome - sellOnPayout);
+
   const updatedSeller = {
     ...sellingClub,
     rosterIds: sellingClub.rosterIds.filter((id) => id !== player.id),
-    transferBudget: sellingClub.transferBudget + immediateIncome,
+    transferBudget: sellingClub.transferBudget + netSellerIncome,
   };
   const updatedBuyer = {
     ...buyingClub,
@@ -163,11 +320,23 @@ function finalizeOutgoingTransfer(
     transferBudget: Math.max(0, buyingClub.transferBudget - (terms.dealType === 'LOAN' ? terms.loanFee ?? 0 : terms.upfrontFee)),
   };
 
+  if (sellOnPayout > 0 && player.sellOnBeneficiaryClubId && clubs[player.sellOnBeneficiaryClubId]) {
+    clubs[player.sellOnBeneficiaryClubId] = {
+      ...clubs[player.sellOnBeneficiaryClubId],
+      transferBudget: clubs[player.sellOnBeneficiaryClubId].transferBudget + sellOnPayout,
+    };
+  }
+
   players[player.id] = {
     ...player,
     clubId: buyingClub.id,
     loanedFromClubId: terms.dealType === 'LOAN' ? sellingClub.id : undefined,
     loanReturnDate: terms.dealType === 'LOAN' ? `${state.seasonStartYear + 1}-06-30` : undefined,
+    loanFee: terms.dealType === 'LOAN' ? terms.loanFee : undefined,
+    loanBuyOption: terms.dealType === 'LOAN' ? terms.loanBuyOption : undefined,
+    loanRecallAllowed: terms.dealType === 'LOAN' ? (terms.loanRecallAllowed ?? true) : undefined,
+    sellOnClausePercent: terms.dealType === 'BUY' && terms.sellOnPercentage > 0 ? terms.sellOnPercentage : undefined,
+    sellOnBeneficiaryClubId: terms.dealType === 'BUY' && terms.sellOnPercentage > 0 ? sellingClub.id : undefined,
     morale: Math.min(95, player.morale + 5),
   };
 
@@ -475,7 +644,10 @@ export function advanceAiTransferMarket(state: GameState): GameState {
   const nextRumors = [...(state.transferRumors ?? [])];
 
   if (pickPlayer) {
-    const dest = clubsList[(seed >> 3) % clubsList.length];
+    const dest = clubsList[(seed >>> 3) % clubsList.length];
+    if (!dest) {
+      return { ...state, transferRumors: nextRumors.slice(0, 10) };
+    }
     const fromClub = pickPlayer.clubId ? state.clubs[pickPlayer.clubId] : null;
     nextRumors.unshift({
       id: `rum-${state.currentMatchday}-${pickPlayer.id}`,
@@ -516,7 +688,7 @@ export function negotiateContractExtension(
   const totalBonus = terms.signingBonus + (terms.agentFee ?? 0);
   const reasons: string[] = [];
 
-  if (terms.salaryYearly < player.salary * 1.04) reasons.push('Jahresgehalt unter Erwartung');
+  if (terms.salaryYearly < player.salary * 1.04 && player.personality !== 'Loyal') reasons.push('Jahresgehalt unter Erwartung');
   if ((terms.agentFee ?? 0) < Math.round(player.salary * 0.04)) reasons.push('Berater-Gebühr zu niedrig');
   if (terms.playingTime === 'Ergänzungsspieler' && player.attributes.overall >= 60) {
     reasons.push('Rolle im Kader zu klein');
@@ -527,8 +699,24 @@ export function negotiateContractExtension(
 
   const starterBonus = terms.guaranteedStarter ? 1.08 : 1.0;
   const appBonusFactor = (terms.appearanceBonus ?? 0) >= 1000 ? 1.04 : 1.0;
-  const score = (terms.salaryYearly + terms.signingBonus * 0.35 + (terms.goalBonus ?? 0) * 8) * starterBonus * appBonusFactor;
-  const needed = player.salary * 1.08;
+  const isDefensivePos = ['TW', 'IV', 'LV', 'RV', 'ZDM'].includes(player.primaryPosition);
+  const cleanSheetBonusWeight = isDefensivePos ? 11 : 4;
+  const relegationFactor =
+    terms.relegationClause === 'FREIGABE_ABLOESEFREI' || terms.relegationClause === 'FIXE_AUSSTIEGSKLAUSEL'
+      ? 1.06
+      : terms.relegationClause === 'GEHALTSREDUKTION_25'
+        ? 0.96
+        : 1.0;
+  const personalityMult = player.personality === 'Loyal' ? 0.95 : player.personality === 'Söldner' ? 1.1 : 1.0;
+  const score =
+    (terms.salaryYearly +
+      terms.signingBonus * 0.35 +
+      (terms.goalBonus ?? 0) * 8 +
+      (terms.cleanSheetBonus ?? 0) * cleanSheetBonusWeight) *
+    starterBonus *
+    appBonusFactor *
+    relegationFactor;
+  const needed = player.salary * 1.08 * personalityMult;
 
   if (score >= needed && club.transferBudget >= totalBonus && reasons.length === 0) {
     return {
@@ -547,7 +735,16 @@ export function negotiateContractExtension(
             salary: terms.salaryYearly,
             contractUntil: state.seasonStartYear + terms.contractYears,
             releaseClause: terms.releaseClause ?? undefined,
+            appearanceBonus: terms.appearanceBonus,
+            goalBonus: terms.goalBonus,
+            cleanSheetBonus: terms.cleanSheetBonus,
+            relegationClause: terms.relegationClause ?? 'KEINE',
+            relegationReleaseFee: terms.relegationReleaseFee,
+            promisedRole: terms.playingTime,
             guaranteedStarter: terms.guaranteedStarter,
+            contractUltimatum: player.contractUltimatum
+              ? { ...player.contractUltimatum, status: 'RESOLVED' }
+              : undefined,
             morale: Math.min(100, player.morale + 10),
           },
         },
@@ -577,7 +774,8 @@ export function negotiateContractExtension(
 export function openTransferNegotiation(
   state: GameState,
   playerId: string,
-  dealType: TransferDealType = 'BUY'
+  dealType: TransferDealType = 'BUY',
+  agentAgenda?: AgentAgendaType
 ): GameState {
   const clubId = state.manager.currentClubId;
   const player = state.players[playerId];
@@ -613,6 +811,7 @@ export function openTransferNegotiation(
     .map((id) => state.staff[id])
     .find((s) => s?.role === 'Sportdirektor');
   const isListed = Boolean(player.transferListed || (dealType === 'LOAN' && player.loanListed) || !sellingClub);
+  const resistance = sellingClub ? evaluatePoachingResistance(state, player) : null;
 
   const session: NegotiationSession = {
     id: `neg-${Date.now()}`,
@@ -621,6 +820,7 @@ export function openTransferNegotiation(
     buyingClubId: clubId,
     stage: sellingClub ? 'CLUB_FEE' : 'AGENT_CONTRACT',
     patience: 100,
+    agentAgenda,
     clubTerms: {
       dealType,
       upfrontFee: dealType === 'LOAN' ? 0 : Math.round(player.marketValue * 0.85),
@@ -629,6 +829,7 @@ export function openTransferNegotiation(
       sellOnPercentage: 10,
       loanFee: dealType === 'LOAN' ? Math.round(player.marketValue * 0.08) : 0,
       loanBuyOption: dealType === 'LOAN' ? Math.round(player.marketValue * 1.1) : 0,
+      loanRecallAllowed: dealType === 'LOAN',
     },
     agentTerms: {
       salaryYearly: Math.round(player.salary * 1.1),
@@ -637,6 +838,10 @@ export function openTransferNegotiation(
       agentFee: Math.round(player.salary * 0.06),
       appearanceBonus: Math.round(player.salary * 0.015),
       goalBonus: Math.round(player.salary * 0.01),
+      cleanSheetBonus: ['TW', 'IV', 'LV', 'RV', 'ZDM'].includes(player.primaryPosition)
+        ? Math.round(player.salary * 0.012)
+        : 0,
+      relegationClause: 'KEINE',
       guaranteedStarter: true,
       releaseClause: player.releaseClause ?? null,
       playingTime: 'Stammspieler',
@@ -645,11 +850,18 @@ export function openTransferNegotiation(
       {
         speaker: 'CLUB_REP',
         mood: isListed ? 'NEUTRAL' : 'ANNOYED',
-        reasons: isListed ? undefined : ['Spieler steht nicht auf der Transferliste'],
+        reasons: isListed
+          ? undefined
+          : [
+              'Spieler steht nicht auf der Transferliste',
+              ...(resistance?.reason && resistance.reason !== 'Spieler steht nicht auf der Transferliste'
+                ? [resistance.reason]
+                : []),
+            ],
         text: sellingClub
           ? isListed
             ? `${sellingClub.name}: „${player.firstName} ${player.lastName} ist verfügbar (${dealType === 'LOAN' ? 'Leihliste' : 'Transferliste'}). Wir stellen uns rund ${player.marketValue.toLocaleString('de-DE')} € vor.${sportdirektor ? ' Ihr Sportdirektor genießt bei uns einen guten Ruf.' : ''}“`
-            : `${sellingClub.name}: „${player.firstName} ${player.lastName} steht NICHT auf der Transferliste. Nur ein deutliches Über-Angebot (ab 160% Marktwert) oder die Ausstiegsklausel überzeugt uns.“`
+            : `${sellingClub.name}: „${player.firstName} ${player.lastName} steht NICHT auf der Transferliste. ${resistance?.reason ?? 'Nur ein deutliches Über-Angebot überzeugt uns.'}“`
           : `Berater von ${player.firstName} ${player.lastName}: „Mein Klient ist vertragslos und offen für Gespräche.“`,
       },
     ],
@@ -737,8 +949,9 @@ export function submitClubOffer(state: GameState, terms: ClubTransferTerms): Gam
     player.marketValue * (terms.sellOnPercentage / 100) * 0.55;
   const isNotListed = !player.transferListed && !player.loanListed;
   const releaseTriggered = Boolean(player.releaseClause && terms.upfrontFee >= player.releaseClause);
+  const resistance = evaluatePoachingResistance(state, player);
   const required = isNotListed && !releaseTriggered
-    ? player.marketValue * 1.6
+    ? player.marketValue * Math.max(1.6, resistance.multiplier)
     : player.marketValue * (0.94 - discount);
 
   if (totalEffective >= required || releaseTriggered) {
@@ -836,13 +1049,37 @@ export function submitAgentContractOffer(state: GameState, terms: AgentContractT
   const clauseBonus = terms.releaseClause && terms.releaseClause <= player.marketValue * 1.4 ? 1.08 : 1.0;
   const starterBonus = terms.guaranteedStarter ? 1.07 : 1.0;
   const agentBonus = (terms.agentFee ?? 0) >= player.salary * 0.05 ? 1.04 : 0.97;
+  const isDefensivePos = ['TW', 'IV', 'LV', 'RV', 'ZDM'].includes(player.primaryPosition);
+  const cleanSheetWeight = isDefensivePos ? 11 : 4;
+  const relClauseMult =
+    terms.relegationClause === 'FREIGABE_ABLOESEFREI' || terms.relegationClause === 'FIXE_AUSSTIEGSKLAUSEL'
+      ? 1.06
+      : terms.relegationClause === 'GEHALTSREDUKTION_25'
+        ? 0.96
+        : 1.0;
+  const agendaMult =
+    neg.agentAgenda === 'PROVISION_MAXIMIEREN' && (terms.agentFee ?? 0) < player.salary * 0.08
+      ? 0.92
+      : neg.agentAgenda === 'SPIELZEIT_GARANTIE' && !terms.guaranteedStarter
+        ? 0.9
+        : neg.agentAgenda === 'SCHAUFENSTER_KLAUSEL' && (terms.releaseClause === null || terms.releaseClause > player.marketValue * 1.5)
+          ? 0.92
+          : neg.agentAgenda === 'LETZTER_GROSSVERTRAG' && terms.contractYears < 3
+            ? 0.94
+            : 1.0;
   const packageScore =
-    (terms.salaryYearly + terms.signingBonus * 0.45 + (terms.appearanceBonus ?? 0) * 12 + (terms.goalBonus ?? 0) * 6) *
+    (terms.salaryYearly +
+      terms.signingBonus * 0.45 +
+      (terms.appearanceBonus ?? 0) * 12 +
+      (terms.goalBonus ?? 0) * 6 +
+      (terms.cleanSheetBonus ?? 0) * cleanSheetWeight) *
     promisedBonus *
     clauseBonus *
     starterBonus *
-    agentBonus;
-  const expected = player.salary * 1.06;
+    agentBonus *
+    relClauseMult *
+    agendaMult;
+  const expected = player.salary * 1.06 * (player.personality === 'Söldner' ? 1.08 : 1.0);
 
   if (packageScore >= expected) {
     const immediateCost =
@@ -859,7 +1096,7 @@ export function submitAgentContractOffer(state: GameState, terms: AgentContractT
       neg.clubTerms.installmentsFee === 0 &&
       sellingClub !== null &&
       player.contractUntil <= state.seasonStartYear + 1 &&
-      state.currentMatchday >= 18;
+      (state.currentMatchday >= 17 || state.currentDate >= `${state.seasonStartYear + 1}-01-01`);
 
     const acclim = computeInitialAcclimation(state, player, buyingClub.id);
     const isRecordFee =
@@ -909,11 +1146,33 @@ export function submitAgentContractOffer(state: GameState, terms: AgentContractT
       };
     }
 
+    const sellOnPayout =
+      neg.clubTerms.dealType === 'BUY' &&
+      sellingClub &&
+      player.sellOnClausePercent &&
+      player.sellOnBeneficiaryClubId &&
+      player.sellOnBeneficiaryClubId !== sellingClub.id &&
+      clubs[player.sellOnBeneficiaryClubId]
+        ? Math.round((neg.clubTerms.upfrontFee * player.sellOnClausePercent) / 100)
+        : 0;
+
     if (sellingClub) {
       clubs[sellingClub.id] = {
         ...sellingClub,
         rosterIds: sellingClub.rosterIds.filter((id) => id !== player.id),
-        transferBudget: sellingClub.transferBudget + (neg.clubTerms.dealType === 'LOAN' ? neg.clubTerms.loanFee ?? 0 : neg.clubTerms.upfrontFee),
+        transferBudget:
+          sellingClub.transferBudget +
+          Math.max(
+            0,
+            (neg.clubTerms.dealType === 'LOAN' ? neg.clubTerms.loanFee ?? 0 : neg.clubTerms.upfrontFee) -
+              sellOnPayout
+          ),
+      };
+    }
+    if (sellOnPayout > 0 && player.sellOnBeneficiaryClubId && clubs[player.sellOnBeneficiaryClubId]) {
+      clubs[player.sellOnBeneficiaryClubId] = {
+        ...clubs[player.sellOnBeneficiaryClubId],
+        transferBudget: clubs[player.sellOnBeneficiaryClubId].transferBudget + sellOnPayout,
       };
     }
 
@@ -929,14 +1188,34 @@ export function submitAgentContractOffer(state: GameState, terms: AgentContractT
       loanedFromClubId: neg.clubTerms.dealType === 'LOAN' ? sellingClub?.id : undefined,
       loanReturnDate:
         neg.clubTerms.dealType === 'LOAN' ? `${state.seasonStartYear + 1}-06-30` : undefined,
+      loanFee: neg.clubTerms.dealType === 'LOAN' ? neg.clubTerms.loanFee : undefined,
+      loanBuyOption: neg.clubTerms.dealType === 'LOAN' ? neg.clubTerms.loanBuyOption : undefined,
+      loanRecallAllowed:
+        neg.clubTerms.dealType === 'LOAN' ? (neg.clubTerms.loanRecallAllowed ?? true) : undefined,
+      sellOnClausePercent:
+        neg.clubTerms.dealType === 'BUY' && neg.clubTerms.sellOnPercentage > 0
+          ? neg.clubTerms.sellOnPercentage
+          : undefined,
+      sellOnBeneficiaryClubId:
+        neg.clubTerms.dealType === 'BUY' && neg.clubTerms.sellOnPercentage > 0 && sellingClub
+          ? sellingClub.id
+          : undefined,
       salary: terms.salaryYearly,
       contractUntil: state.seasonStartYear + terms.contractYears,
       releaseClause: terms.releaseClause ?? undefined,
+      appearanceBonus: terms.appearanceBonus,
+      goalBonus: terms.goalBonus,
+      cleanSheetBonus: terms.cleanSheetBonus,
+      relegationClause: terms.relegationClause ?? 'KEINE',
+      relegationReleaseFee: terms.relegationReleaseFee,
+      promisedRole: terms.playingTime,
       guaranteedStarter: terms.guaranteedStarter,
       transferListed: false,
       loanListed: false,
       acclimationWeeksRemaining: acclim.weeks,
       acclimationNote: acclim.note,
+      acclimationFactors: acclim.factors,
+      languageBuddyAssigned: false,
       morale: Math.min(95, player.morale + 10),
       scoutingByClub: {
         ...player.scoutingByClub,
@@ -1068,16 +1347,23 @@ export function closeNegotiation(state: GameState): GameState {
 }
 
 /**
- * Bosman-Regel (v0.4.0): Ablösefrei bei Vereinslosen oder Vorvertrag ab Rückrunde (ST 18) bei auslaufendem Vertrag.
+ * Bosman-Regel (6 Monate vorher): Ablösefrei bei Vereinslosen oder Vorvertrag ab Januar / Rückrunde (ST 17).
  */
 export function isBosmanEligible(state: GameState, player: GameState['players'][string]): boolean {
   if (!player) return false;
   if (player.clubId === null) return true;
   if (player.clubId === state.manager.currentClubId) return false;
-  return player.contractUntil <= state.seasonStartYear + 1 && state.currentMatchday >= 18;
+  if (player.preContract) return false;
+  const inFinalSixMonths =
+    state.currentDate >= `${state.seasonStartYear + 1}-01-01` || state.currentMatchday >= 17;
+  return player.contractUntil <= state.seasonStartYear + 1 && inFinalSixMonths;
 }
 
-export function openBosmanNegotiation(state: GameState, playerId: string): GameState {
+export function openBosmanNegotiation(
+  state: GameState,
+  playerId: string,
+  agentAgenda?: AgentAgendaType
+): GameState {
   const clubId = state.manager.currentClubId;
   const player = state.players[playerId];
   if (!clubId || !player || !isBosmanEligible(state, player)) return state;
@@ -1093,6 +1379,7 @@ export function openBosmanNegotiation(state: GameState, playerId: string): GameS
       buyingClubId: clubId,
       stage: 'AGENT_CONTRACT',
       patience: 100,
+      agentAgenda,
       clubTerms: {
         dealType: 'BUY',
         upfrontFee: 0,
@@ -1107,6 +1394,10 @@ export function openBosmanNegotiation(state: GameState, playerId: string): GameS
         agentFee: Math.round(player.salary * 0.06),
         appearanceBonus: Math.round(player.salary * 0.015),
         goalBonus: Math.round(player.salary * 0.01),
+        cleanSheetBonus: ['TW', 'IV', 'LV', 'RV', 'ZDM'].includes(player.primaryPosition)
+          ? Math.round(player.salary * 0.012)
+          : 0,
+        relegationClause: 'KEINE',
         guaranteedStarter: false,
         releaseClause: null,
         playingTime: 'Stammspieler',
@@ -1124,34 +1415,399 @@ export function openBosmanNegotiation(state: GameState, playerId: string): GameS
   };
 }
 
+function areCulturesLanguageCompatible(a: string, b: string): boolean {
+  if (a === b) return true;
+  const groups = [
+    new Set(['ES', 'LATAM']),
+    new Set(['PT', 'BR']),
+    new Set(['FR', 'WEST_AFRICA']),
+    new Set(['DE', 'NORDIC', 'NL']),
+  ];
+  return groups.some((g) => g.has(a) && g.has(b));
+}
+
 export function computeInitialAcclimation(
   state: GameState,
   player: GameState['players'][string],
   targetClubId: string
-): { weeks: number; note: string } {
+): { weeks: number; note: string; factors: string[] } {
   const club = state.clubs[targetClubId];
-  if (!club) return { weeks: 2, note: 'Kurze Eingewöhnungsphase' };
+  if (!club) return { weeks: 2, note: 'Kurze Eingewöhnungsphase', factors: ['Kurze Umstellung'] };
   const playerCulture = state.countries[player.nationalityCode]?.nameCulture ?? 'DE';
   const clubCulture = state.countries[club.countryCode]?.nameCulture ?? 'DE';
   const sameCulture = playerCulture === clubCulture;
-  const compatriots = club.rosterIds.filter(
-    (id) => id !== player.id && state.players[id]?.nationalityCode === player.nationalityCode
-  ).length;
+
+  const compatriots = club.rosterIds
+    .map((id) => state.players[id])
+    .filter((p): p is Player => Boolean(p && p.id !== player.id && p.nationalityCode === player.nationalityCode));
+  const languageBuddies = club.rosterIds
+    .map((id) => state.players[id])
+    .filter((p): p is Player => {
+      if (!p || p.id === player.id || p.nationalityCode === player.nationalityCode) return false;
+      const otherCulture = state.countries[p.nationalityCode]?.nameCulture ?? 'DE';
+      return areCulturesLanguageCompatible(playerCulture, otherCulture);
+    });
+
   const trainer = club.staffIds.map((id) => state.staff[id]).find((s) => s?.role === 'Trainer');
+  const trainerCulture = trainer ? state.countries[trainer.nationalityCode]?.nameCulture ?? 'DE' : null;
+  const sameTrainerNat = Boolean(trainer && trainer.nationalityCode === player.nationalityCode);
+  const sameTrainerLang = Boolean(
+    trainer && !sameTrainerNat && trainerCulture && areCulturesLanguageCompatible(playerCulture, trainerCulture)
+  );
   const commBonus = (trainer?.attributes?.kommunikation ?? 50) >= 70 ? 1 : 0;
 
-  let weeks = sameCulture ? 2 : 7;
-  if (!sameCulture && compatriots > 0) weeks -= 2;
-  if (player.age <= 20) weeks += 1;
-  weeks = Math.max(1, weeks - commBonus);
+  let weeks = sameCulture ? 2 : 8;
+  const factors: string[] = [];
 
-  const note = sameCulture
-    ? 'Gleiche Sprache – schnelle Integration erwartet'
-    : compatriots > 0
-      ? `Auslandswechsel – ${compatriots} Landsmann/Landsleute im Kader helfen`
-      : 'Neue Sprache & Liga – braucht einige Wochen Eingewöhnung';
+  if (sameCulture) {
+    factors.push('Gleiche Landessprache (-Basisdauer)');
+  } else {
+    factors.push('Neuer Sprach- & Kulturraum');
+  }
+  if (!sameCulture && compatriots.length > 0) {
+    const red = Math.min(3, compatriots.length + 1);
+    weeks -= red;
+    factors.push(`Landsleute im Kader: ${compatriots.slice(0, 2).map((c) => c.lastName).join(', ')} (-${red} W.)`);
+  }
+  if (!sameCulture && languageBuddies.length > 0) {
+    weeks -= 1;
+    factors.push(`Sprach-Buddies verfügbar: ${languageBuddies.slice(0, 2).map((b) => b.lastName).join(', ')} (-1 W.)`);
+  }
+  if (sameTrainerNat && trainer) {
+    weeks -= 2;
+    factors.push(`Trainer (${trainer.lastName}) gleiche Herkunft (-2 W.)`);
+  } else if (sameTrainerLang && trainer) {
+    weeks -= 1;
+    factors.push(`Trainer (${trainer.lastName}) spricht selbe Sprachfamilie (-1 W.)`);
+  }
+  if (commBonus > 0) {
+    weeks -= 1;
+    factors.push('Hohe Menschenführung des Trainers (-1 W.)');
+  }
+  if (player.age <= 20) {
+    weeks += 1;
+    factors.push('Junger Spieler (+1 W. Umstellung)');
+  }
+  weeks = Math.max(1, weeks);
 
-  return { weeks, note };
+  const note = factors.join(' • ');
+  return { weeks, note, factors };
+}
+
+export function assignLanguageBuddy(
+  state: GameState,
+  newcomerId: string,
+  buddyPlayerId: string
+): { state: GameState; error?: string; weeksReduced?: number } {
+  const clubId = state.manager.currentClubId;
+  if (!clubId) return { state, error: 'Kein Verein aktiv.' };
+  const newcomer = state.players[newcomerId];
+  const buddy = state.players[buddyPlayerId];
+  if (!newcomer || !buddy || newcomer.clubId !== clubId || buddy.clubId !== clubId || newcomer.id === buddy.id) {
+    return { state, error: 'Ungültige Spieler-Auswahl.' };
+  }
+  if ((newcomer.acclimationWeeksRemaining ?? 0) <= 0) {
+    return { state, error: `${newcomer.lastName} ist bereits integriert.` };
+  }
+  if (newcomer.languageBuddyAssigned) {
+    return { state, error: 'Es wurde bereits ein Sprach-Buddy zugewiesen.' };
+  }
+  const c1 = state.countries[newcomer.nationalityCode]?.nameCulture ?? 'DE';
+  const c2 = state.countries[buddy.nationalityCode]?.nameCulture ?? 'DE';
+  const sameNat = newcomer.nationalityCode === buddy.nationalityCode;
+  const weeksReduced = sameNat ? 2 : areCulturesLanguageCompatible(c1, c2) ? 2 : 1;
+  const nextWeeks = Math.max(0, (newcomer.acclimationWeeksRemaining ?? 0) - weeksReduced);
+  return {
+    weeksReduced,
+    state: {
+      ...state,
+      players: {
+        ...state.players,
+        [newcomerId]: {
+          ...newcomer,
+          acclimationWeeksRemaining: nextWeeks,
+          languageBuddyAssigned: true,
+          morale: Math.min(100, newcomer.morale + 3),
+          acclimationFactors: [
+            ...(newcomer.acclimationFactors ?? []),
+            `Sprach-Buddy: ${buddy.firstName} ${buddy.lastName} (-${weeksReduced} W.)`,
+          ],
+          acclimationNote: `Buddy ${buddy.lastName} zugewiesen – noch ${nextWeeks} W.`,
+        },
+      },
+    },
+  };
+}
+
+export function recallLoanedPlayer(
+  state: GameState,
+  playerId: string
+): { state: GameState; error?: string } {
+  const clubId = state.manager.currentClubId;
+  if (!clubId) return { state, error: 'Kein Verein aktiv.' };
+  const player = state.players[playerId];
+  if (!player || player.loanedFromClubId !== clubId || !player.clubId) {
+    return { state, error: 'Spieler ist aktuell nicht verliehen.' };
+  }
+  if (player.loanRecallAllowed === false) {
+    return { state, error: 'Im Leihvertrag wurde keine Rückruf-Klausel vereinbart.' };
+  }
+  const borrowingClub = state.clubs[player.clubId];
+  const parentClub = state.clubs[clubId];
+  if (!borrowingClub || !parentClub) return { state, error: 'Verein nicht gefunden.' };
+
+  const nextPlayers = {
+    ...state.players,
+    [playerId]: {
+      ...player,
+      clubId,
+      loanedFromClubId: undefined,
+      loanReturnDate: undefined,
+      loanFee: undefined,
+      loanBuyOption: undefined,
+      loanRecallAllowed: undefined,
+    },
+  };
+  const updatedBorrower = {
+    ...borrowingClub,
+    rosterIds: borrowingClub.rosterIds.filter((id) => id !== playerId),
+  };
+  const updatedParent = {
+    ...parentClub,
+    rosterIds: parentClub.rosterIds.includes(playerId)
+      ? parentClub.rosterIds
+      : [...parentClub.rosterIds, playerId],
+  };
+
+  return {
+    state: {
+      ...state,
+      players: nextPlayers,
+      clubs: {
+        ...state.clubs,
+        [borrowingClub.id]: {
+          ...updatedBorrower,
+          tactics: autoPickLineup(updatedBorrower, nextPlayers, updatedBorrower.tactics.formation),
+        },
+        [clubId]: updatedParent,
+      },
+      partnerships: state.partnerships.map((pt) => ({
+        ...pt,
+        loanedPlayerIds: pt.loanedPlayerIds.filter((id) => id !== playerId),
+      })),
+      logbook: [
+        {
+          id: `log-recall-${Date.now()}`,
+          date: state.currentDate,
+          season: `${state.seasonStartYear}/${String((state.seasonStartYear + 1) % 100).padStart(2, '0')}`,
+          category: 'TRANSFER',
+          title: `Leih-Rückruf: ${player.firstName} ${player.lastName}`,
+          description: `${parentClub.name} ruft ${player.lastName} vorzeitig von ${borrowingClub.name} zurück.`,
+          clubId,
+        },
+        ...state.logbook,
+      ],
+    },
+  };
+}
+
+export function exerciseLoanBuyOption(
+  state: GameState,
+  playerId: string
+): { state: GameState; error?: string; fee?: number } {
+  const clubId = state.manager.currentClubId;
+  if (!clubId) return { state, error: 'Kein Verein aktiv.' };
+  const player = state.players[playerId];
+  const club = state.clubs[clubId];
+  if (!player || player.clubId !== clubId || !player.loanedFromClubId) {
+    return { state, error: 'Kein aktiver Leihspieler.' };
+  }
+  const fee = player.loanBuyOption ?? 0;
+  if (fee <= 0) {
+    return { state, error: 'Keine Kaufoption im Leihvertrag hinterlegt.' };
+  }
+  if (club.transferBudget < fee) {
+    return { state, error: `Nicht genug Budget (Kaufoption: ${fee.toLocaleString('de-DE')} €).` };
+  }
+  const parentClub = state.clubs[player.loanedFromClubId];
+  const sellOnPayout =
+    player.sellOnClausePercent &&
+    player.sellOnBeneficiaryClubId &&
+    player.sellOnBeneficiaryClubId !== player.loanedFromClubId &&
+    state.clubs[player.sellOnBeneficiaryClubId]
+      ? Math.round((fee * player.sellOnClausePercent) / 100)
+      : 0;
+
+  const clubs = { ...state.clubs };
+  clubs[clubId] = { ...club, transferBudget: club.transferBudget - fee };
+  if (parentClub) {
+    clubs[parentClub.id] = {
+      ...parentClub,
+      transferBudget: parentClub.transferBudget + Math.max(0, fee - sellOnPayout),
+    };
+  }
+  if (sellOnPayout > 0 && player.sellOnBeneficiaryClubId && clubs[player.sellOnBeneficiaryClubId]) {
+    clubs[player.sellOnBeneficiaryClubId] = {
+      ...clubs[player.sellOnBeneficiaryClubId],
+      transferBudget: clubs[player.sellOnBeneficiaryClubId].transferBudget + sellOnPayout,
+    };
+  }
+
+  return {
+    fee,
+    state: {
+      ...state,
+      clubs,
+      players: {
+        ...state.players,
+        [playerId]: {
+          ...player,
+          loanedFromClubId: undefined,
+          loanReturnDate: undefined,
+          loanFee: undefined,
+          loanBuyOption: undefined,
+          loanRecallAllowed: undefined,
+          contractUntil: state.seasonStartYear + 3,
+          morale: Math.min(100, player.morale + 8),
+        },
+      },
+      logbook: [
+        {
+          id: `log-buyopt-${Date.now()}`,
+          date: state.currentDate,
+          season: `${state.seasonStartYear}/${String((state.seasonStartYear + 1) % 100).padStart(2, '0')}`,
+          category: 'TRANSFER',
+          title: `Kaufoption gezogen: ${player.firstName} ${player.lastName}`,
+          description: `${club.name} verpflichtet Leihspieler ${player.lastName} fest für ${fee.toLocaleString('de-DE')} €.`,
+          clubId,
+        },
+        ...state.logbook,
+      ],
+    },
+  };
+}
+
+export function freezeLongTermInjuredContract(
+  state: GameState,
+  playerId: string
+): { state: GameState; error?: string; monthlySavings?: number } {
+  const clubId = state.manager.currentClubId;
+  if (!clubId) return { state, error: 'Kein Verein aktiv.' };
+  const player = state.players[playerId];
+  if (!player || player.clubId !== clubId) return { state, error: 'Spieler nicht im eigenen Kader.' };
+  if (player.injuryDaysRemaining < 28) {
+    return { state, error: 'Vertrags-Einfrieren nur bei Langzeitverletzung (ab 28 Tagen Ausfall) möglich.' };
+  }
+  if (player.contractFrozen) return { state, error: 'Vertrag ist bereits eingefroren.' };
+  const monthlySavings = Math.round((player.salary * 0.6) / 12);
+  return {
+    monthlySavings,
+    state: {
+      ...state,
+      players: {
+        ...state.players,
+        [playerId]: { ...player, contractFrozen: true },
+      },
+      logbook: [
+        {
+          id: `log-freeze-${Date.now()}`,
+          date: state.currentDate,
+          season: `${state.seasonStartYear}/${String((state.seasonStartYear + 1) % 100).padStart(2, '0')}`,
+          category: 'TRANSFER',
+          title: `Vertrag eingefroren: ${player.firstName} ${player.lastName}`,
+          description: `Langzeitverletzung (${player.injuryDaysRemaining} Tage): 60% Gehaltsersparnis bis zur Genesung.`,
+          clubId,
+        },
+        ...state.logbook,
+      ],
+    },
+  };
+}
+
+export function unfreezePlayerContract(state: GameState, playerId: string): GameState {
+  const p = state.players[playerId];
+  if (!p || !p.contractFrozen) return state;
+  return {
+    ...state,
+    players: { ...state.players, [playerId]: { ...p, contractFrozen: false } },
+  };
+}
+
+export function issuePlayerContractUltimatum(
+  state: GameState,
+  playerId: string
+): { state: GameState; error?: string } {
+  const clubId = state.manager.currentClubId;
+  const p = state.players[playerId];
+  if (!clubId || !p || p.clubId !== clubId) return { state, error: 'Spieler nicht im Kader.' };
+  if (p.contractUltimatum?.status === 'ACTIVE') return { state, error: 'Ultimatum läuft bereits.' };
+  const minSalaryDemand = Math.round((p.salary * 1.12) / 500) * 500;
+  const deadlineMatchday = state.currentMatchday + 4;
+  return {
+    state: {
+      ...state,
+      players: {
+        ...state.players,
+        [playerId]: {
+          ...p,
+          contractUltimatum: {
+            deadlineMatchday,
+            minSalaryDemand,
+            status: 'ACTIVE',
+          },
+        },
+      },
+      logbook: [
+        {
+          id: `log-cult-${Date.now()}`,
+          date: state.currentDate,
+          season: `${state.seasonStartYear}/${String((state.seasonStartYear + 1) % 100).padStart(2, '0')}`,
+          category: 'TRANSFER',
+          title: `Vertrags-Ultimatum: ${p.firstName} ${p.lastName}`,
+          description: `${p.lastName} fordert eine Verlängerung bis ST ${deadlineMatchday} (Richtwert ${minSalaryDemand.toLocaleString('de-DE')} €/Jahr).`,
+          clubId,
+        },
+        ...state.logbook,
+      ],
+    },
+  };
+}
+
+export function advanceContractUltimatums(state: GameState): GameState {
+  const clubId = state.manager.currentClubId;
+  if (!clubId) return state;
+  const club = state.clubs[clubId];
+  if (!club) return state;
+
+  let changed = false;
+  const players = { ...state.players };
+  const logbook = [...state.logbook];
+  const season = `${state.seasonStartYear}/${String((state.seasonStartYear + 1) % 100).padStart(2, '0')}`;
+
+  for (const pid of club.rosterIds) {
+    const p = players[pid];
+    if (!p?.contractUltimatum || p.contractUltimatum.status !== 'ACTIVE') continue;
+    if (state.currentMatchday > p.contractUltimatum.deadlineMatchday) {
+      players[pid] = {
+        ...p,
+        morale: Math.max(20, p.morale - 12),
+        transferListed: true,
+        contractUltimatum: { ...p.contractUltimatum, status: 'EXPIRED' },
+      };
+      logbook.unshift({
+        id: `log-cult-exp-${Date.now()}-${pid}`,
+        date: state.currentDate,
+        season,
+        category: 'TRANSFER',
+        title: `Ultimatum abgelaufen: ${p.firstName} ${p.lastName}`,
+        description: `${p.lastName} zieht die Verlängerungsbereitschaft zurück und lässt sich auf die Transferliste setzen.`,
+        clubId,
+      });
+      changed = true;
+    }
+  }
+
+  return changed ? { ...state, players, logbook } : state;
 }
 
 export function calculatePlayerSeverance(player: GameState['players'][string], seasonStartYear: number): number {

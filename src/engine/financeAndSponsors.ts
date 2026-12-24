@@ -350,6 +350,55 @@ export function launchMerchDropOrCampaign(
   };
 }
 
+export function computeInitialFanBase(club: Club): number {
+  const tierBase =
+    club.tier === 1
+      ? 360000
+      : club.tier === 2
+        ? 110000
+        : club.tier === 3
+          ? 34000
+          : 9500;
+  const repScale = 0.65 + (club.reputation / 100) * 1.45;
+  const capScale = 0.75 + Math.min(1.5, club.stadiumCapacity / 45000);
+  return Math.max(2500, Math.round((tierBase * repScale * capScale) / 100) * 100);
+}
+
+/**
+ * Aktualisiert Fan-Zufriedenheit (club.fanApproval) UND die getrennte Gesamt-Fanbasis (attendance.totalFans).
+ * Zuschauerschnitt (avgAttendance) bleibt separat erhalten.
+ */
+export function applyClubFanDelta(
+  state: GameState,
+  clubId: string,
+  fanApprovalDelta: number,
+  directFanCountDelta = 0
+): GameState {
+  const club = state.clubs[clubId];
+  if (!club) return state;
+  const nextApproval = Math.max(5, Math.min(100, club.fanApproval + fanApprovalDelta));
+  const att = state.attendance ?? createInitialAttendanceState(club);
+  const currentTotalFans = att.totalFans ?? computeInitialFanBase(club);
+  const countDelta = Math.round(currentTotalFans * (fanApprovalDelta * 0.0018) + directFanCountDelta);
+  const nextTotalFans = Math.max(1500, currentTotalFans + countDelta);
+
+  return {
+    ...state,
+    clubs: {
+      ...state.clubs,
+      [clubId]: { ...club, fanApproval: nextApproval },
+    },
+    attendance:
+      state.manager.currentClubId === clubId
+        ? {
+            ...att,
+            totalFans: nextTotalFans,
+            lastFanDelta: countDelta,
+          }
+        : state.attendance,
+  };
+}
+
 export function createInitialAttendanceState(club: Club): AttendanceFanState {
   const ticketPrice = club.tier === 1 ? 34 : club.tier === 2 ? 22 : club.tier === 3 ? 16 : 12;
   const fill = Math.max(0.28, Math.min(0.88, club.fanApproval / 115 + club.reputation / 210));
@@ -361,6 +410,8 @@ export function createInitialAttendanceState(club: Club): AttendanceFanState {
     totalTicketRevenueSeason: 0,
     moodMode: club.fanApproval >= 76 ? 'CHOREO' : club.fanApproval >= 55 ? 'POSITIV' : 'NEUTRAL',
     lastHeadline: 'Saisonstart: Fans freuen sich auf die Heimspiele.',
+    totalFans: computeInitialFanBase(club),
+    lastFanDelta: 0,
   };
 }
 
@@ -378,10 +429,10 @@ export function setClubTicketPrice(state: GameState, price: number): GameState {
         ? 3
         : 0;
 
+  const updatedState = fanDelta !== 0 ? applyClubFanDelta(state, clubId, fanDelta) : state;
   return {
-    ...state,
-    clubs: fanDelta !== 0 ? { ...state.clubs, [clubId]: { ...club, fanApproval: Math.max(5, Math.min(100, club.fanApproval + fanDelta)) } } : state.clubs,
-    attendance: { ...att, ticketPrice: safePrice },
+    ...updatedState,
+    attendance: { ...(updatedState.attendance ?? att), ticketPrice: safePrice },
   };
 }
 
@@ -416,7 +467,9 @@ export function evaluateHomeMatchAttendance(state: GameState, opponentClubId: st
     lastHeadline = 'Positive, geschlossene Stimmung im Stadion.';
   }
 
-  const rawFill = (0.42 + club.fanApproval / 180 + club.reputation / 280 + rivalryBoost - pricePenalty) * moodFactor;
+  const totalFans = att.totalFans ?? computeInitialFanBase(club);
+  const fanDemandFactor = Math.max(0.75, Math.min(1.25, totalFans / Math.max(1, computeInitialFanBase(club))));
+  const rawFill = (0.42 + club.fanApproval / 180 + club.reputation / 280 + rivalryBoost - pricePenalty) * moodFactor * fanDemandFactor;
   const crowd = Math.max(250, Math.min(club.stadiumCapacity, Math.round(club.stadiumCapacity * Math.max(0.25, Math.min(1, rawFill)))));
   const revenue = Math.round(crowd * att.ticketPrice * 0.62); // Anteil nach Betriebskosten
   const nextAvg = Math.round(att.avgAttendance * 0.7 + crowd * 0.3);
@@ -426,6 +479,7 @@ export function evaluateHomeMatchAttendance(state: GameState, opponentClubId: st
     clubs: { ...state.clubs, [clubId]: { ...club, transferBudget: club.transferBudget + revenue } },
     attendance: {
       ...att,
+      totalFans,
       lastHomeAttendance: crowd,
       avgAttendance: nextAvg,
       totalTicketRevenueSeason: att.totalTicketRevenueSeason + revenue,

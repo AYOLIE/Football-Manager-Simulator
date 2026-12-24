@@ -14,6 +14,7 @@ import {
   getWeatherModifiers,
   pickRefereeForFixture,
 } from './matchEnvironment';
+import { evaluateCaptainCompatibility } from './dressingRoomAndMedia';
 
 function hashSeed(input: string): number {
   let h = 2166136261;
@@ -241,13 +242,19 @@ export function createLiveMatchSession(
       awayMoraleBoostUsed: false,
       homeSubsUsed: 0,
       awaySubsUsed: 0,
+      homeSubSlotsUsed: 0,
+      awaySubSlotsUsed: 0,
+      homeInjuryExceptionUsed: false,
+      awayInjuryExceptionUsed: false,
     },
     activeHomeLineup: getStartingLineupForTeam(state, fixture.homeClubId),
     activeAwayLineup: getStartingLineupForTeam(state, fixture.awayClubId),
     sentOffPlayerIds: [],
     yellowCardedPlayerIds: [],
+    injuredPlayerIds: [],
     weather,
     referee,
+    introConfirmed: true,
   };
 }
 
@@ -319,8 +326,22 @@ export function stepLiveMatchMinute(
   if (aMode === 'PARK_THE_BUS') { awayAtk -= 4; awayDef += 5; }
   if (aMode === 'TIME_WASTING') { awayAtk -= 2.5; awayDef += 1.5; }
 
-  if (session.modifiers.homeMoraleBoostUsed) { homeAtk += 2.2; homeDef += 1.5; }
-  if (session.modifiers.awayMoraleBoostUsed) { awayAtk += 2.2; awayDef += 1.5; }
+  if (session.modifiers.homeMoraleBoostUsed) {
+    const hClub = state.clubs[session.homeClubId];
+    const hCap = hClub?.tactics.captainId ? state.players[hClub.tactics.captainId] : null;
+    const hCompat = hClub && hCap ? evaluateCaptainCompatibility(hCap, hClub, state).totalScore : 65;
+    const hScale = 0.55 + (hCompat / 100) * 0.8;
+    homeAtk += 2.2 * hScale;
+    homeDef += 1.5 * hScale;
+  }
+  if (session.modifiers.awayMoraleBoostUsed) {
+    const aClub = state.clubs[session.awayClubId];
+    const aCap = aClub?.tactics.captainId ? state.players[aClub.tactics.captainId] : null;
+    const aCompat = aClub && aCap ? evaluateCaptainCompatibility(aCap, aClub, state).totalScore : 65;
+    const aScale = 0.55 + (aCompat / 100) * 0.8;
+    awayAtk += 2.2 * aScale;
+    awayDef += 1.5 * aScale;
+  }
 
   const minSeed = matchHash ^ Math.imul(minute, 2654435761);
   const r1 = splitmix32(minSeed + 1);
@@ -336,6 +357,7 @@ export function stepLiveMatchMinute(
   const events: MatchEvent[] = [...session.events];
   const sentOffPlayerIds = [...session.sentOffPlayerIds];
   const yellowCardedPlayerIds = [...session.yellowCardedPlayerIds];
+  const injuredPlayerIds = [...(session.injuredPlayerIds ?? [])];
   const activeHomeLineup = [...session.activeHomeLineup];
   const activeAwayLineup = [...session.activeAwayLineup];
 
@@ -487,6 +509,9 @@ export function stepLiveMatchMinute(
     } else if (r3 < goalProb + 0.24 + 0.16 * refMod.cardMultiplier + 0.015 * refMod.cardMultiplier + 0.025 * weatherMod.injuryRiskMult) {
       const injured = pickPlayer(state.players, attLineup, ['ST', 'ZM', 'LV', 'RV', 'IV'], r4);
       if (injured) {
+        if (!injuredPlayerIds.includes(injured.id)) {
+          injuredPlayerIds.push(injured.id);
+        }
         events.push({
           id: `${session.fixtureId}-inj-${minute}-${events.length}`,
           minute,
@@ -535,6 +560,90 @@ export function stepLiveMatchMinute(
     activeAwayLineup,
     sentOffPlayerIds,
     yellowCardedPlayerIds,
+    injuredPlayerIds,
+  };
+}
+
+export interface SubstitutionQuotaCheck {
+  allowed: boolean;
+  isInjuryException: boolean;
+  consumesSlot: boolean;
+  isStoppageTimeSub: boolean;
+  subsUsed: number;
+  maxSubs: number;
+  slotsUsed: number;
+  maxSlots: number;
+  reason?: string;
+}
+
+export function inspectSubstitutionQuota(
+  session: LiveMatchSession,
+  clubId: string,
+  outPlayerId?: string,
+  playersMap?: Record<string, Player>
+): SubstitutionQuotaCheck {
+  const isHome = clubId === session.homeClubId;
+  const subsUsed = isHome ? session.modifiers.homeSubsUsed : session.modifiers.awaySubsUsed;
+  const slotsUsed = (isHome ? session.modifiers.homeSubSlotsUsed : session.modifiers.awaySubSlotsUsed) ?? 0;
+  const lastSubMinute = isHome ? session.modifiers.homeLastSubMinute : session.modifiers.awayLastSubMinute;
+  const injuryExceptionUsed = Boolean(
+    isHome ? session.modifiers.homeInjuryExceptionUsed : session.modifiers.awayInjuryExceptionUsed
+  );
+
+  const inExtraTime = session.minute > 90;
+  const maxSubs = inExtraTime ? 6 : 5;
+  const maxSlots = inExtraTime ? 4 : 3;
+  const isHalftime = session.minute === 45;
+  const sameMinuteBatch = lastSubMinute !== undefined && lastSubMinute === session.minute;
+  const consumesSlot = !isHalftime && !sameMinuteBatch;
+  const isStoppageTimeSub = (session.minute >= 88 && session.minute <= 90) || session.minute >= 118;
+
+  const isOutPlayerInjured = Boolean(
+    outPlayerId &&
+      (session.injuredPlayerIds?.includes(outPlayerId) ||
+        (playersMap?.[outPlayerId]?.injuryDaysRemaining ?? 0) > 0)
+  );
+
+  if (subsUsed < maxSubs && (!consumesSlot || slotsUsed < maxSlots)) {
+    return {
+      allowed: true,
+      isInjuryException: false,
+      consumesSlot,
+      isStoppageTimeSub,
+      subsUsed,
+      maxSubs,
+      slotsUsed,
+      maxSlots,
+    };
+  }
+
+  if (isOutPlayerInjured && !injuryExceptionUsed) {
+    return {
+      allowed: true,
+      isInjuryException: true,
+      consumesSlot: false,
+      isStoppageTimeSub,
+      subsUsed,
+      maxSubs,
+      slotsUsed,
+      maxSlots,
+    };
+  }
+
+  const reason =
+    subsUsed >= maxSubs
+      ? `Alle ${maxSubs} regulären Auswechslungen verbraucht (nur noch Verletzungs-Ausnahme möglich).`
+      : `Alle ${maxSlots} Wechsel-Slots (Unterbrechungsfenster) ausgeschöpft.`;
+  return {
+    allowed: false,
+    isInjuryException: false,
+    consumesSlot,
+    isStoppageTimeSub,
+    subsUsed,
+    maxSubs,
+    slotsUsed,
+    maxSlots,
+    reason,
   };
 }
 
@@ -586,23 +695,44 @@ export function applyLiveIntervention(
       addLog('Kapitäns-Ansprache! Neue Energie auf dem Rasen!');
     }
   } else if (intervention === 'SUBSTITUTE' && payload?.outPlayerId && payload?.inPlayerId) {
-    const subsUsed = isHome ? modifiers.homeSubsUsed : modifiers.awaySubsUsed;
-    if (subsUsed < 5) {
+    const quota = inspectSubstitutionQuota(session, clubId, payload.outPlayerId, playersMap);
+    if (!quota.allowed) {
+      addLog(quota.reason ?? 'Wechsel nicht erlaubt.');
+    } else {
       const lineup = isHome ? activeHomeLineup : activeAwayLineup;
       const idx = lineup.indexOf(payload.outPlayerId);
       if (idx !== -1 && !lineup.includes(payload.inPlayerId)) {
         lineup[idx] = payload.inPlayerId;
         if (isHome) {
-          modifiers.homeSubsUsed++;
           activeHomeLineup = lineup;
+          if (quota.isInjuryException) {
+            modifiers.homeInjuryExceptionUsed = true;
+          } else {
+            modifiers.homeSubsUsed++;
+            if (quota.consumesSlot) modifiers.homeSubSlotsUsed = (modifiers.homeSubSlotsUsed ?? 0) + 1;
+            modifiers.homeLastSubMinute = session.minute;
+          }
         } else {
-          modifiers.awaySubsUsed++;
           activeAwayLineup = lineup;
+          if (quota.isInjuryException) {
+            modifiers.awayInjuryExceptionUsed = true;
+          } else {
+            modifiers.awaySubsUsed++;
+            if (quota.consumesSlot) modifiers.awaySubSlotsUsed = (modifiers.awaySubSlotsUsed ?? 0) + 1;
+            modifiers.awayLastSubMinute = session.minute;
+          }
         }
         const outP = playersMap[payload.outPlayerId];
         const inP = playersMap[payload.inPlayerId];
+        const extraTag = quota.isInjuryException
+          ? ' (Verletzungs-Ausnahmewechsel)'
+          : quota.isStoppageTimeSub
+            ? ' (Taktischer Wechsel in der Schluss-/Nachspielzeit)'
+            : session.minute === 45
+              ? ' (Halbzeitwechsel – ohne Slot-Verbrauch)'
+              : '';
         addLog(
-          `Wechsel: ${inP ? `${inP.firstName} ${inP.lastName}` : 'Einwechselspieler'} kommt für ${outP ? `${outP.firstName} ${outP.lastName}` : 'Spieler'}.`,
+          `Wechsel: ${inP ? `${inP.firstName} ${inP.lastName}` : 'Einwechselspieler'} kommt für ${outP ? `${outP.firstName} ${outP.lastName}` : 'Spieler'}.${extraTag}`,
           'SUBSTITUTION'
         );
       }

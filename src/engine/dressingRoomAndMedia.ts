@@ -4,7 +4,168 @@ import type {
   DressingRoomState,
   GameState,
   MediaScandalEvent,
+  Player,
 } from '../types';
+import { applyClubFanDelta } from './financeAndSponsors';
+
+export interface CaptainCompatibilityReason {
+  label: string;
+  impact: 'PRO' | 'CONTRA' | 'NEUTRAL';
+}
+
+export interface CaptainCompatibilityReport {
+  playerId: string;
+  leadershipScore: number; // 0..100
+  roleFitScore: number; // 0..100
+  lockerFitScore: number; // 0..100
+  totalScore: number; // 0..100
+  ratingLabel: 'Idealer Spielführer' | 'Solide Wahl' | 'Bedingt geeignet' | 'Kritische Wahl';
+  summary: string;
+  reasons: CaptainCompatibilityReason[];
+}
+
+export function evaluateCaptainCompatibility(
+  player: Player,
+  club: Club,
+  state: GameState
+): CaptainCompatibilityReport {
+  const squad = club.rosterIds
+    .map((id) => state.players[id])
+    .filter((p): p is Player => Boolean(p));
+  const avgOvr =
+    squad.length > 0 ? squad.reduce((s, p) => s + p.attributes.overall, 0) / squad.length : 60;
+
+  // 1) Führungsstärke: Alter/Reife-Kurve + Standing/OVR + Physis + Disziplin
+  const ageScore =
+    player.age >= 27 && player.age <= 34
+      ? 88
+      : player.age >= 25
+        ? 78
+        : player.age >= 23
+          ? 64
+          : player.age >= 21
+            ? 48
+            : 34;
+  const ovrRel = Math.max(-12, Math.min(14, player.attributes.overall - avgOvr));
+  const disciplinePenalty = player.seasonStats.redCards * 12 + player.seasonStats.yellowRedCards * 6;
+  const leadershipScore = Math.max(
+    18,
+    Math.min(
+      98,
+      Math.round(ageScore * 0.55 + (55 + ovrRel * 2.5) * 0.25 + player.attributes.physical * 0.2 - disciplinePenalty)
+    )
+  );
+
+  // 2) Kader-Rolle / Vertragsbindung
+  const isStarter = Object.values(club.tactics.lineup).includes(player.id);
+  const isBench = club.tactics.bench.includes(player.id);
+  const remainingContract = Math.max(0, player.contractUntil - state.seasonStartYear);
+  const isLoanedIn = Boolean(player.loanedFromClubId && player.loanedFromClubId !== club.id);
+  const roleFitScore = Math.max(
+    15,
+    Math.min(
+      98,
+      Math.round(
+        (isStarter ? 82 : isBench ? 62 : 42) +
+          Math.min(14, remainingContract * 4) -
+          (isLoanedIn ? 22 : 0) -
+          (player.guaranteedStarter ? -2 : 0)
+      )
+    )
+  );
+
+  // 3) Kabinen-Passung (Eingewöhnung, Moral, Sprach-/Kultur-Nähe)
+  const acclimPenalty = Math.min(35, (player.acclimationWeeksRemaining ?? 0) * 6);
+  const clubCulture = state.countries[club.countryCode]?.nameCulture ?? 'DE';
+  const playerCulture = state.countries[player.nationalityCode]?.nameCulture ?? 'DE';
+  const cultureBonus = clubCulture === playerCulture ? 10 : -4;
+  const personalityBoost =
+    player.personality === 'Loyal' || player.personality === 'Profi'
+      ? 6
+      : player.personality === 'Hitzkopf'
+        ? -7
+        : player.personality === 'Söldner'
+          ? -5
+          : 0;
+  const lockerFitScore = Math.max(
+    15,
+    Math.min(98, Math.round(player.morale * 0.65 + 24 + cultureBonus + personalityBoost - acclimPenalty))
+  );
+
+  const reasons: CaptainCompatibilityReason[] = [];
+  if (player.age >= 27 && player.age <= 34) {
+    reasons.push({ label: `Erfahrener Führungsspieler (${player.age} J.)`, impact: 'PRO' });
+  } else if (player.age <= 21) {
+    reasons.push({ label: `Sehr jung für die Kapitänsbinde (${player.age} J.)`, impact: 'CONTRA' });
+  } else {
+    reasons.push({ label: `Solides Alter (${player.age} J.)`, impact: 'NEUTRAL' });
+  }
+  if (isStarter) {
+    reasons.push({ label: 'Fester Startelfspieler mit Präsenz auf dem Platz', impact: 'PRO' });
+  } else if (isBench) {
+    reasons.push({ label: 'Aktuell nur Ersatzbank – eingeschränkte Wirkung', impact: 'CONTRA' });
+  } else {
+    reasons.push({ label: 'Nicht im Spieltagskader (Tribüne)', impact: 'CONTRA' });
+  }
+  if (isLoanedIn) {
+    reasons.push({ label: 'Nur geliehener Spieler – geringere Bindung', impact: 'CONTRA' });
+  } else if (remainingContract >= 2) {
+    reasons.push({ label: `Längere Vertragsbindung (bis ${player.contractUntil})`, impact: 'PRO' });
+  }
+  if (player.personality === 'Loyal') {
+    reasons.push({ label: 'Persönlichkeit „Loyal“ – hohe Identifikation mit dem Verein', impact: 'PRO' });
+  } else if (player.personality === 'Profi') {
+    reasons.push({ label: 'Persönlichkeit „Profi“ – Vorbild in Kabine & Training', impact: 'PRO' });
+  } else if (player.personality === 'Hitzkopf') {
+    reasons.push({ label: 'Persönlichkeit „Hitzkopf“ – Risiko bei hitzigen Spielen', impact: 'CONTRA' });
+  } else if (player.personality === 'Söldner') {
+    reasons.push({ label: 'Persönlichkeit „Söldner“ – begrenzte Vereinstreue', impact: 'CONTRA' });
+  } else if (player.personality === 'Rampensau') {
+    reasons.push({ label: 'Persönlichkeit „Rampensau“ – polarisiert im Team', impact: 'NEUTRAL' });
+  }
+  if ((player.acclimationWeeksRemaining ?? 0) > 0) {
+    reasons.push({ label: `Noch in der Eingewöhnung (${player.acclimationWeeksRemaining} W.)`, impact: 'CONTRA' });
+  } else if (clubCulture === playerCulture) {
+    reasons.push({ label: 'Gleicher Sprach- und Kulturraum in der Kabine', impact: 'PRO' });
+  }
+  if (player.seasonStats.redCards > 0) {
+    reasons.push({ label: `Disziplin-Makel (${player.seasonStats.redCards}× Rot)`, impact: 'CONTRA' });
+  }
+
+  const totalScore = Math.round(leadershipScore * 0.4 + roleFitScore * 0.3 + lockerFitScore * 0.3);
+  const ratingLabel: CaptainCompatibilityReport['ratingLabel'] =
+    totalScore >= 80
+      ? 'Idealer Spielführer'
+      : totalScore >= 65
+        ? 'Solide Wahl'
+        : totalScore >= 50
+          ? 'Bedingt geeignet'
+          : 'Kritische Wahl';
+
+  const summary =
+    ratingLabel === 'Idealer Spielführer'
+      ? 'Hohe Akzeptanz, klare Rolle und starke Präsenz in der Kabine.'
+      : ratingLabel === 'Solide Wahl'
+        ? 'Gute Führungseigenschaften – wird von der Mannschaft getragen.'
+        : ratingLabel === 'Bedingt geeignet'
+          ? (player.acclimationWeeksRemaining ?? 0) > 0
+            ? 'Noch in der Eingewöhnungsphase – als Kapitän verfrüht.'
+            : player.age <= 21
+              ? 'Sehr jung für die Kapitänsbinde – weniger Erfahrung in Druckphasen.'
+              : 'Eingeschränktes Standing oder unsichere Startelf-Rolle.'
+          : 'Risiko für die Kabinen-Chemie – sollte eher nicht Kapitän sein.';
+
+  return {
+    playerId: player.id,
+    leadershipScore,
+    roleFitScore,
+    lockerFitScore,
+    totalScore,
+    ratingLabel,
+    summary,
+    reasons,
+  };
+}
 
 function formatSeasonLabel(year: number): string {
   return `${year}/${String((year + 1) % 100).padStart(2, '0')}`;
@@ -55,16 +216,7 @@ export function computeDressingRoom(
       : 72;
   const captainBoost =
     captainId && state.players[captainId]
-      ? Math.max(
-          -4,
-          Math.min(
-            8,
-            Math.round(
-              (state.players[captainId].age - 22) * 0.6 +
-                (state.players[captainId].morale - 60) * 0.1
-            )
-          )
-        )
+      ? Math.round((evaluateCaptainCompatibility(state.players[captainId], club, state).totalScore - 62) * 0.22)
       : 0;
   const targetCohesion = Math.round(
     Math.max(25, Math.min(98, avgMorale - troublemakerIds.length * 5 + captainBoost))
@@ -129,7 +281,16 @@ export function setClubCaptains(
 export function holdTeamDinner(
   state: GameState,
   pkg: 'STANDARD' | 'GALA' = 'STANDARD'
-): { state: GameState; error?: string; cost?: number; moraleDelta?: number; cohesionDelta?: number } {
+): {
+  state: GameState;
+  error?: string;
+  cost?: number;
+  moraleDelta?: number;
+  cohesionDelta?: number;
+  freshnessDelta?: number;
+  outcome?: 'DURCHBRUCH' | 'NEUTRAL' | 'KATER';
+  headline?: string;
+} {
   const clubId = state.manager.currentClubId;
   if (!clubId) return { state, error: 'Kein Verein aktiv.' };
   const lastMd = state.dressingRoom.lastTeamDinnerMatchday ?? state.dressingRoom.lastActionMatchday;
@@ -143,26 +304,64 @@ export function holdTeamDinner(
     return { state, error: `Budget reicht nicht aus (${cost.toLocaleString('de-DE')} € benötigt).` };
   }
 
-  const moraleDelta = pkg === 'GALA' ? 9 : 5;
-  const cohesionDelta = pkg === 'GALA' ? 12 : 7;
+  // Deterministic outcome spectrum: DURCHBRUCH / NEUTRAL / KATER
+  const squad = club.rosterIds.map((id) => state.players[id]).filter(Boolean);
+  const partyRiskCount = squad.filter((p) => p.personality === 'Rampensau' || p.personality === 'Hitzkopf').length;
+  const capPlayer = club.tactics.captainId ? state.players[club.tactics.captainId] : null;
+  const capScore = capPlayer ? evaluateCaptainCompatibility(capPlayer, club, state).totalScore : 60;
+
+  let seed = 0;
+  const key = `dinner-${club.id}-${state.currentMatchday}-${pkg}`;
+  for (let i = 0; i < key.length; i++) {
+    seed = (Math.imul(seed, 31) + key.charCodeAt(i)) >>> 0;
+  }
+  const roll = (seed % 100) / 100;
+  const breakthroughThreshold = Math.min(0.68, 0.36 + (capScore >= 75 ? 0.14 : 0) + (pkg === 'GALA' ? 0.08 : 0));
+  const hangoverThreshold = Math.min(0.32, 0.16 + partyRiskCount * 0.025 + (pkg === 'GALA' ? 0.04 : 0));
+
+  const outcome: 'DURCHBRUCH' | 'NEUTRAL' | 'KATER' =
+    roll < breakthroughThreshold
+      ? 'DURCHBRUCH'
+      : roll > 1 - hangoverThreshold
+        ? 'KATER'
+        : 'NEUTRAL';
+
+  const moraleDelta =
+    outcome === 'DURCHBRUCH' ? (pkg === 'GALA' ? 12 : 8) : outcome === 'KATER' ? 2 : pkg === 'GALA' ? 6 : 4;
+  const cohesionDelta =
+    outcome === 'DURCHBRUCH' ? (pkg === 'GALA' ? 14 : 10) : outcome === 'KATER' ? -1 : pkg === 'GALA' ? 7 : 5;
+  const freshnessDelta = outcome === 'KATER' ? -5 : 0;
+  const headline =
+    outcome === 'DURCHBRUCH'
+      ? 'Durchbruch: Der Teamabend schweißt die Kabine außergewöhnlich eng zusammen!'
+      : outcome === 'KATER'
+        ? 'Kater-Stimmung: Lange Nacht – leichte Müdigkeit in den Beinen.'
+        : 'Neutral: Solider, entspannter Abend ohne größere Ausschläge.';
 
   const players = { ...state.players };
   for (const pid of club.rosterIds) {
     const p = players[pid];
     if (!p) continue;
-    players[pid] = { ...p, morale: Math.min(100, p.morale + moraleDelta) };
+    players[pid] = {
+      ...p,
+      morale: Math.max(20, Math.min(100, p.morale + moraleDelta)),
+      freshness: Math.max(30, Math.min(100, p.freshness + freshnessDelta)),
+    };
   }
   return {
     cost,
     moraleDelta,
     cohesionDelta,
+    freshnessDelta,
+    outcome,
+    headline,
     state: {
       ...state,
       players,
       clubs: { ...state.clubs, [clubId]: { ...club, transferBudget: club.transferBudget - cost } },
       dressingRoom: {
         ...state.dressingRoom,
-        cohesion: Math.min(100, state.dressingRoom.cohesion + cohesionDelta),
+        cohesion: Math.max(25, Math.min(100, state.dressingRoom.cohesion + cohesionDelta)),
         lastActionMatchday: state.currentMatchday,
         lastTeamDinnerMatchday: state.currentMatchday,
       },
@@ -172,14 +371,86 @@ export function holdTeamDinner(
           date: state.currentDate,
           season: formatSeasonLabel(state.seasonStartYear),
           category: 'KARRIERE',
-          title: pkg === 'GALA' ? 'Großer Teamabend (Gala)' : 'Teamabend durchgeführt',
-          description: `Kosten: ${cost.toLocaleString('de-DE')} € aus dem Budget. Effekt: Moral +${moraleDelta}%, Teamchemie +${cohesionDelta}%.`,
+          title: `${pkg === 'GALA' ? 'Großer Teamabend (Gala)' : 'Teamabend'} — ${outcome}`,
+          description: `${headline} Kosten: ${cost.toLocaleString('de-DE')} €. Effekt: Moral +${moraleDelta}%, Teamchemie ${cohesionDelta >= 0 ? `+${cohesionDelta}` : cohesionDelta}%${freshnessDelta < 0 ? `, Energie ${freshnessDelta}%` : ''}.`,
           clubId,
         },
         ...state.logbook,
       ],
     },
   };
+}
+
+/**
+ * Aktualisiert Ersatzbank- und Tribünen-Moral nach einem Ligaspiel.
+ */
+export function applySquadPlayingTimeMorale(
+  state: GameState,
+  clubId: string,
+  playedStarterIds: string[]
+): GameState {
+  const club = state.clubs[clubId];
+  if (!club) return state;
+  const starterSet = new Set(playedStarterIds);
+  const benchSet = new Set(club.tactics.bench);
+  const reserveSet = new Set(state.reserveTeam?.playerIds ?? []);
+  const players = { ...state.players };
+
+  for (const pid of club.rosterIds) {
+    if (reserveSet.has(pid)) continue;
+    const p = players[pid];
+    if (!p || p.injuryDaysRemaining > 0 || p.suspensionMatches > 0) continue;
+
+    if (starterSet.has(pid)) {
+      players[pid] = {
+        ...p,
+        consecutiveBenchMatches: 0,
+        consecutiveTribuneMatches: 0,
+        morale: Math.min(100, p.morale + 1),
+      };
+    } else if (benchSet.has(pid)) {
+      const nextBench = (p.consecutiveBenchMatches ?? 0) + 1;
+      const isExpectedStarter =
+        Boolean(p.guaranteedStarter) ||
+        p.promisedRole === 'Schlüsselspieler' ||
+        p.promisedRole === 'Stammspieler' ||
+        p.attributes.overall >= 65;
+      const threshold = p.personality === 'Loyal' || p.personality === 'Profi' ? 3 : 2;
+      const drop =
+        isExpectedStarter && nextBench >= threshold
+          ? p.personality === 'Söldner' || p.personality === 'Rampensau'
+            ? 5
+            : p.personality === 'Loyal' || p.personality === 'Profi'
+              ? 2
+              : 3
+          : 0;
+      players[pid] = {
+        ...p,
+        consecutiveBenchMatches: nextBench,
+        consecutiveTribuneMatches: 0,
+        morale: Math.max(20, p.morale - drop),
+      };
+    } else {
+      const nextTribune = (p.consecutiveTribuneMatches ?? 0) + 1;
+      const threshold = p.personality === 'Profi' ? 3 : 2;
+      const drop =
+        nextTribune >= threshold
+          ? p.personality === 'Rampensau' || p.personality === 'Hitzkopf'
+            ? 7
+            : p.personality === 'Profi'
+              ? 3
+              : 5
+          : 1;
+      players[pid] = {
+        ...p,
+        consecutiveBenchMatches: 0,
+        consecutiveTribuneMatches: nextTribune,
+        morale: Math.max(20, p.morale - drop),
+      };
+    }
+  }
+
+  return { ...state, players };
 }
 
 export function talkToPlayerRole(state: GameState, playerId: string): GameState {
@@ -300,31 +571,35 @@ export function triggerRefereeCriticism(state: GameState): GameState {
   for (const pid of club.rosterIds) {
     if (players[pid]) players[pid] = { ...players[pid], morale: Math.min(100, players[pid].morale + 5) };
   }
-  return {
-    ...state,
-    players,
-    clubs: {
-      ...state.clubs,
-      [clubId]: {
-        ...club,
-        transferBudget: club.transferBudget - fine,
-        fanApproval: Math.min(100, club.fanApproval + 6),
+  const withFans = applyClubFanDelta(
+    {
+      ...state,
+      players,
+      clubs: {
+        ...state.clubs,
+        [clubId]: {
+          ...club,
+          transferBudget: club.transferBudget - fine,
+        },
       },
+      board: { ...state.board, confidence: Math.max(0, state.board.confidence - 4) },
+      logbook: [
+        {
+          id: `log-refcrit-${Date.now()}`,
+          date: state.currentDate,
+          season: formatSeasonLabel(state.seasonStartYear),
+          category: 'BOARD',
+          title: 'Schiedsrichter-Schelte geäußert',
+          description: `Öffentliche Kritik an der Schiedsrichterleistung kostet ${fine.toLocaleString('de-DE')} € Verbandsstrafe.`,
+          clubId,
+        },
+        ...state.logbook,
+      ],
     },
-    board: { ...state.board, confidence: Math.max(0, state.board.confidence - 4) },
-    logbook: [
-      {
-        id: `log-refcrit-${Date.now()}`,
-        date: state.currentDate,
-        season: formatSeasonLabel(state.seasonStartYear),
-        category: 'BOARD',
-        title: 'Schiedsrichter-Schelte geäußert',
-        description: `Öffentliche Kritik kostet ${fine.toLocaleString('de-DE')} € Verbandsstrafe und Vorstand-Vertrauen (-4%), pusht aber Fans (+6%) und Team-Trotz (+5% Moral).`,
-        clubId,
-      },
-      ...state.logbook,
-    ],
-  };
+    clubId,
+    6
+  );
+  return withFans;
 }
 
 export function answerMediaScandalEvent(state: GameState, optionId: string): GameState {
@@ -351,7 +626,7 @@ export function answerMediaScandalEvent(state: GameState, optionId: string): Gam
       }
     }
   }
-  return {
+  const base: GameState = {
     ...state,
     clubs,
     players,
@@ -365,6 +640,7 @@ export function answerMediaScandalEvent(state: GameState, optionId: string): Gam
     },
     activeMediaEvent: { ...ev, resolved: true },
   };
+  return clubId ? applyClubFanDelta(base, clubId, opt.fanDelta) : base;
 }
 
 /**
@@ -474,30 +750,33 @@ export function resolveDisciplineCase(
     }
   }
 
+  const fanDelta = nextFan - club.fanApproval;
+  const nextBase: GameState = {
+    ...state,
+    clubs: { ...state.clubs, [clubId]: { ...club, transferBudget: nextBudget } },
+    players: { ...state.players, [player.id]: nextPlayer },
+    board: { ...state.board, confidence: nextBoard },
+    dressingRoom: { ...state.dressingRoom, cohesion: nextCohesion },
+    activeDisciplineCase: { ...dc, resolved: true },
+    logbook: [
+      {
+        id: `log-disc-${Date.now()}`,
+        date: state.currentDate,
+        season,
+        category: 'BOARD',
+        title: exposed
+          ? `SKANDAL: Vertuschung aufgeflogen (${player.lastName})`
+          : `Disziplinarfall geklärt: ${player.lastName}`,
+        description: summary,
+        clubId,
+      },
+      ...state.logbook,
+    ],
+  };
+
   return {
     exposed,
     summary,
-    state: {
-      ...state,
-      clubs: { ...state.clubs, [clubId]: { ...club, transferBudget: nextBudget, fanApproval: nextFan } },
-      players: { ...state.players, [player.id]: nextPlayer },
-      board: { ...state.board, confidence: nextBoard },
-      dressingRoom: { ...state.dressingRoom, cohesion: nextCohesion },
-      activeDisciplineCase: { ...dc, resolved: true },
-      logbook: [
-        {
-          id: `log-disc-${Date.now()}`,
-          date: state.currentDate,
-          season,
-          category: 'BOARD',
-          title: exposed
-            ? `SKANDAL: Vertuschung aufgeflogen (${player.lastName})`
-            : `Disziplinarfall geklärt: ${player.lastName}`,
-          description: summary,
-          clubId,
-        },
-        ...state.logbook,
-      ],
-    },
+    state: fanDelta !== 0 ? applyClubFanDelta(nextBase, clubId, fanDelta) : nextBase,
   };
 }

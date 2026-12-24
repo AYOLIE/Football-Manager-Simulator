@@ -72,17 +72,9 @@ export const PositionPill: React.FC<{ position: string; size?: 'xs' | 'sm' }> = 
   position,
   size = 'sm',
 }) => {
-  const tone =
-    position === 'TW'
-      ? 'bg-amber-950/70 text-amber-300 border-amber-800/80'
-      : position === 'LV' || position === 'IV' || position === 'RV'
-        ? 'bg-sky-950/70 text-sky-300 border-sky-800/80'
-        : position === 'ST' || position === 'LF' || position === 'RF'
-          ? 'bg-rose-950/70 text-rose-300 border-rose-800/80'
-          : 'bg-emerald-950/70 text-emerald-300 border-emerald-800/80';
-  const sz = size === 'xs' ? 'px-1.5 py-0.5 text-[10px]' : 'px-2 py-0.5 text-[11px]';
+  const sz = size === 'xs' ? 'px-1 py-0.5 text-[10px]' : 'px-1.5 py-0.5 text-[11px]';
   return (
-    <span className={`inline-flex items-center justify-center rounded border font-semibold ${tone} ${sz}`}>
+    <span className={`inline-flex items-center justify-center rounded-sm border border-zinc-700 bg-zinc-900 text-zinc-200 font-mono font-medium ${sz}`}>
       {position}
     </span>
   );
@@ -94,13 +86,13 @@ export const ToastBanner: React.FC<{
   if (!toast) return null;
   const styles =
     toast.type === 'success'
-      ? 'bg-emerald-950 border-emerald-700 text-emerald-100'
+      ? 'bg-emerald-950 border-emerald-800 text-emerald-100'
       : toast.type === 'error'
-        ? 'bg-rose-950 border-rose-700 text-rose-100'
-        : 'bg-[#181b22] border-zinc-700 text-zinc-100';
+        ? 'bg-rose-950 border-rose-800 text-rose-100'
+        : 'bg-[#12151a] border-zinc-700 text-zinc-100';
   return (
     <div
-      className={`fixed bottom-5 right-5 z-50 px-4 py-3 rounded-lg border shadow-lg text-xs font-medium ${styles}`}
+      className={`fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded border text-xs font-medium ${styles}`}
     >
       {toast.message}
     </div>
@@ -115,16 +107,47 @@ export const ImportDataModal: React.FC<{
 }> = ({ open, onClose, gameState, onApply }) => {
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [localReachable, setLocalReachable] = useState<{ ok: number; total: number } | null>(null);
 
   if (!open) return null;
 
+  const probeLocalBadges = (parsed: ImportPreview) => {
+    const localUrls = Array.from(
+      new Set(
+        parsed.badgeMappingItems
+          .filter((b) => b.recognized && b.normalizedBadgeUrl && b.normalizedBadgeUrl.startsWith('./badges/'))
+          .map((b) => b.normalizedBadgeUrl as string)
+      )
+    );
+    if (localUrls.length === 0 || typeof Image === 'undefined') {
+      setLocalReachable(null);
+      return;
+    }
+    let done = 0;
+    let ok = 0;
+    setLocalReachable({ ok: 0, total: localUrls.length });
+    for (const url of localUrls.slice(0, 60)) {
+      const img = new Image();
+      const finish = (success: boolean) => {
+        done++;
+        if (success) ok++;
+        setLocalReachable({ ok, total: Math.min(localUrls.length, 60) });
+      };
+      img.onload = () => finish(true);
+      img.onerror = () => finish(false);
+      img.src = url;
+    }
+  };
+
   const handleChooseFile = async () => {
     setError(null);
+    setLocalReachable(null);
     const file = await openImportFile();
     if (!file) return;
     try {
       const parsed = parseImportPreview(gameState, file);
       setPreview(parsed);
+      probeLocalBadges(parsed);
     } catch (err) {
       setPreview(null);
       setError(err instanceof Error ? err.message : 'Datei konnte nicht gelesen werden.');
@@ -134,9 +157,12 @@ export const ImportDataModal: React.FC<{
   const handleConfirm = () => {
     if (!preview) return;
     const report = applyImportPreview(gameState, preview);
-    const summary = `Import übernommen: ${report.renamedClubs} Vereine umbenannt, ${report.mappedBadges} Wappen zugeordnet, ${report.importedPlayers} Spieler hinzugefügt.`;
+    const badgeInfo =
+      preview.badgeCandidatesTotal > 0 ? ` (${preview.badgeStatusLabel})` : '';
+    const summary = `Import übernommen: ${report.renamedClubs} Vereine umbenannt, ${report.mappedBadges} Wappen zugeordnet${badgeInfo}, ${report.importedPlayers} Spieler hinzugefügt.`;
     setPreview(null);
     setError(null);
+    setLocalReachable(null);
     onApply(report.updatedState, summary);
     onClose();
   };
@@ -144,12 +170,13 @@ export const ImportDataModal: React.FC<{
   const handleClose = () => {
     setPreview(null);
     setError(null);
+    setLocalReachable(null);
     onClose();
   };
 
   return (
     <div className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4">
-      <div className="bg-[#12151a] border border-zinc-800 rounded-xl max-w-xl w-full shadow-2xl overflow-hidden">
+      <div className="bg-[#12151a] border border-zinc-700 rounded max-w-xl w-full overflow-hidden">
         <div className="px-5 py-4 border-b border-zinc-800 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <FileSpreadsheet className="w-5 h-5 text-zinc-300" />
@@ -200,19 +227,63 @@ export const ImportDataModal: React.FC<{
                 ({preview.format.toUpperCase()})
               </div>
               <div className="grid grid-cols-3 gap-2.5 text-center">
-                <div className="rounded-lg border border-zinc-800 bg-[#0b0d10] p-3">
+                <div className="rounded border border-zinc-800 bg-[#0b0d10] p-3">
                   <div className="text-lg font-semibold text-zinc-100">{preview.clubRenamesCount}</div>
                   <div className="text-[11px] text-zinc-500">Vereinsnamen</div>
                 </div>
-                <div className="rounded-lg border border-zinc-800 bg-[#0b0d10] p-3">
-                  <div className="text-lg font-semibold text-zinc-100">{preview.badgeMappingsCount}</div>
-                  <div className="text-[11px] text-zinc-500">Wappen</div>
+                <div className="rounded border border-zinc-800 bg-[#0b0d10] p-3">
+                  <div className="text-lg font-semibold text-zinc-100">
+                    {preview.badgeCandidatesTotal > 0
+                      ? `${preview.badgeRecognizedCount}/${preview.badgeCandidatesTotal}`
+                      : preview.badgeMappingsCount}
+                  </div>
+                  <div className="text-[11px] text-zinc-500">Wappen erkannt</div>
                 </div>
-                <div className="rounded-lg border border-zinc-800 bg-[#0b0d10] p-3">
+                <div className="rounded border border-zinc-800 bg-[#0b0d10] p-3">
                   <div className="text-lg font-semibold text-zinc-100">{preview.players.length}</div>
                   <div className="text-[11px] text-zinc-500">Spieler</div>
                 </div>
               </div>
+
+              {preview.badgeCandidatesTotal > 0 && (() => {
+                const hitPct = Math.round(
+                  (preview.badgeRecognizedCount / Math.max(1, preview.badgeCandidatesTotal)) * 100
+                );
+                const failedBadges = preview.badgeMappingItems.filter((b) => !b.recognized);
+                return (
+                  <div className="rounded border border-zinc-800 bg-[#0b0d10] p-3 space-y-2 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-zinc-100">
+                        {preview.badgeStatusLabel}
+                      </span>
+                      <span className="font-mono text-[11px] text-zinc-400">{hitPct}%</span>
+                    </div>
+                    <div className="w-full h-1.5 bg-zinc-900 border border-zinc-800 overflow-hidden">
+                      <div
+                        className="h-full bg-emerald-600"
+                        style={{ width: `${hitPct}%` }}
+                      />
+                    </div>
+                    {localReachable && (
+                      <div className="text-[11px] text-zinc-500">
+                        Lokale Dateien erreichbar: {localReachable.ok}/{localReachable.total} (Export/Übernahme auch vor dem Kopieren möglich)
+                      </div>
+                    )}
+                    {failedBadges.length > 0 && (
+                      <div className="pt-1 border-t border-zinc-800 text-[11px] text-amber-200 max-h-20 overflow-y-auto space-y-0.5">
+                        <div className="font-medium text-amber-300">
+                          Nicht erkannte Wappen ({failedBadges.length}):
+                        </div>
+                        {failedBadges.slice(0, 6).map((b, i) => (
+                          <div key={i} className="truncate">
+                            • {b.rawClubKey}: {b.reason}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {preview.clubUpdates.length > 0 && (
                 <div className="rounded-lg border border-zinc-800 bg-[#0b0d10] p-2.5 max-h-28 overflow-y-auto text-xs space-y-1">

@@ -1,9 +1,18 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { GameState, LiveMatchSession, NavigationTab, SaveMetadata } from '../types';
 import { ensureSaveCompatibility, generateWorld, type GenerateWorldOptions } from '../data/generator';
-import { advanceMatchdayOrchestrator, createLiveMatchSession } from '../engine';
+import {
+  advanceMatchdayOrchestrator,
+  buildSeasonArchiveSnapshot,
+  createLiveMatchSession,
+  recalculateLeagueTable,
+  recordEngineError,
+  serializeSeasonArchiveJson,
+  validateAndRepairMatchdayState,
+} from '../engine';
 import {
   deleteSaveFromStorage,
+  exportJsonSnapshotFile,
   exportSaveFile,
   listSavedGames,
   loadGameFromStorage,
@@ -23,12 +32,15 @@ interface GameContextValue {
   isSaving: boolean;
   lastSavedAt: string | null;
   canUndo: boolean;
+  undoStepsCount: number;
   undo: () => void;
   createNewSave: (options: GenerateWorldOptions) => Promise<void>;
+  resetCurrentCareer: () => Promise<void>;
   loadSave: (saveId: string) => Promise<void>;
   deleteSave: (saveId: string) => Promise<void>;
   saveNow: () => Promise<void>;
   exportCurrentSave: () => Promise<void>;
+  exportSeasonArchiveJson: (singleSeasonId?: string) => Promise<void>;
   importSaveFromJsonString: (rawJson: string) => Promise<void>;
   exitToMenu: () => void;
   /** Mutiert State mit Undo-Snapshot (für Planung, Taktik, Training, Staff). */
@@ -42,12 +54,18 @@ const GameContext = createContext<GameContextValue | null>(null);
 
 export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [gameState, setGameState] = useState<GameState | null>(null);
+  const gameStateRef = useRef<GameState | null>(null);
+  const isAdvancingRef = useRef(false);
   const [undoStack, setUndoStack] = useState<GameState[]>([]);
   const [activeTab, setActiveTab] = useState<NavigationTab>('dashboard');
   const [savedGames, setSavedGames] = useState<SaveMetadata[]>([]);
   const [isSaving, setIsSaving] = useState(false);
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
+
+  useEffect(() => {
+    gameStateRef.current = gameState;
+  }, [gameState]);
 
   const showToast = useCallback((message: string, type: 'success' | 'error' | 'info' = 'info') => {
     setToast({ message, type });
@@ -130,6 +148,65 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (ok) showToast('Savegame als JSON exportiert.', 'success');
   }, [gameState, showToast]);
 
+  const exportSeasonArchiveJson = useCallback(
+    async (singleSeasonId?: string) => {
+      if (!gameState) return;
+      const existing = gameState.seasonArchive ?? [];
+      const source =
+        existing.length > 0 && singleSeasonId !== '__LIVE__'
+          ? existing
+          : [buildSeasonArchiveSnapshot(gameState), ...existing];
+      const targetId = singleSeasonId === '__LIVE__' ? source[0].id : singleSeasonId;
+      const payload = serializeSeasonArchiveJson(source, targetId);
+      const baseSlug = gameState.saveName.replace(/[^a-zA-Z0-9_-]/g, '_');
+      const fileName =
+        targetId && source.find((s) => s.id === targetId)
+          ? `${baseSlug}_archiv_${source.find((s) => s.id === targetId)!.season.replace('/', '-')}.json`
+          : `${baseSlug}_saison_archiv.json`;
+      const ok = await exportJsonSnapshotFile(fileName, payload);
+      if (ok) showToast('Saison-Archiv als JSON-Snapshot exportiert.', 'success');
+    },
+    [gameState, showToast]
+  );
+
+  const resetCurrentCareer = useCallback(async () => {
+    const current = gameStateRef.current;
+    if (!current) return;
+    const currentClub = current.manager.currentClubId
+      ? current.clubs[current.manager.currentClubId]
+      : null;
+    const fallbackRlClub = Object.values(current.clubs).find(
+      (c) => c.countryCode === 'DE' && c.tier === 4 && c.isSelectableStart
+    );
+    const startClubId =
+      currentClub && currentClub.tier === 4 && currentClub.countryCode === 'DE'
+        ? currentClub.id
+        : fallbackRlClub?.id;
+    if (!startClubId) {
+      showToast('Kein Regionalliga-Startverein für Reset gefunden.', 'error');
+      return;
+    }
+    const fresh = generateWorld({
+      managerName: current.manager.name,
+      managerAge: current.manager.age,
+      managerNationality: current.manager.nationalityCode,
+      startingClubId: startClubId,
+      autosaveAfterMatchday: current.settings.autosaveAfterMatchday,
+    });
+    const resetWorld: GameState = {
+      ...fresh,
+      saveId: current.saveId,
+      saveName: current.saveName,
+      createdAt: current.createdAt,
+    };
+    gameStateRef.current = resetWorld;
+    setGameState(resetWorld);
+    setUndoStack([]);
+    setActiveTab('dashboard');
+    await persist(resetWorld, true);
+    showToast('Karriere auf Saisonstart zurückgesetzt.', 'success');
+  }, [persist, showToast]);
+
   const importSaveFromJsonString = useCallback(
     async (rawJson: string) => {
       try {
@@ -210,26 +287,102 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       showToast('Kein offenes Ligaspiel für diesen Spieltag gefunden.', 'info');
       return;
     }
-    const session = createLiveMatchSession(gameState, fixture, league.name);
+    const session: LiveMatchSession = {
+      ...createLiveMatchSession(gameState, fixture, league.name),
+      introConfirmed: false,
+    };
     setGameState((prev) => (prev ? { ...prev, activeLiveMatch: session } : prev));
     setActiveTab('liveticker');
   }, [gameState, showToast]);
 
   const finishMatchdayAndAdvance = useCallback(
     async (completedSession?: LiveMatchSession) => {
-      if (!gameState) return;
-      const next = advanceMatchdayOrchestrator(gameState, completedSession);
-      setGameState(next);
-      setUndoStack([]); // Matchday progression commits the timeline
-      if (next.settings.autosaveAfterMatchday) {
-        await persist(next, true);
-        showToast(`Spieltag ${gameState.currentMatchday} abgeschlossen & automatisch gespeichert.`, 'success');
-      } else {
-        showToast(`Spieltag ${gameState.currentMatchday} abgeschlossen.`, 'success');
+      if (isAdvancingRef.current) return;
+      const current = gameStateRef.current;
+      if (!current) return;
+      isAdvancingRef.current = true;
+
+      const prevMatchday = current.currentMatchday;
+      try {
+        const rawSession = completedSession ?? current.activeLiveMatch ?? undefined;
+        const guard = validateAndRepairMatchdayState(current, rawSession);
+        if (!guard.canAdvance) {
+          const stopped: GameState = {
+            ...guard.state,
+            activeLiveMatch: null,
+          };
+          gameStateRef.current = stopped;
+          setGameState(stopped);
+          if (guard.seasonCompletedForUserLeague) {
+            setActiveTab('kalender');
+          }
+          showToast(
+            guard.blockReason ?? 'Spieltag kann aktuell nicht abgeschlossen werden.',
+            'info'
+          );
+          return;
+        }
+        const safeCurrent = guard.state;
+        const finalSession = guard.repairedSession;
+
+        let next: GameState;
+        try {
+          next = advanceMatchdayOrchestrator(safeCurrent, finalSession);
+        } catch (err) {
+          console.error('[finishMatchdayAndAdvance] Orchestrator-Fehler – nutze Fallback:', err);
+          const nextMd = safeCurrent.currentMatchday + 1;
+          const updatedLeagues = { ...safeCurrent.leagues };
+          for (const lid of Object.keys(updatedLeagues)) {
+            const lg = updatedLeagues[lid];
+            const fixtures = lg.fixtures.map((f) => {
+              if (f.matchday !== safeCurrent.currentMatchday || f.played) return f;
+              if (finalSession && finalSession.fixtureId === f.id) {
+                return { ...f, played: true, homeScore: finalSession.homeScore, awayScore: finalSession.awayScore };
+              }
+              return { ...f, played: true, homeScore: 1, awayScore: 1 };
+            });
+            updatedLeagues[lid] = {
+              ...lg,
+              fixtures,
+              table: recalculateLeagueTable(lg.clubIds, fixtures, lg.pointsDeductions),
+            };
+          }
+          const userClubId = safeCurrent.manager.currentClubId;
+          const nextDate =
+            (userClubId &&
+              updatedLeagues[safeCurrent.clubs[userClubId]?.leagueId]?.fixtures.find((f) => f.matchday === nextMd)?.date) ||
+            safeCurrent.currentDate;
+          next = recordEngineError(
+            {
+              ...safeCurrent,
+              leagues: updatedLeagues,
+              currentMatchday: nextMd,
+              currentDate: nextDate,
+              activeLiveMatch: null,
+              updatedAt: new Date().toISOString(),
+            },
+            'Spieltags-Abschluss',
+            err
+          );
+        }
+
+        // Immediately advance UI state before async storage write so slow/quota I/O never freezes transitions
+        gameStateRef.current = next;
+        setGameState(next);
+        setUndoStack([]);
+        setActiveTab('dashboard');
+
+        if (next.settings.autosaveAfterMatchday) {
+          void persist(next, true);
+          showToast(`Spieltag ${prevMatchday} abgeschlossen & gespeichert.`, 'success');
+        } else {
+          showToast(`Spieltag ${prevMatchday} abgeschlossen.`, 'success');
+        }
+      } finally {
+        isAdvancingRef.current = false;
       }
-      setActiveTab('dashboard');
     },
-    [gameState, persist, showToast]
+    [persist, showToast]
   );
 
   return (
@@ -245,12 +398,15 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isSaving,
         lastSavedAt,
         canUndo: undoStack.length > 0,
+        undoStepsCount: undoStack.length,
         undo,
         createNewSave,
+        resetCurrentCareer,
         loadSave,
         deleteSave,
         saveNow,
         exportCurrentSave,
+        exportSeasonArchiveJson,
         importSaveFromJsonString,
         exitToMenu,
         updateState,

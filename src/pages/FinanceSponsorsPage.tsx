@@ -216,14 +216,22 @@ export const FinanceSponsorsPage: React.FC = () => {
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
             {merch.items.map((item) => {
-              const highPrice = item.price > item.referencePrice * 1.35;
+              const priceRatio = item.price / Math.max(1, item.referencePrice);
+              const priceFeedback =
+                priceRatio <= 0.9
+                  ? { label: 'Preis günstig', cls: 'text-emerald-400' }
+                  : priceRatio <= 1.15
+                    ? { label: 'Preis fair', cls: 'text-zinc-400' }
+                    : priceRatio <= 1.35
+                      ? { label: 'Preis hoch', cls: 'text-amber-300' }
+                      : { label: 'Preis zu hoch', cls: 'text-rose-400' };
               const cd = (item.dropCooldownUntilMatchday ?? 0) > gameState.currentMatchday;
               return (
-                <div key={item.id} className="bg-[#12151a] border border-zinc-800 rounded-xl p-4 space-y-3">
+                <div key={item.id} className="bg-[#12151a] border border-zinc-800 rounded p-4 space-y-3">
                   <div className="flex items-center justify-between">
                     <div className="font-semibold text-zinc-100 flex items-center gap-1.5">
                       <ShoppingBag className="w-3.5 h-3.5 text-zinc-400" /> {item.name}
-                      {item.isDrop && <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-950 border border-amber-800 text-amber-300">DROP</span>}
+                      {item.isDrop && <span className="text-[9px] px-1.5 py-0.5 rounded-sm bg-zinc-900 border border-zinc-700 text-zinc-300">DROP</span>}
                     </div>
                     <button
                       onClick={() => updateState((prev) => toggleMerchItem(prev, item.id), false)}
@@ -236,7 +244,7 @@ export const FinanceSponsorsPage: React.FC = () => {
                   <div>
                     <div className="flex justify-between text-[11px] mb-1">
                       <span className="text-zinc-400">Preis: <strong className="text-zinc-100">{item.price} €</strong> (Ref {item.referencePrice} €)</span>
-                      <span className={highPrice ? 'text-rose-400' : 'text-zinc-500'}>{highPrice ? 'Fan-Kritik!' : 'Fair'}</span>
+                      <span className={priceFeedback.cls}>{priceFeedback.label}</span>
                     </div>
                     <input
                       type="range"
@@ -273,28 +281,38 @@ export const FinanceSponsorsPage: React.FC = () => {
       )}
 
       {subTab === 'fans' && (
-        <section className="bg-[#12151a] border border-zinc-800 rounded-xl p-5 space-y-4 text-xs">
+        <section className="bg-[#12151a] border border-zinc-800 rounded p-5 space-y-4 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-zinc-100 flex items-center gap-1.5">
-              <Users className="w-4 h-4 text-zinc-400" /> Zuschauer, Choreos, Proteste & Ticketpreis
+              <Users className="w-4 h-4 text-zinc-400" /> Zuschauer, Fans, Choreos & Ticketpreis
             </h3>
-            <span className={`px-2 py-0.5 rounded border text-[11px] font-semibold ${att.moodMode === 'CHOREO' ? 'bg-emerald-950 border-emerald-700 text-emerald-300' : att.moodMode === 'PROTEST' ? 'bg-rose-950 border-rose-700 text-rose-300' : 'bg-zinc-900 border-zinc-700 text-zinc-300'}`}>
+            <span className="px-2 py-0.5 rounded-sm border border-zinc-700 bg-zinc-900 text-[11px] font-semibold text-zinc-200">
               {att.moodMode}
             </span>
           </div>
           <p className="text-zinc-400">{att.lastHeadline}</p>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <div className="rounded-lg bg-[#0b0d10] border border-zinc-800 p-3.5">
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+            <div className="rounded bg-[#0b0d10] border border-zinc-800 p-3.5">
+              <div className="text-zinc-500">Gesamt-Fans (Fanbasis)</div>
+              <div className="text-lg font-semibold text-zinc-100 mt-0.5">
+                {(att.totalFans ?? 0).toLocaleString('de-DE')}
+              </div>
+              <div className={`text-[10px] mt-0.5 font-mono ${(att.lastFanDelta ?? 0) > 0 ? 'text-emerald-400' : (att.lastFanDelta ?? 0) < 0 ? 'text-rose-400' : 'text-zinc-500'}`}>
+                Letzte Veränderung: {(att.lastFanDelta ?? 0) > 0 ? `+${(att.lastFanDelta ?? 0).toLocaleString('de-DE')}` : (att.lastFanDelta ?? 0).toLocaleString('de-DE')}
+              </div>
+            </div>
+            <div className="rounded bg-[#0b0d10] border border-zinc-800 p-3.5">
               <div className="text-zinc-500">Zuschauerschnitt</div>
               <div className="text-lg font-semibold text-zinc-100 mt-0.5">
                 {att.avgAttendance.toLocaleString('de-DE')} / {club.stadiumCapacity.toLocaleString('de-DE')}
               </div>
+              <div className="text-[10px] text-zinc-500 mt-0.5">Fan-Stimmung: {club.fanApproval}%</div>
             </div>
-            <div className="rounded-lg bg-[#0b0d10] border border-zinc-800 p-3.5">
+            <div className="rounded bg-[#0b0d10] border border-zinc-800 p-3.5">
               <div className="text-zinc-500">Ticket-Einnahmen Saison</div>
               <div className="text-lg font-semibold text-emerald-400 mt-0.5">{formatEuro(att.totalTicketRevenueSeason)}</div>
             </div>
-            <div className="rounded-lg bg-[#0b0d10] border border-zinc-800 p-3.5">
+            <div className="rounded bg-[#0b0d10] border border-zinc-800 p-3.5">
               <div className="flex justify-between text-zinc-400 mb-1">
                 <span>Ø Ticketpreis</span>
                 <strong className="text-zinc-100">{att.ticketPrice} €</strong>
@@ -307,7 +325,9 @@ export const FinanceSponsorsPage: React.FC = () => {
                 onChange={(e) => updateState((prev) => setClubTicketPrice(prev, Number(e.target.value)), false)}
                 className="w-full accent-emerald-500"
               />
-              <div className="text-[10px] text-zinc-500 mt-1">Zu hohe Preise senken Fan-Zufriedenheit und Auslastung.</div>
+              <div className="text-[10px] text-zinc-500 mt-1">
+                {att.ticketPrice > 40 ? 'Preis zu hoch' : att.ticketPrice > 28 ? 'Preis hoch' : att.ticketPrice >= 15 ? 'Preis fair' : 'Preis günstig'}
+              </div>
             </div>
           </div>
         </section>

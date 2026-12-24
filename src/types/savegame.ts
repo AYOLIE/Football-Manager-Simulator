@@ -22,6 +22,7 @@ import type {
   CupRoundSummary,
   DisciplineCase,
   DressingRoomState,
+  EngineErrorLogEntry,
   HallOfFameEntry,
   InboxMessage,
   MatchPkContext,
@@ -31,6 +32,7 @@ import type {
   ReserveTeamState,
   RivalryEntry,
   ScoutingRegionIntel,
+  SeasonArchiveSnapshot,
   SeasonAwardSummary,
   SponsorState,
   TrainingCampState,
@@ -107,6 +109,9 @@ export interface GameState {
   inbox?: InboxMessage[];
   wishlistProfile?: WishlistProfile;
   lastMatchContextForPk?: MatchPkContext | null;
+  recentPressQuestionIds?: string[];
+  seasonArchive?: SeasonArchiveSnapshot[];
+  engineErrorLog?: EngineErrorLogEntry[];
 }
 
 export type NavigationTab =

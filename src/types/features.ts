@@ -47,8 +47,16 @@ export interface YouthProspect {
   talentLabel: 'Solid' | 'Talentiert' | 'Top-Talent' | 'Goldenes Talent';
   developmentTier?: 'Basis' | 'Förderkader' | 'Elite-Förderung';
   prognosis?: string;
+  strengthTag?: string;
+  weaknessTag?: string;
   form: number;
 }
+
+export type YouthTrainingFocus =
+  | 'Technik & Ballbesitz'
+  | 'Athletik & Tempo'
+  | 'Taktik & Defensive'
+  | 'Torabschluss';
 
 export interface YouthAcademyState {
   u17Rank: number;
@@ -57,6 +65,13 @@ export interface YouthAcademyState {
   isGoldenGeneration: boolean;
   goldenGenSeason?: string;
   scoutingFocus: 'Ausgewogen' | 'Defensiv' | 'Mittelfeld' | 'Offensiv';
+  trainingFocus?: YouthTrainingFocus;
+  cohortProfile?: {
+    season: string;
+    strengths: string[];
+    weaknesses: string[];
+    summary: string;
+  };
   academyLevel?: number; // 1..5 Förderintensität
   weeklyFunding?: number;
   prospects: YouthProspect[];
@@ -214,14 +229,97 @@ export interface ProactiveCareerOffer {
   expiresMatchday: number;
 }
 
+export interface CupRoundResultItem {
+  id: string;
+  homeName: string;
+  awayName: string;
+  scoreLabel: string;
+  involvesUser: boolean;
+  userAdvanced?: boolean;
+  isUpset?: boolean;
+}
+
 export interface CupRoundSummary {
   id: string;
   tournamentId: string;
   tournamentName: string;
   roundName: string;
   date: string;
+  matchday?: number;
+  isNationalTeam?: boolean;
+  winnerName?: string;
   headlines: string[];
   userMatchLine?: string;
+  results?: CupRoundResultItem[];
+  dismissed?: boolean;
+}
+
+export interface EngineErrorLogEntry {
+  id: string;
+  timestamp: string;
+  matchday: number;
+  module: string;
+  message: string;
+  recovered: boolean;
+}
+
+export interface ArchivedLeagueTableRow {
+  rank: number;
+  clubId: string;
+  clubName: string;
+  played: number;
+  won: number;
+  drawn: number;
+  lost: number;
+  goalsFor: number;
+  goalsAgainst: number;
+  goalDifference: number;
+  points: number;
+}
+
+export interface ArchivedTopScorerRow {
+  rank: number;
+  playerId: string;
+  playerName: string;
+  clubId: string | null;
+  clubName: string;
+  goals: number;
+  assists: number;
+  appearances: number;
+}
+
+export interface ArchivedLeagueSnapshot {
+  leagueId: string;
+  leagueName: string;
+  countryCode: string;
+  tier: number;
+  championClubId: string | null;
+  championClubName: string | null;
+  finalTable: ArchivedLeagueTableRow[];
+  topScorers: ArchivedTopScorerRow[];
+}
+
+export interface ArchivedCupWinnerSnapshot {
+  tournamentId: string;
+  tournamentName: string;
+  isNationalTeam: boolean;
+  winnerId: string | null;
+  winnerName: string | null;
+  finalScoreLabel?: string;
+}
+
+export interface SeasonArchiveSnapshot {
+  id: string;
+  season: string;
+  seasonStartYear: number;
+  archivedAtDate: string;
+  userClubId: string | null;
+  userClubName: string | null;
+  userLeagueId: string | null;
+  userRank: number | null;
+  userPoints: number | null;
+  leagues: Record<string, ArchivedLeagueSnapshot>;
+  cupWinners: ArchivedCupWinnerSnapshot[];
 }
 
 export interface SeasonAwardSummary {
@@ -296,6 +394,8 @@ export interface AttendanceFanState {
   totalTicketRevenueSeason: number;
   moodMode: 'CHOREO' | 'POSITIV' | 'NEUTRAL' | 'UNRUHE' | 'PROTEST';
   lastHeadline: string;
+  totalFans?: number;
+  lastFanDelta?: number;
 }
 
 export interface DisciplineCase {
@@ -316,11 +416,20 @@ export type ScoutingRegion =
   | 'Afrika'
   | 'Asien & Welt';
 
+export type TalentReportFocus = 'HOHES_POTENZIAL' | 'NATURTALENTE' | 'SPAETSTARTER';
+
 export interface ScoutingRegionIntel {
   region: ScoutingRegion;
   knowledgeLevel: number; // 0..100
   assignedScoutId: string | null;
   weeklyBudget: number;
+  reportFocus?: TalentReportFocus;
+  lastReports?: Array<{
+    playerId: string;
+    archetype: 'Naturtalent' | 'Spätstarter' | 'Hohes Potenzial' | 'Standard';
+    estimatedOverallLabel: string;
+    summary: string;
+  }>;
 }
 
 export interface AllTimeClubRow {
@@ -356,6 +465,8 @@ export interface InboxMessage {
   resolved: boolean;
   relatedPlayerId?: string;
   agentOfferType?: 'FREE_AGENT' | 'UNHAPPY_STAR' | 'LOAN';
+  agentAgenda?: 'PROVISION_MAXIMIEREN' | 'SPIELZEIT_GARANTIE' | 'SCHAUFENSTER_KLAUSEL' | 'LETZTER_GROSSVERTRAG';
+  agentAgendaLabel?: string;
   options?: InboxReplyOption[];
 }
 

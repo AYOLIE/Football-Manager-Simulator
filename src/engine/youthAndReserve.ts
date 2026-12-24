@@ -7,6 +7,7 @@ import type {
   ReserveTeamState,
   YouthAcademyState,
   YouthProspect,
+  YouthTrainingFocus,
 } from '../types';
 import { autoPickLineup } from './tactics';
 
@@ -53,6 +54,30 @@ export function createInitialReserveTeam(club: Club): ReserveTeamState {
     goalsAgainst: 0,
     lastResult: undefined,
     focus: 'Spielpraxis',
+  };
+}
+
+const PROSPECT_STRENGTHS = ['Balltechnik', 'Spielintelligenz', 'Tempo', 'Zweikampf', 'Laufstärke', 'Abschlussinstinkt'] as const;
+const PROSPECT_WEAKNESSES = ['Physis', 'Konstanz', 'Stellungsspiel', 'Kopfball', 'Defensivverhalten', 'Entscheidungsfindung'] as const;
+
+export function generateCohortProfile(
+  club: Club,
+  seasonStartYear: number,
+  jugendSkill: number,
+  isGoldenGeneration: boolean
+): NonNullable<YouthAcademyState['cohortProfile']> {
+  const s = { v: hash(`cohort-${club.id}-${seasonStartYear}-${jugendSkill}`) };
+  const season = `${seasonStartYear}/${String((seasonStartYear + 1) % 100).padStart(2, '0')}`;
+  const s1 = PROSPECT_STRENGTHS[Math.floor(nextRand(s) * PROSPECT_STRENGTHS.length)];
+  const s2 = PROSPECT_STRENGTHS[(Math.floor(nextRand(s) * (PROSPECT_STRENGTHS.length - 1)) + PROSPECT_STRENGTHS.indexOf(s1) + 1) % PROSPECT_STRENGTHS.length];
+  const w1 = PROSPECT_WEAKNESSES[Math.floor(nextRand(s) * PROSPECT_WEAKNESSES.length)];
+  return {
+    season,
+    strengths: isGoldenGeneration ? [s1, s2, 'Hohe Mentalität'] : [s1, s2],
+    weaknesses: [w1],
+    summary: isGoldenGeneration
+      ? `Ausnahmejahrgang mit herausragender Basis in ${s1} & ${s2} (Entwicklungsfeld: ${w1}).`
+      : `Jahrgangsprofil: Stark in ${s1} & ${s2}, gezielte Arbeit nötig bei ${w1}.`,
   };
 }
 
@@ -124,6 +149,8 @@ export function generateYouthProspectsForSeason(
       talentLabel,
       developmentTier: talentLabel === 'Goldenes Talent' ? 'Elite-Förderung' : talentLabel === 'Top-Talent' ? 'Förderkader' : 'Basis',
       prognosis,
+      strengthTag: PROSPECT_STRENGTHS[Math.floor(nextRand(s) * PROSPECT_STRENGTHS.length)],
+      weaknessTag: PROSPECT_WEAKNESSES[Math.floor(nextRand(s) * PROSPECT_WEAKNESSES.length)],
       form: 62 + Math.floor(nextRand(s) * 20),
     });
   }
@@ -146,6 +173,8 @@ export function createInitialYouthAcademy(
     isGoldenGeneration,
     goldenGenSeason: isGoldenGeneration ? seasonLabel : undefined,
     scoutingFocus: 'Ausgewogen',
+    trainingFocus: 'Technik & Ballbesitz',
+    cohortProfile: generateCohortProfile(club, seasonStartYear, jugendSkill, isGoldenGeneration),
     academyLevel: club.tier === 1 ? 4 : club.tier === 2 ? 3 : club.tier === 3 ? 2 : 1,
     weeklyFunding: club.tier === 1 ? 45000 : club.tier === 2 ? 18000 : club.tier === 3 ? 8000 : 3000,
     prospects: generateYouthProspectsForSeason(
@@ -308,12 +337,12 @@ export function promoteYouthProspect(
     positions: getSecondaryPos(prospect.position),
     attributes: {
       overall: ovr,
-      pace: Math.min(92, ovr + (prospect.position === 'TW' ? -18 : 3)),
-      shooting: Math.max(25, ovr + (prospect.position === 'ST' ? 4 : -10)),
-      passing: Math.max(30, ovr + (prospect.position === 'ZM' || prospect.position === 'ZOM' ? 3 : -2)),
-      dribbling: Math.max(30, ovr + (prospect.position === 'TW' ? -16 : 2)),
-      defending: Math.max(25, ovr + (prospect.position === 'IV' || prospect.position === 'TW' ? 3 : -14)),
-      physical: Math.max(35, ovr - 2),
+      pace: Math.min(92, ovr + (prospect.position === 'TW' ? -18 : 3) + (state.youthAcademy.trainingFocus === 'Athletik & Tempo' ? 2 : 0)),
+      shooting: Math.max(25, ovr + (prospect.position === 'ST' ? 4 : -10) + (state.youthAcademy.trainingFocus === 'Torabschluss' ? 3 : 0)),
+      passing: Math.max(30, ovr + (prospect.position === 'ZM' || prospect.position === 'ZOM' ? 3 : -2) + (state.youthAcademy.trainingFocus === 'Technik & Ballbesitz' ? 2 : 0)),
+      dribbling: Math.max(30, ovr + (prospect.position === 'TW' ? -16 : 2) + (state.youthAcademy.trainingFocus === 'Technik & Ballbesitz' ? 2 : 0)),
+      defending: Math.max(25, ovr + (prospect.position === 'IV' || prospect.position === 'TW' ? 3 : -14) + (state.youthAcademy.trainingFocus === 'Taktik & Defensive' ? 3 : 0)),
+      physical: Math.max(35, ovr - 2 + (state.youthAcademy.trainingFocus === 'Athletik & Tempo' ? 2 : 0)),
     },
     potential: prospect.potential,
     isWonderkid: prospect.talentLabel === 'Goldenes Talent',
@@ -392,6 +421,10 @@ export function promoteYouthProspect(
 
 export function setYouthScoutingFocus(state: GameState, focus: YouthAcademyState['scoutingFocus']): GameState {
   return { ...state, youthAcademy: { ...state.youthAcademy, scoutingFocus: focus } };
+}
+
+export function setYouthTrainingFocus(state: GameState, trainingFocus: YouthTrainingFocus): GameState {
+  return { ...state, youthAcademy: { ...state.youthAcademy, trainingFocus } };
 }
 
 export function releaseYouthProspect(state: GameState, prospectId: string): GameState {

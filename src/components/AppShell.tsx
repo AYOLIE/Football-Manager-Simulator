@@ -29,8 +29,10 @@ import {
 } from 'lucide-react';
 import type { NavigationTab } from '../types';
 import { useGame } from '../store/gameStore';
-import { acceptGermanJobOffer, isDeadlineDayMatchday } from '../engine';
+import { openImportFile } from '../store/storage';
+import { acceptGermanJobOffer, computeInitialFanBase, isDeadlineDayMatchday } from '../engine';
 import { AppLogo, ClubBadge, ImportDataModal, formatEuro } from './Shared';
+import { PressConferenceOverlay } from './PressConferenceOverlay';
 
 const NAV_ITEMS: {
   id: NavigationTab;
@@ -60,9 +62,13 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     activeTab,
     setActiveTab,
     canUndo,
+    undoStepsCount,
     undo,
     saveNow,
     exportCurrentSave,
+    exportSeasonArchiveJson,
+    importSaveFromJsonString,
+    resetCurrentCareer,
     exitToMenu,
     toggleAutosave,
     startMatchdayLive,
@@ -75,6 +81,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const [aboutOpen, setAboutOpen] = useState(false);
   const [saveMenuOpen, setSaveMenuOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [showErrorLog, setShowErrorLog] = useState(false);
 
   if (!gameState) return null;
 
@@ -97,6 +105,14 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const hasTransferBan =
     (gameState.finances?.transferBanUntilMatchday ?? 0) >= gameState.currentMatchday;
   const unreadCount = (gameState.inbox ?? []).filter((m) => !m.read).length;
+  const totalFans = club ? (gameState.attendance?.totalFans ?? computeInitialFanBase(club)) : 0;
+  const lastFanDelta = gameState.attendance?.lastFanDelta ?? 0;
+  const avgAttendance = gameState.attendance?.avgAttendance ?? 0;
+  const showFullPressScreen = Boolean(
+    gameState.activePressConference &&
+      !gameState.activePressConference.answered &&
+      !gameState.activePressConference.optInPending
+  );
 
   return (
     <div className="h-screen flex bg-[#0b0d10] text-zinc-100 overflow-hidden">
@@ -122,7 +138,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               <button
                 key={item.id}
                 onClick={() => setActiveTab(item.id)}
-                className={`w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-[13px] font-medium transition ${
+                className={`w-full flex items-center gap-2.5 px-3 py-1.5 rounded text-[13px] font-medium transition ${
                   active
                     ? 'bg-zinc-800/90 text-zinc-100 border border-zinc-700/80'
                     : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100 border border-transparent'
@@ -131,17 +147,17 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-zinc-100' : 'text-zinc-500'}`} />
                 <span className="truncate">{item.label}</span>
                 {item.id === 'postfach' && unreadCount > 0 && (
-                  <span className="ml-auto px-1.5 py-0.5 text-[10px] font-semibold rounded bg-emerald-950 text-emerald-300 border border-emerald-800/70">
+                  <span className="ml-auto px-1.5 py-0.5 text-[10px] font-mono font-semibold rounded-sm bg-zinc-900 text-emerald-400 border border-zinc-700">
                     {unreadCount}
                   </span>
                 )}
                 {item.id === 'trophaeen' && (gameState.trophies?.length ?? 0) > 0 && (
-                  <span className="ml-auto px-1.5 py-0.5 text-[10px] font-semibold rounded bg-amber-950 text-amber-300 border border-amber-800/70">
+                  <span className="ml-auto px-1.5 py-0.5 text-[10px] font-mono font-semibold rounded-sm bg-zinc-900 text-amber-300 border border-zinc-700">
                     {gameState.trophies.length}
                   </span>
                 )}
                 {item.id === 'transfers' && isDeadlineDay && (
-                  <span className="ml-auto px-1.5 py-0.5 text-[9px] font-semibold rounded bg-rose-950 text-rose-300 border border-rose-800/70">
+                  <span className="ml-auto px-1.5 py-0.5 text-[9px] font-mono font-semibold rounded-sm bg-zinc-900 text-rose-300 border border-rose-900">
                     DD
                   </span>
                 )}
@@ -175,13 +191,13 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
           <button
             onClick={() => setSaveMenuOpen(true)}
-            className="w-full py-1.5 px-2.5 rounded-lg border border-zinc-800 bg-[#0b0d10] hover:bg-zinc-800 text-zinc-300 text-xs font-medium flex items-center justify-center gap-1.5"
+            className="w-full py-1.5 px-2.5 rounded border border-zinc-800 bg-[#0b0d10] hover:bg-zinc-800 text-zinc-300 text-xs font-medium flex items-center justify-center gap-1.5"
           >
             <Save className="w-3.5 h-3.5" /> Save & Daten
           </button>
 
           <div className="flex items-center justify-between text-[11px] text-zinc-500 pt-0.5">
-            <span>{lastSavedAt ? `Gespeichert ${lastSavedAt}` : 'v0.4.0'}</span>
+            <span>{lastSavedAt ? `Gespeichert ${lastSavedAt}` : 'v0.4.1'}</span>
             <button
               onClick={() => setAboutOpen(true)}
               className="hover:text-zinc-300 inline-flex items-center gap-1"
@@ -194,12 +210,15 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="h-14 shrink-0 bg-[#12151a] border-b border-zinc-800/90 px-5 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-4 text-xs min-w-0">
+        <header className="h-14 shrink-0 bg-[#12151a] border-b border-zinc-800 px-4 flex items-center justify-between gap-3">
+          {/* Kompakter Top-Bar-Fan-Ticker (schlicht, ohne Pill-/Glow-Effekte) */}
+          <div className="flex items-center gap-3 text-xs min-w-0">
             <div className="shrink-0">
-              <div className="text-[11px] text-zinc-500">Saison {seasonLabel}</div>
-              <div className="font-semibold text-zinc-100">
-                Spieltag {gameState.currentMatchday} • {gameState.currentDate}
+              <div className="text-[10px] uppercase tracking-wider text-zinc-500 leading-none">
+                Datum • Saison {seasonLabel}
+              </div>
+              <div className="font-mono font-semibold text-zinc-100 mt-1 leading-none">
+                {gameState.currentDate} <span className="text-zinc-500 mx-1">/</span> ST {gameState.currentMatchday}
               </div>
             </div>
 
@@ -207,26 +226,47 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               <>
                 <div className="h-6 w-px bg-zinc-800 shrink-0" />
                 <div className="shrink-0">
-                  <div className="text-[11px] text-zinc-500">Transferbudget</div>
+                  <div className="text-[10px] uppercase tracking-wider text-zinc-500 leading-none">
+                    Budget
+                  </div>
                   <div
-                    className={`font-semibold ${
+                    className={`font-mono font-semibold mt-1 leading-none ${
                       club.transferBudget < 0 ? 'text-rose-400' : 'text-zinc-100'
                     }`}
                   >
                     {formatEuro(club.transferBudget)}
                   </div>
                 </div>
+
+                <div className="h-6 w-px bg-zinc-800 shrink-0 hidden md:block" />
+                <div className="shrink-0 hidden md:block">
+                  <div className="text-[10px] uppercase tracking-wider text-zinc-500 leading-none">
+                    Fans
+                  </div>
+                  <div className="font-mono font-semibold text-zinc-100 mt-1 leading-none flex items-center gap-1.5">
+                    <span>{totalFans.toLocaleString('de-DE')}</span>
+                    {lastFanDelta !== 0 && (
+                      <span className={`text-[10px] font-mono ${lastFanDelta > 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        {lastFanDelta > 0 ? `+${lastFanDelta.toLocaleString('de-DE')}` : lastFanDelta.toLocaleString('de-DE')}
+                      </span>
+                    )}
+                    <span className="hidden xl:inline text-[10px] font-normal text-zinc-500">
+                      • Ø {avgAttendance.toLocaleString('de-DE')}
+                    </span>
+                  </div>
+                </div>
+
                 <div className="h-6 w-px bg-zinc-800 shrink-0 hidden sm:block" />
-                <div className="w-28 shrink-0 hidden sm:block">
-                  <div className="flex justify-between text-[11px] mb-1">
+                <div className="w-24 shrink-0 hidden sm:block">
+                  <div className="flex justify-between text-[10px] uppercase tracking-wider leading-none mb-1.5">
                     <span className="text-zinc-500">Vorstand</span>
-                    <span className="font-semibold text-zinc-200">
+                    <span className="font-mono font-semibold text-zinc-200">
                       {gameState.board.confidence}%
                     </span>
                   </div>
-                  <div className="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden">
+                  <div className="w-full h-1 bg-zinc-800 overflow-hidden">
                     <div
-                      className={`h-full ${boardColor} transition-all`}
+                      className={`h-full ${boardColor}`}
                       style={{ width: `${gameState.board.confidence}%` }}
                     />
                   </div>
@@ -235,17 +275,16 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             )}
 
             {hasTransferBan && (
-              <span className="px-2 py-0.5 rounded bg-rose-950 border border-rose-800 text-rose-200 text-[11px] font-medium shrink-0">
+              <span className="px-2 py-1 rounded-sm bg-[#0b0d10] border border-rose-900 text-rose-300 text-[10px] font-mono shrink-0">
                 Transfersperre bis ST {gameState.finances.transferBanUntilMatchday}
               </span>
             )}
 
             {gameState.board.activeUltimatum && (
-              <div className="px-2.5 py-1 rounded-lg bg-rose-950 border border-rose-800 text-rose-200 flex items-center gap-1.5 font-medium shrink-0">
-                <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />
-                Ultimatum: {gameState.board.activeUltimatum.pointsCollected}/
-                {gameState.board.activeUltimatum.requiredPoints} Pkt (
-                {gameState.board.activeUltimatum.matchesRemaining} Sp.)
+              <div className="px-2 py-1 rounded-sm bg-[#0b0d10] border border-rose-900 text-rose-300 flex items-center gap-1.5 text-[10px] font-mono shrink-0">
+                <AlertTriangle className="w-3 h-3 text-rose-400" />
+                Ultimatum {gameState.board.activeUltimatum.pointsCollected}/
+                {gameState.board.activeUltimatum.requiredPoints} ({gameState.board.activeUltimatum.matchesRemaining} Sp.)
               </div>
             )}
           </div>
@@ -254,7 +293,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             <button
               onClick={startMatchdayLive}
               disabled={!club}
-              className="px-4 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 disabled:opacity-40 text-white text-xs font-semibold flex items-center gap-1.5"
+              className="px-3.5 py-1.5 rounded border border-emerald-600/60 bg-emerald-700 hover:bg-emerald-600 disabled:opacity-40 text-white text-xs font-semibold flex items-center gap-1.5"
             >
               <Play className="w-3.5 h-3.5 fill-current" />
               {isLiveOpen ? 'Live-Spiel öffnen' : 'Zum Spieltag'}
@@ -320,103 +359,198 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 })}
               </div>
             </div>
+          ) : showFullPressScreen ? (
+            <PressConferenceOverlay />
           ) : (
             children
           )}
         </main>
       </div>
 
-      {/* Save & Daten Modal (ruhiges Save-/Daten-Menü) */}
+      {/* Save & Daten Modal (gebündeltes, nüchternes Save-/Daten-Menü) */}
       {saveMenuOpen && (
-        <div className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4">
-          <div className="bg-[#12151a] border border-zinc-800 rounded-xl max-w-md w-full p-5 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between">
+        <div className="fixed inset-0 bg-black/75 z-50 flex items-center justify-center p-4">
+          <div className="bg-[#12151a] border border-zinc-700 rounded max-w-md w-full p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
               <div>
-                <h3 className="text-sm font-semibold text-zinc-100">Savegame & Daten-Verwaltung</h3>
+                <h3 className="text-sm font-semibold text-zinc-100">Savegame & Daten-Menü</h3>
                 <p className="text-[11px] text-zinc-500">
-                  {gameState.saveName} • Saison {seasonLabel}
+                  {gameState.saveName} • Saison {seasonLabel} • ST {gameState.currentMatchday}
                 </p>
               </div>
               <button
-                onClick={() => setSaveMenuOpen(false)}
-                className="p-1.5 rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                onClick={() => {
+                  setSaveMenuOpen(false);
+                  setConfirmReset(false);
+                  setShowErrorLog(false);
+                }}
+                className="p-1.5 rounded text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="space-y-2 text-xs">
-              <button
-                onClick={() => {
-                  void saveNow();
-                  setSaveMenuOpen(false);
-                }}
-                disabled={isSaving}
-                className="w-full py-2 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-medium flex items-center gap-2"
-              >
-                <Save className="w-4 h-4" /> Spielstand lokal speichern
-              </button>
-
-              <button
-                onClick={() => {
-                  undo();
-                  setSaveMenuOpen(false);
-                }}
-                disabled={!canUndo}
-                className="w-full py-2 px-3 rounded-lg border border-zinc-700 bg-[#0b0d10] hover:bg-zinc-800 disabled:opacity-40 text-zinc-200 font-medium flex items-center gap-2"
-              >
-                <Undo2 className="w-4 h-4" /> Letzte Planungs-Aktion rückgängig (Undo)
-              </button>
-
-              <button
-                onClick={() => {
-                  void exportCurrentSave();
-                }}
-                className="w-full py-2 px-3 rounded-lg border border-zinc-700 bg-[#0b0d10] hover:bg-zinc-800 text-zinc-200 font-medium flex items-center gap-2"
-              >
-                <Download className="w-4 h-4" /> Savegame als JSON exportieren
-              </button>
-
-              <button
-                onClick={() => {
-                  setSaveMenuOpen(false);
-                  setImportOpen(true);
-                }}
-                className="w-full py-2 px-3 rounded-lg border border-zinc-700 bg-[#0b0d10] hover:bg-zinc-800 text-zinc-200 font-medium flex items-center gap-2"
-              >
-                <Upload className="w-4 h-4" /> Excel / CSV / JSON / Wappen importieren
-              </button>
-
-              <label className="flex items-center justify-between px-3 py-2 rounded-lg border border-zinc-800 bg-[#0b0d10] text-zinc-300 cursor-pointer">
-                <span>Autosave nach jedem Spieltag</span>
-                <input
-                  type="checkbox"
-                  checked={gameState.settings.autosaveAfterMatchday}
-                  onChange={toggleAutosave}
-                  className="rounded border-zinc-700 bg-zinc-900"
-                />
-              </label>
-
-              <div className="pt-2 border-t border-zinc-800 flex gap-2">
+            <div className="space-y-3 text-xs">
+              {/* Sektion 1: Spielstand & Undo */}
+              <div className="space-y-1.5">
+                <div className="text-[10px] uppercase tracking-wide text-zinc-500 font-semibold">
+                  Spielstand & Undo
+                </div>
                 <button
                   onClick={() => {
+                    void saveNow();
                     setSaveMenuOpen(false);
-                    exitToMenu();
                   }}
-                  className="flex-1 py-2 px-3 rounded-lg border border-zinc-800 bg-[#0b0d10] hover:bg-zinc-800 text-zinc-300 flex items-center justify-center gap-1.5"
+                  disabled={isSaving}
+                  className="w-full py-2 px-3 rounded bg-emerald-700 hover:bg-emerald-600 disabled:opacity-40 text-white font-medium flex items-center gap-2"
                 >
-                  <Home className="w-3.5 h-3.5" /> Hauptmenü
+                  <Save className="w-4 h-4" /> Spielstand lokal speichern
+                </button>
+                <button
+                  onClick={() => {
+                    undo();
+                    setSaveMenuOpen(false);
+                  }}
+                  disabled={!canUndo}
+                  className="w-full py-2 px-3 rounded border border-zinc-700 bg-[#0b0d10] hover:bg-zinc-800 disabled:opacity-40 text-zinc-200 font-medium flex items-center justify-between"
+                >
+                  <span className="flex items-center gap-2">
+                    <Undo2 className="w-4 h-4" /> Letzte Aktion rückgängig (Undo)
+                  </span>
+                  <span className="font-mono text-[10px] text-zinc-500">{undoStepsCount}</span>
+                </button>
+                <label className="flex items-center justify-between px-3 py-2 rounded border border-zinc-800 bg-[#0b0d10] text-zinc-300 cursor-pointer">
+                  <span>Autosave nach jedem Spieltag</span>
+                  <input
+                    type="checkbox"
+                    checked={gameState.settings.autosaveAfterMatchday}
+                    onChange={toggleAutosave}
+                    className="rounded-sm border-zinc-700 bg-zinc-900"
+                  />
+                </label>
+              </div>
+
+              {/* Sektion 2: Import & Export */}
+              <div className="space-y-1.5 pt-2 border-t border-zinc-800">
+                <div className="text-[10px] uppercase tracking-wide text-zinc-500 font-semibold">
+                  Import & Export
+                </div>
+                <button
+                  onClick={() => {
+                    void exportCurrentSave();
+                  }}
+                  className="w-full py-2 px-3 rounded border border-zinc-700 bg-[#0b0d10] hover:bg-zinc-800 text-zinc-200 font-medium flex items-center gap-2"
+                >
+                  <Download className="w-4 h-4" /> Savegame exportieren (.save.json)
+                </button>
+                <button
+                  onClick={async () => {
+                    const file = await openImportFile();
+                    if (!file) return;
+                    if (!file.fileName.toLowerCase().endsWith('.json')) {
+                      showToast('Für Savegames bitte eine JSON-Datei wählen.', 'error');
+                      return;
+                    }
+                    setSaveMenuOpen(false);
+                    await importSaveFromJsonString(file.content);
+                  }}
+                  className="w-full py-2 px-3 rounded border border-zinc-700 bg-[#0b0d10] hover:bg-zinc-800 text-zinc-200 font-medium flex items-center gap-2"
+                >
+                  <Upload className="w-4 h-4" /> Savegame importieren (.json laden)
                 </button>
                 <button
                   onClick={() => {
                     setSaveMenuOpen(false);
-                    exitToMenu();
-                    showToast('Wähle im Hauptmenü „Neues Save“ für einen Neustart.', 'info');
+                    setImportOpen(true);
                   }}
-                  className="py-2 px-3 rounded-lg border border-rose-900/70 bg-rose-950/30 hover:bg-rose-950 text-rose-300 flex items-center justify-center gap-1.5"
+                  className="w-full py-2 px-3 rounded border border-zinc-700 bg-[#0b0d10] hover:bg-zinc-800 text-zinc-200 font-medium flex items-center gap-2"
                 >
-                  <RotateCcw className="w-3.5 h-3.5" /> Neustart
+                  <Upload className="w-4 h-4" /> Daten & Wappen importieren (CSV / Excel / JSON)
                 </button>
+                <button
+                  onClick={() => {
+                    void exportSeasonArchiveJson();
+                  }}
+                  className="w-full py-2 px-3 rounded border border-zinc-700 bg-[#0b0d10] hover:bg-zinc-800 text-zinc-200 font-medium flex items-center justify-between"
+                >
+                  <span className="flex items-center gap-2">
+                    <Download className="w-4 h-4" /> Saison-Archiv als JSON-Snapshot
+                  </span>
+                  <span className="font-mono text-[10px] text-zinc-500">
+                    {gameState.seasonArchive?.length ?? 0}
+                  </span>
+                </button>
+              </div>
+
+              {/* Sektion 3: Reset & Navigation */}
+              <div className="space-y-2 pt-2 border-t border-zinc-800">
+                <div className="text-[10px] uppercase tracking-wide text-zinc-500 font-semibold">
+                  Reset & Navigation
+                </div>
+                {confirmReset ? (
+                  <div className="rounded border border-rose-900 bg-rose-950/35 p-2.5 space-y-2">
+                    <div className="text-[11px] text-rose-200">
+                      Karriere wirklich auf Saisonstart zurücksetzen? Aktueller Fortschritt wird überschrieben.
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        onClick={async () => {
+                          setConfirmReset(false);
+                          setSaveMenuOpen(false);
+                          await resetCurrentCareer();
+                        }}
+                        className="flex-1 py-1.5 rounded bg-rose-800 hover:bg-rose-700 text-white font-semibold"
+                      >
+                        Ja, Reset
+                      </button>
+                      <button
+                        onClick={() => setConfirmReset(false)}
+                        className="flex-1 py-1.5 rounded border border-zinc-700 bg-[#0b0d10] hover:bg-zinc-800 text-zinc-200"
+                      >
+                        Abbrechen
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => {
+                        setSaveMenuOpen(false);
+                        exitToMenu();
+                      }}
+                      className="flex-1 py-2 px-3 rounded border border-zinc-800 bg-[#0b0d10] hover:bg-zinc-800 text-zinc-300 flex items-center justify-center gap-1.5"
+                    >
+                      <Home className="w-3.5 h-3.5" /> Hauptmenü
+                    </button>
+                    <button
+                      onClick={() => setConfirmReset(true)}
+                      className="flex-1 py-2 px-3 rounded border border-rose-900/70 bg-rose-950/30 hover:bg-rose-950 text-rose-300 flex items-center justify-center gap-1.5"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" /> Karriere-Reset
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Engine-Guards & Fehler-Log */}
+              <div className="pt-2 border-t border-zinc-800 text-[11px]">
+                <button
+                  onClick={() => setShowErrorLog((v) => !v)}
+                  className="w-full flex items-center justify-between text-zinc-500 hover:text-zinc-300"
+                >
+                  <span>Engine-Guards: {gameState.engineErrorLog?.length ?? 0} abgefangene Fehler</span>
+                  <span>{(gameState.engineErrorLog?.length ?? 0) > 0 ? (showErrorLog ? '−' : '+') : ''}</span>
+                </button>
+                {showErrorLog && (gameState.engineErrorLog?.length ?? 0) > 0 && (
+                  <div className="mt-2 max-h-28 overflow-y-auto space-y-1 bg-[#0b0d10] border border-zinc-800 rounded p-2">
+                    {(gameState.engineErrorLog ?? []).map((entry) => (
+                      <div key={entry.id} className="text-[10px] text-zinc-400">
+                        <span className="font-mono text-zinc-500">ST {entry.matchday} [{entry.module}]</span>{' '}
+                        {entry.message}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -426,7 +560,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       {/* About Dialog */}
       {aboutOpen && (
         <div className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4">
-          <div className="bg-[#12151a] border border-zinc-800 rounded-xl max-w-md w-full p-5 space-y-4 shadow-2xl">
+          <div className="bg-[#12151a] border border-zinc-700 rounded max-w-md w-full p-5 space-y-4">
             <div className="flex items-start justify-between">
               <div className="flex items-center gap-3">
                 <AppLogo size="lg" />
@@ -434,7 +568,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                   <h3 className="text-base font-semibold text-zinc-100">
                     Football Manager Simulator
                   </h3>
-                  <p className="text-xs text-zinc-500">Version 0.4.0 • Desktop (Windows)</p>
+                  <p className="text-xs text-zinc-500">Version 0.4.1 • Desktop (Windows)</p>
                 </div>
               </div>
               <button

@@ -1,4 +1,16 @@
-import type { GameState, InboxMessage, WishlistProfile } from '../types';
+import type { AgentAgendaType, GameState, InboxMessage, WishlistProfile } from '../types';
+import { applyClubFanDelta } from './financeAndSponsors';
+
+const AGENT_AGENDAS: ReadonlyArray<{ key: AgentAgendaType; label: string }> = [
+  { key: 'PROVISION_MAXIMIEREN', label: 'Agenda: Hohe Beraterprovision' },
+  { key: 'SPIELZEIT_GARANTIE', label: 'Agenda: Stammplatz-Garantie' },
+  { key: 'SCHAUFENSTER_KLAUSEL', label: 'Agenda: Niedrige Ausstiegsklausel' },
+  { key: 'LETZTER_GROSSVERTRAG', label: 'Agenda: Hohes Grundgehalt / Laufzeit' },
+];
+
+function pickAgendaForPlayer(seedNum: number): { key: AgentAgendaType; label: string } {
+  return AGENT_AGENDAS[Math.abs(seedNum) % AGENT_AGENDAS.length];
+}
 
 export function createDefaultWishlistProfile(): WishlistProfile {
   return {
@@ -55,17 +67,20 @@ export function createInitialInbox(state: GameState): InboxMessage[] {
   // Initial agent offer (free agent if available)
   const freeAgent = Object.values(state.players).find((p) => p.clubId === null);
   if (freeAgent) {
+    const agenda = pickAgendaForPlayer(freeAgent.age + freeAgent.attributes.overall);
     messages.push({
       id: `msg-agent-fa-${freeAgent.id}`,
       date: state.currentDate,
       senderType: 'BERATER',
       senderName: 'Berater-Agentur Nord',
       subject: `Ablösefreier Tipp: ${freeAgent.firstName} ${freeAgent.lastName} (${freeAgent.primaryPosition})`,
-      body: `Mein Klient (${freeAgent.age} J., Position ${freeAgent.primaryPosition}) ist aktuell ablösefrei auf dem Markt und offen für Gespräche mit ${club.shortName}.`,
+      body: `Mein Klient (${freeAgent.age} J., Position ${freeAgent.primaryPosition}) ist aktuell ablösefrei auf dem Markt und offen für Gespräche mit ${club.shortName}. (${agenda.label})`,
       read: false,
       resolved: false,
       relatedPlayerId: freeAgent.id,
       agentOfferType: 'FREE_AGENT',
+      agentAgenda: agenda.key,
+      agentAgendaLabel: agenda.label,
     });
   }
 
@@ -177,17 +192,20 @@ export function generateWeeklyInboxMessages(state: GameState): InboxMessage[] {
           : offerType === 'LOAN'
             ? 'Leih-Option'
             : 'Wechselwilliger Spieler';
+      const agenda = pickAgendaForPlayer(md + pick.age + pick.attributes.overall);
       existing.unshift({
         id: `msg-agent-md-${md}-${pick.id}`,
         date: state.currentDate,
         senderType: 'BERATER',
         senderName: 'Spielerberatung',
         subject: `${label}: ${pick.firstName} ${pick.lastName} (${pick.primaryPosition})`,
-        body: `Passend zu Ihrer Wunschliste: ${pick.firstName} ${pick.lastName} (${pick.age} J., ${pick.primaryPosition}) wäre für ${club.shortName} verfügbar.`,
+        body: `Passend zu Ihrer Wunschliste: ${pick.firstName} ${pick.lastName} (${pick.age} J., ${pick.primaryPosition}) wäre für ${club.shortName} verfügbar. (${agenda.label})`,
         read: false,
         resolved: false,
         relatedPlayerId: pick.id,
         agentOfferType: offerType,
+        agentAgenda: agenda.key,
+        agentAgendaLabel: agenda.label,
       });
     }
   }
@@ -215,6 +233,8 @@ export function replyToInboxMessage(state: GameState, messageId: string, optionI
 
   const club = clubId ? clubs[clubId] : null;
 
+  let fanDelta = 0;
+
   if (optionId === 'rest' && msg.relatedPlayerId && players[msg.relatedPlayerId]) {
     const p = players[msg.relatedPlayerId];
     players[msg.relatedPlayerId] = {
@@ -230,13 +250,13 @@ export function replyToInboxMessage(state: GameState, messageId: string, optionI
     confidence = Math.min(100, confidence + 3);
     cohesion = Math.min(100, cohesion + 2);
   } else if (optionId === 'ambitious' && club) {
-    clubs[club.id] = { ...club, fanApproval: Math.min(100, club.fanApproval + 4) };
+    fanDelta = 4;
     confidence = Math.min(100, confidence + 1);
     for (const pid of club.rosterIds) {
       if (players[pid]) players[pid] = { ...players[pid], morale: Math.min(100, players[pid].morale + 3) };
     }
   } else if (optionId === 'youth' && club) {
-    clubs[club.id] = { ...club, fanApproval: Math.min(100, club.fanApproval + 3) };
+    fanDelta = 3;
     confidence = Math.min(100, confidence + 2);
   } else if (optionId === 'praise' && club) {
     cohesion = Math.min(100, cohesion + 3);
@@ -246,14 +266,14 @@ export function replyToInboxMessage(state: GameState, messageId: string, optionI
   } else if (optionId === 'focus') {
     confidence = Math.min(100, confidence + 2);
   } else if (optionId === 'optimistic' && club) {
-    clubs[club.id] = { ...club, fanApproval: Math.min(100, club.fanApproval + 3) };
+    fanDelta = 3;
     for (const pid of club.rosterIds) {
       if (players[pid]) players[pid] = { ...players[pid], morale: Math.min(100, players[pid].morale + 2) };
     }
   } else if (optionId === 'sober' || optionId === 'defense') {
     confidence = Math.min(100, confidence + 3);
   } else if (optionId === 'sharp' && club) {
-    clubs[club.id] = { ...club, fanApproval: Math.min(100, club.fanApproval + 2) };
+    fanDelta = 2;
     confidence = Math.min(100, confidence + 2);
   } else if (optionId === 'thanks') {
     confidence = Math.min(100, confidence + 2);
@@ -268,7 +288,7 @@ export function replyToInboxMessage(state: GameState, messageId: string, optionI
     }
   }
 
-  return {
+  const nextState: GameState = {
     ...state,
     clubs,
     players,
@@ -276,6 +296,7 @@ export function replyToInboxMessage(state: GameState, messageId: string, optionI
     dressingRoom: { ...state.dressingRoom, cohesion },
     inbox: inbox.map((m) => (m.id === messageId ? { ...m, read: true, resolved: true } : m)),
   };
+  return clubId && fanDelta !== 0 ? applyClubFanDelta(nextState, clubId, fanDelta) : nextState;
 }
 
 export function updateWishlistProfile(state: GameState, patch: Partial<WishlistProfile>): GameState {

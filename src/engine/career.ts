@@ -1,4 +1,5 @@
 import type {
+  EngineErrorLogEntry,
   GameState,
   JobOffer,
   LiveMatchSession,
@@ -6,14 +7,19 @@ import type {
 } from '../types';
 import { advanceScoutingProgress } from './scouting';
 import { applyWeeklyTraining } from './training';
-import { recalculateLeagueTable } from './competition';
-import { applyMatchStatsToPlayers, simulateFixtureInstant } from './matchEngine';
-import { advanceScheduledTournamentsForMatchday } from './tournaments';
-import { advanceAiTransferMarket, generateIncomingAiOffers } from './transfers';
+import { recalculateLeagueTable, resolveSeasonPromotionAndRelegation } from './competition';
+import { applyMatchStatsToPlayers, simulateFixtureInstant, stepLiveMatchMinute } from './matchEngine';
+import {
+  advanceScheduledTournamentsForMatchday,
+  buildAllSeasonTournaments,
+  completeAllOpenTournamentsForSeasonEnd,
+} from './tournaments';
+import { advanceAiTransferMarket, advanceContractUltimatums, generateIncomingAiOffers } from './transfers';
 import { autoPickLineup } from './tactics';
 import { advanceWeeklyYouthAndReserve } from './youthAndReserve';
 import { evaluateWeeklyFinancesAndDebt } from './financeAndSponsors';
 import {
+  applySquadPlayingTimeMorale,
   computeDressingRoom,
   maybeGenerateDisciplineCase,
   maybeGenerateMediaEvent,
@@ -23,7 +29,7 @@ import {
   recordMatchForRivalryAndRecords,
   updateAllTimeTableFromFixtures,
 } from './historyCoefficientsAwards';
-import { evaluateHomeMatchAttendance } from './financeAndSponsors';
+import { applyClubFanDelta, evaluateHomeMatchAttendance } from './financeAndSponsors';
 import { answerDynamicPressConference, createDynamicPressConference } from './pressEngine';
 import { generateWeeklyInboxMessages } from './inboxEngine';
 import type { MatchPkContext } from '../types';
@@ -334,6 +340,206 @@ export function nominateNationalSquad(
   };
 }
 
+export interface MatchdayGuardReport {
+  ok: boolean;
+  canAdvance: boolean;
+  seasonCompletedForUserLeague: boolean;
+  blockReason?: string;
+  issues: string[];
+  autoRepaired: string[];
+  repairedSession?: LiveMatchSession;
+  state: GameState;
+}
+
+export function recordEngineError(
+  state: GameState,
+  module: string,
+  err: unknown
+): GameState {
+  try {
+    const message = err instanceof Error ? err.message : String(err);
+    const entry: EngineErrorLogEntry = {
+      id: `eng-err-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+      timestamp: new Date().toISOString(),
+      matchday: state.currentMatchday,
+      module,
+      message,
+      recovered: true,
+    };
+    const nextErrorLog = [entry, ...(state.engineErrorLog ?? [])].slice(0, 50);
+    return {
+      ...state,
+      engineErrorLog: nextErrorLog,
+      logbook: [
+        {
+          id: `log-fallback-${Date.now()}-${module}`,
+          date: state.currentDate,
+          season: formatSeasonLabel(state.seasonStartYear),
+          category: 'KARRIERE',
+          title: `Technischer Fallback (${module})`,
+          description: message,
+          clubId: state.manager.currentClubId ?? undefined,
+        },
+        ...state.logbook,
+      ],
+    };
+  } catch {
+    return state;
+  }
+}
+
+export function validateAndRepairMatchdayState(
+  inputState: GameState,
+  session?: LiveMatchSession
+): MatchdayGuardReport {
+  const issues: string[] = [];
+  const autoRepaired: string[] = [];
+  let state: GameState = {
+    ...inputState,
+    leagues: { ...inputState.leagues },
+    clubs: { ...inputState.clubs },
+  };
+
+  // 1) Matchday & Date guards
+  if (!Number.isFinite(state.currentMatchday) || state.currentMatchday < 1) {
+    issues.push('Ungültiger Spieltag');
+    state.currentMatchday = 1;
+    autoRepaired.push('Spieltag auf 1 korrigiert');
+  }
+
+  const dateValid = typeof state.currentDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(state.currentDate);
+  if (!dateValid) {
+    issues.push('Ungültiges Datum');
+    const userClub = state.manager.currentClubId ? state.clubs[state.manager.currentClubId] : null;
+    const fxDate = userClub
+      ? state.leagues[userClub.leagueId]?.fixtures.find((f) => f.matchday === state.currentMatchday)?.date
+      : undefined;
+    state.currentDate = fxDate ?? `${state.seasonStartYear}-08-22`;
+    autoRepaired.push(`Datum auf ${state.currentDate} korrigiert`);
+  }
+
+  // 2) League table consistency
+  for (const leagueId of Object.keys(state.leagues)) {
+    const lg = state.leagues[leagueId];
+    if (lg.table.length !== lg.clubIds.length) {
+      issues.push(`Tabelle unvollständig in ${lg.name}`);
+      state.leagues[leagueId] = {
+        ...lg,
+        table: recalculateLeagueTable(lg.clubIds, lg.fixtures, lg.pointsDeductions),
+      };
+      autoRepaired.push(`Tabelle ${lg.name} neu berechnet`);
+    }
+  }
+
+  // 3) User club starting XI integrity (11 distinct valid, fit, unsuspended players)
+  const userClubId = state.manager.currentClubId;
+  if (userClubId && state.clubs[userClubId]) {
+    const userClub = state.clubs[userClubId];
+    const reserveIds = new Set(state.reserveTeam?.playerIds ?? []);
+    const lineupValues = Object.values(userClub.tactics.lineup);
+    const seen = new Set<string>();
+    let lineupInvalid = lineupValues.length !== 11;
+    for (const pid of lineupValues) {
+      if (!pid || seen.has(pid)) {
+        lineupInvalid = true;
+        break;
+      }
+      seen.add(pid);
+      const p = state.players[pid];
+      if (!p || !userClub.rosterIds.includes(pid) || reserveIds.has(pid)) {
+        lineupInvalid = true;
+        break;
+      }
+      if (p.injuryDaysRemaining > 0 || p.suspensionMatches > 0) {
+        lineupInvalid = true;
+        break;
+      }
+    }
+    if (lineupInvalid) {
+      issues.push('Startelf unvollständig oder enthält gesperrte/verletzte Spieler');
+      const eligibleClub = {
+        ...userClub,
+        rosterIds: userClub.rosterIds.filter((id) => !reserveIds.has(id)),
+      };
+      state.clubs[userClubId] = {
+        ...userClub,
+        tactics: autoPickLineup(eligibleClub, state.players, userClub.tactics.formation),
+      };
+      autoRepaired.push('Startelf automatisch repariert');
+    }
+  }
+
+  // 4) Validate & finish live match session if provided
+  let repairedSession: LiveMatchSession | undefined;
+  if (session) {
+    const homeExists = Boolean(state.clubs[session.homeClubId]);
+    const awayExists = Boolean(state.clubs[session.awayClubId]);
+    if (!homeExists || !awayExists) {
+      issues.push('Match-Session verweist auf fehlenden Verein');
+      autoRepaired.push('Fehlerhafte Match-Session verworfen');
+    } else {
+      let cur: LiveMatchSession = {
+        ...session,
+        homeScore: Number.isFinite(session.homeScore) && session.homeScore >= 0 ? Math.floor(session.homeScore) : 0,
+        awayScore: Number.isFinite(session.awayScore) && session.awayScore >= 0 ? Math.floor(session.awayScore) : 0,
+        introConfirmed: true,
+      };
+      if (cur.homeScore !== session.homeScore || cur.awayScore !== session.awayScore) {
+        issues.push('Ungültiger Spielstand in Live-Session');
+        autoRepaired.push('Spielstand auf gültige Werte korrigiert');
+      }
+      if (!cur.isFinished) {
+        let guard = 0;
+        while (!cur.isFinished && guard < 140) {
+          cur = stepLiveMatchMinute(state, cur);
+          guard++;
+        }
+        cur = { ...cur, isFinished: true };
+        autoRepaired.push('Unfertiges Live-Spiel deterministisch zu Ende simuliert');
+      }
+      repairedSession = cur;
+    }
+  }
+
+  // 5) Season completion guard (prevent advancing into empty matchdays 35/36/...)
+  const userLeague =
+    userClubId && state.clubs[userClubId] ? state.leagues[state.clubs[userClubId].leagueId] : null;
+  const hasOpenFixturesThisMd = Object.values(state.leagues).some((lg) =>
+    lg.fixtures.some((f) => f.matchday === state.currentMatchday && !f.played)
+  );
+  const seasonCompletedForUserLeague = Boolean(
+    userLeague &&
+      userLeague.fixtures.length > 0 &&
+      userLeague.fixtures.every((f) => f.played) &&
+      !repairedSession &&
+      !hasOpenFixturesThisMd
+  );
+
+  if (seasonCompletedForUserLeague) {
+    return {
+      ok: false,
+      canAdvance: false,
+      seasonCompletedForUserLeague: true,
+      blockReason:
+        'Alle Ligaspiele dieser Saison sind bereits abgeschlossen. Bitte im Kalender den Saisonwechsel durchführen.',
+      issues,
+      autoRepaired,
+      repairedSession: undefined,
+      state,
+    };
+  }
+
+  return {
+    ok: issues.length === 0,
+    canAdvance: true,
+    seasonCompletedForUserLeague: false,
+    issues,
+    autoRepaired,
+    repairedSession,
+    state,
+  };
+}
+
 /**
  * Simuliert den kompletten Spieltag über ALLE deutschen Ligen & Hintergrund-Auslandsligen,
  * verarbeitet optional die abgeschlossene Live-Ticker-Partie des Nutzers,
@@ -343,13 +549,44 @@ export function advanceMatchdayOrchestrator(
   inputState: GameState,
   completedUserSession?: LiveMatchSession
 ): GameState {
+  const guard = validateAndRepairMatchdayState(inputState, completedUserSession);
+  if (!guard.canAdvance) {
+    return {
+      ...guard.state,
+      activeLiveMatch: null,
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
   let state: GameState = {
-    ...inputState,
-    leagues: { ...inputState.leagues },
-    clubs: { ...inputState.clubs },
+    ...guard.state,
+    leagues: { ...guard.state.leagues },
+    clubs: { ...guard.state.clubs },
   };
+  const safeUserSession = guard.repairedSession;
   const matchday = state.currentMatchday;
   const userClubId = state.manager.currentClubId;
+
+  // Merke Spieler, die VOR diesem Spieltag bereits gesperrt waren, damit neue Sperren nicht sofort abgebaut werden
+  const preSuspendedIds = new Set<string>();
+  const clubsPlayingThisMd = new Set<string>();
+  for (const league of Object.values(state.leagues)) {
+    for (const f of league.fixtures) {
+      if (f.matchday !== matchday || f.played) continue;
+      clubsPlayingThisMd.add(f.homeClubId);
+      clubsPlayingThisMd.add(f.awayClubId);
+    }
+  }
+  for (const cid of clubsPlayingThisMd) {
+    const club = state.clubs[cid];
+    if (!club) continue;
+    for (const pid of club.rosterIds) {
+      if ((state.players[pid]?.suspensionMatches ?? 0) > 0) {
+        preSuspendedIds.add(pid);
+      }
+    }
+  }
+
   let userResult: { points: number; goalDiff: number } | undefined;
   let userOpponentId: string | undefined;
   let userMyGoals = 0;
@@ -367,21 +604,21 @@ export function advanceMatchdayOrchestrator(
       const f = fixtures[i];
       if (f.matchday !== matchday || f.played) continue;
 
-      if (completedUserSession && completedUserSession.fixtureId === f.id) {
+      if (safeUserSession && safeUserSession.fixtureId === f.id) {
         fixtures[i] = {
           ...f,
           played: true,
-          homeScore: completedUserSession.homeScore,
-          awayScore: completedUserSession.awayScore,
+          homeScore: safeUserSession.homeScore,
+          awayScore: safeUserSession.awayScore,
         };
         playedThisMdFixtures.push(fixtures[i]);
-        state = applyMatchStatsToPlayers(state, completedUserSession);
+        state = applyMatchStatsToPlayers(state, safeUserSession);
         if (userClubId && (f.homeClubId === userClubId || f.awayClubId === userClubId)) {
           const isHome = f.homeClubId === userClubId;
           userWasHome = isHome;
-          userSessionForPk = completedUserSession;
-          const myGoals = isHome ? completedUserSession.homeScore : completedUserSession.awayScore;
-          const oppGoals = isHome ? completedUserSession.awayScore : completedUserSession.homeScore;
+          userSessionForPk = safeUserSession;
+          const myGoals = isHome ? safeUserSession.homeScore : safeUserSession.awayScore;
+          const oppGoals = isHome ? safeUserSession.awayScore : safeUserSession.homeScore;
           userResult = {
             points: myGoals > oppGoals ? 3 : myGoals === oppGoals ? 1 : 0,
             goalDiff: myGoals - oppGoals,
@@ -428,6 +665,20 @@ export function advanceMatchdayOrchestrator(
     }
   }
 
+  // Bereits vor dem Spieltag gesperrte Spieler sitzen genau 1 Spiel ihrer Sperre ab
+  if (preSuspendedIds.size > 0) {
+    const nextPlayers = { ...state.players };
+    for (const pid of preSuspendedIds) {
+      const p = nextPlayers[pid];
+      if (!p || p.suspensionMatches <= 0) continue;
+      nextPlayers[pid] = {
+        ...p,
+        suspensionMatches: Math.max(0, p.suspensionMatches - 1),
+      };
+    }
+    state.players = nextPlayers;
+  }
+
   // Rivalry, attendance & Ewige Tabelle update
   if (state.allTimeTable) {
     state.allTimeTable = updateAllTimeTableFromFixtures(state.allTimeTable, playedThisMdFixtures, state.clubs);
@@ -436,6 +687,17 @@ export function advanceMatchdayOrchestrator(
     state = recordMatchForRivalryAndRecords(state, userOpponentId, userMyGoals, userOppGoals, false);
     if (userWasHome) {
       state = evaluateHomeMatchAttendance(state, userOpponentId);
+    }
+    if (userResult) {
+      const fanSwing =
+        userResult.points === 3
+          ? userResult.goalDiff >= 3 ? 4 : 2
+          : userResult.points === 1
+            ? 0
+            : userResult.goalDiff <= -3 ? -3 : -2;
+      if (fanSwing !== 0) {
+        state = applyClubFanDelta(state, userClubId, fanSwing);
+      }
     }
   }
 
@@ -462,13 +724,29 @@ export function advanceMatchdayOrchestrator(
       }
     : undefined;
 
+  // Safe execution helper so a non-critical sub-module never blocks matchday progression
+  const runSafe = (label: string, fn: (s: GameState) => GameState) => {
+    try {
+      state = fn(state);
+    } catch (err) {
+      state = recordEngineError(state, label, err);
+    }
+  };
+
   // Training, Youth/U23, Finance & Sponsors, Scouting progression
   if (userClubId) {
-    state = applyWeeklyTraining(state, userClubId);
-    state = advanceWeeklyYouthAndReserve(state);
-    state = evaluateWeeklyFinancesAndDebt(state);
+    runSafe('Training', (s) => applyWeeklyTraining(s, userClubId));
+    runSafe('Nachwuchs', (s) => advanceWeeklyYouthAndReserve(s));
+    runSafe('Finanzen', (s) => evaluateWeeklyFinancesAndDebt(s));
     const userClub = state.clubs[userClubId];
     if (userClub) {
+      if (userSessionForPk) {
+        const playedIds =
+          userSessionForPk.homeClubId === userClubId
+            ? userSessionForPk.activeHomeLineup
+            : userSessionForPk.activeAwayLineup;
+        runSafe('Spielzeit-Moral', (s) => applySquadPlayingTimeMorale(s, userClubId, playedIds));
+      }
       const needsFix = Object.values(userClub.tactics.lineup).some(
         (pid) => !pid || (state.players[pid]?.injuryDaysRemaining ?? 0) > 0 || (state.players[pid]?.suspensionMatches ?? 0) > 0
       );
@@ -482,18 +760,45 @@ export function advanceMatchdayOrchestrator(
           tactics: autoPickLineup(eligibleClub, state.players, userClub.tactics.formation),
         };
       }
-      state.dressingRoom = computeDressingRoom(state.clubs[userClubId], state, state.dressingRoom?.cohesion);
+      runSafe('Kabine', (s) => ({
+        ...s,
+        dressingRoom: computeDressingRoom(s.clubs[userClubId], s, s.dressingRoom?.cohesion),
+      }));
     }
   }
-  state = advanceScoutingProgress(state);
+  runSafe('Scouting', (s) => advanceScoutingProgress(s));
 
   // Advance scheduled cup / European / international tournaments automatically
-  state = advanceScheduledTournamentsForMatchday(state, matchday);
+  runSafe('Turniere', (s) => advanceScheduledTournamentsForMatchday(s, matchday));
 
-  // Dynamic AI transfer market, rumors & Deadline Day
-  state = advanceAiTransferMarket(state);
+  // Dynamic AI transfer market, rumors, contract ultimatums & Deadline Day
+  runSafe('Transfermarkt', (s) => advanceAiTransferMarket(s));
+  runSafe('Vertrags-Ultimaten', (s) => advanceContractUltimatums(s));
   if (userClubId && matchday % 3 === 1) {
-    state = generateIncomingAiOffers(state);
+    runSafe('KI-Angebote', (s) => generateIncomingAiOffers(s));
+  }
+
+  // 34- vs 38-matchday fix: if user's own league is now completely finished, auto-sim remaining background rounds
+  const userLeagueNow = userClubId && state.clubs[userClubId] ? state.leagues[state.clubs[userClubId].leagueId] : null;
+  if (userLeagueNow && userLeagueNow.fixtures.length > 0 && userLeagueNow.fixtures.every((f) => f.played)) {
+    for (const lid of Object.keys(state.leagues)) {
+      const lg = state.leagues[lid];
+      if (!lg.fixtures.some((f) => !f.played)) continue;
+      const updFixtures = [...lg.fixtures];
+      for (let i = 0; i < updFixtures.length; i++) {
+        const f = updFixtures[i];
+        if (f.played) continue;
+        const sim = simulateFixtureInstant(state, f, lg.name);
+        updFixtures[i] = { ...f, played: true, homeScore: sim.homeScore, awayScore: sim.awayScore };
+        state = applyMatchStatsToPlayers(state, sim);
+      }
+      state.leagues[lid] = {
+        ...lg,
+        fixtures: updFixtures,
+        table: recalculateLeagueTable(lg.clubIds, updFixtures, lg.pointsDeductions),
+      };
+    }
+    runSafe('Turnier-Saisonabschluss', (s) => completeAllOpenTournamentsForSeasonEnd(s));
   }
 
   // Advance calendar (align with actual next matchday date to cross Winterpause naturally)
@@ -506,15 +811,75 @@ export function advanceMatchdayOrchestrator(
   state.currentDate = userLeagueDate ?? addDays(state.currentDate, 7);
   state.activeLiveMatch = null;
   state.lastMatchContextForPk = pkContext ?? null;
-  state.activePressConference = createDynamicPressConference(state, 'POST_MATCH', pkContext);
-  state.activeMediaEvent = maybeGenerateMediaEvent(state);
-  state.activeDisciplineCase = maybeGenerateDisciplineCase(state);
-  state.inbox = generateWeeklyInboxMessages(state);
-  state.careerOffers = generateProactiveCareerOffers(state);
+  runSafe('Pressekonferenz', (s) => ({
+    ...s,
+    activePressConference: createDynamicPressConference(s, 'POST_MATCH', pkContext),
+  }));
+  runSafe('Medien', (s) => ({ ...s, activeMediaEvent: maybeGenerateMediaEvent(s) }));
+  runSafe('Disziplin', (s) => ({ ...s, activeDisciplineCase: maybeGenerateDisciplineCase(s) }));
+  runSafe('Postfach', (s) => ({ ...s, inbox: generateWeeklyInboxMessages(s) }));
+  runSafe('Karriereangebote', (s) => ({ ...s, careerOffers: generateProactiveCareerOffers(s) }));
   state.updatedAt = new Date().toISOString();
 
   // Board confidence & ultimatum checks
-  state = evaluateBoardAndChecks(state, userResult);
+  runSafe('Vorstand', (s) => evaluateBoardAndChecks(s, userResult));
 
   return state;
+}
+
+/**
+ * Vollständiger Saisonwechsel:
+ * 1) Schließt noch offene Pokal-/Turnierrunden sauber ab
+ * 2) Erzeugt Saison-Archiv-Snapshot & führt Auf-/Abstieg durch
+ * 3) Baut frische Turniere für die neue Saison auf & leert den Pokal-Ticker
+ */
+export function executeFullSeasonTransition(state: GameState): {
+  nextState: GameState;
+  summaryLines: string[];
+} {
+  const withFinishedCups = completeAllOpenTournamentsForSeasonEnd(state);
+  const { nextState: promotedState, summaryLines } = resolveSeasonPromotionAndRelegation(withFinishedCups);
+
+  let seed = (promotedState.seasonStartYear * 2654435761) >>> 0;
+  const rng = () => {
+    seed = (seed + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+
+  const uefa = Object.values(promotedState.countries)
+    .filter((c) => c.confederation === 'UEFA')
+    .sort((a, b) => b.fifaStrength - a.fifaStrength)
+    .map((c) => c.code);
+  const conmebol = Object.values(promotedState.countries)
+    .filter((c) => c.confederation === 'CONMEBOL')
+    .sort((a, b) => b.fifaStrength - a.fifaStrength)
+    .map((c) => c.code);
+  const caf = Object.values(promotedState.countries)
+    .filter((c) => c.confederation === 'CAF')
+    .sort((a, b) => b.fifaStrength - a.fifaStrength)
+    .map((c) => c.code);
+  const afc = Object.values(promotedState.countries)
+    .filter((c) => c.confederation === 'AFC')
+    .sort((a, b) => b.fifaStrength - a.fifaStrength)
+    .map((c) => c.code);
+
+  const nextTournaments = buildAllSeasonTournaments(
+    promotedState.leagues,
+    promotedState.clubs,
+    promotedState.seasonStartYear,
+    rng,
+    promotedState.manager.currentClubId ?? undefined,
+    { uefa, conmebol, caf, afc }
+  );
+
+  return {
+    nextState: {
+      ...promotedState,
+      tournaments: nextTournaments,
+      recentCupResults: [],
+    },
+    summaryLines,
+  };
 }

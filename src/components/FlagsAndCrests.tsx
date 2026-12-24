@@ -35,7 +35,94 @@ type FlagSpec =
   | { kind: 'cm' }
   | { kind: 'cr' }
   | { kind: 'sa' }
+  | { kind: 'tn' }
+  | { kind: 'nz' }
+  | { kind: 'dz' }
   | { kind: 'il_fallback'; label: string };
+
+const COUNTRY_CODE_ALIASES: Record<string, string> = {
+  GER: 'DE',
+  DEU: 'DE',
+  AUT: 'AT',
+  SUI: 'CH',
+  ENG: 'EN',
+  GBR: 'EN',
+  GB: 'EN',
+  UK: 'EN',
+  SCO: 'SC',
+  WAL: 'WA',
+  IRL: 'IE',
+  ESP: 'ES',
+  ITA: 'IT',
+  FRA: 'FR',
+  NED: 'NL',
+  NLD: 'NL',
+  POR: 'PT',
+  PRT: 'PT',
+  BEL: 'BE',
+  DEN: 'DK',
+  SWE: 'SE',
+  NOR: 'NO',
+  FIN: 'FI',
+  ISL: 'IS',
+  POL: 'PL',
+  CZE: 'CZ',
+  SVK: 'SK',
+  CRO: 'HR',
+  SRB: 'RS',
+  SVN: 'SI',
+  UKR: 'UA',
+  TUR: 'TR',
+  GRE: 'GR',
+  HUN: 'HU',
+  ROU: 'RO',
+  BUL: 'BG',
+  BRA: 'BR',
+  ARG: 'AR',
+  URU: 'UY',
+  COL: 'CO',
+  CHI: 'CL',
+  ECU: 'EC',
+  PAR: 'PY',
+  PER: 'PE',
+  CIV: 'CI',
+  SEN: 'SN',
+  NGA: 'NG',
+  GHA: 'GH',
+  CMR: 'CM',
+  MLI: 'ML',
+  GUI: 'GN',
+  MAR: 'MA',
+  EGY: 'EG',
+  ALG: 'DZ',
+  TUN: 'TN',
+  RSA: 'ZA',
+  JPN: 'JP',
+  KOR: 'KR',
+  THA: 'TH',
+  AUS: 'AU',
+  IRN: 'IR',
+  KSA: 'SA',
+  UZB: 'UZ',
+  IDN: 'ID',
+  USA: 'US',
+  MEX: 'MX',
+  CAN: 'CA',
+  CRC: 'CR',
+  JAM: 'JM',
+  NZL: 'NZ',
+};
+
+export function normalizeCountryFlagCode(code?: string | null): string {
+  const clean = String(code ?? '').trim().toUpperCase();
+  if (!clean) return '';
+  return COUNTRY_CODE_ALIASES[clean] ?? clean;
+}
+
+export function hasDedicatedSvgFlag(code?: string | null): boolean {
+  const norm = normalizeCountryFlagCode(code);
+  return Boolean(norm && FLAG_SPECS[norm]);
+}
 
 const FLAG_SPECS: Record<string, FlagSpec> = {
   DE: { kind: 'h3', c: ['#111111', '#dd0000', '#ffce00'] },
@@ -87,8 +174,8 @@ const FLAG_SPECS: Record<string, FlagSpec> = {
   GN: { kind: 'v3', c: ['#ce1126', '#fcd116', '#009460'] },
   MA: { kind: 'ma' },
   EG: { kind: 'h3', c: ['#ce1126', '#ffffff', '#111111'] },
-  DZ: { kind: 'v2', c: ['#006233', '#ffffff'] },
-  TN: { kind: 'tr' },
+  DZ: { kind: 'dz' },
+  TN: { kind: 'tn' },
   ZA: { kind: 'za' },
 
   JP: { kind: 'circle', bg: '#ffffff', fg: '#bc002d' },
@@ -97,7 +184,7 @@ const FLAG_SPECS: Record<string, FlagSpec> = {
   AU: { kind: 'au' },
   IR: { kind: 'h3', c: ['#239f40', '#ffffff', '#da0000'] },
   SA: { kind: 'sa' },
-  UZ: { kind: 'h3', c: ['#1eb53a', '#ffffff', '#0099b5'] },
+  UZ: { kind: 'h3', c: ['#0099b5', '#ffffff', '#1eb53a'] },
   ID: { kind: 'h2', c: ['#ce1126', '#ffffff'] },
 
   US: { kind: 'us' },
@@ -105,25 +192,31 @@ const FLAG_SPECS: Record<string, FlagSpec> = {
   CA: { kind: 'ca' },
   CR: { kind: 'cr' },
   JM: { kind: 'jm' },
-  NZ: { kind: 'au' },
+  NZ: { kind: 'nz' },
 };
 
 function renderFlagBody(code: string): React.ReactNode {
-  const spec = FLAG_SPECS[code.toUpperCase()];
+  const norm = normalizeCountryFlagCode(code);
+  const spec = FLAG_SPECS[norm];
   if (!spec) {
+    const label = (norm || '--').slice(0, 3);
+    const palette = ['#52525b', '#3f6212', '#1d4ed8', '#92400e', '#0f766e', '#7f1d1d'];
+    const accent = palette[hashText(label) % palette.length];
     return (
       <>
-        <rect width="24" height="16" fill="#27272a" />
+        <rect width="24" height="16" fill="#18181b" />
+        <rect x="0" y="0" width="3.5" height="16" fill={accent} />
+        <rect x="0.5" y="0.5" width="23" height="15" fill="none" stroke="#3f3f46" strokeWidth="0.7" />
         <text
-          x="12"
-          y="11"
+          x="13.5"
+          y="10.8"
           textAnchor="middle"
-          fontSize="7"
+          fontSize={label.length >= 3 ? '5.8' : '7'}
           fontWeight="700"
-          fill="#e4e4e7"
-          fontFamily="Arial, sans-serif"
+          fill="#d4d4d8"
+          fontFamily="monospace"
         >
-          {code.slice(0, 2).toUpperCase()}
+          {label}
         </text>
       </>
     );
@@ -383,6 +476,43 @@ function renderFlagBody(code: string): React.ReactNode {
           <rect width="24" height="16" fill="#006c35" />
           <rect x="5" y="6.2" width="14" height="1.5" rx="0.7" fill="#ffffff" />
           <rect x="6" y="9.8" width="12" height="1" rx="0.5" fill="#ffffff" />
+        </>
+      );
+    case 'tn':
+      return (
+        <>
+          <rect width="24" height="16" fill="#e70013" />
+          <circle cx="12" cy="8" r="4.4" fill="#ffffff" />
+          <circle cx="12.2" cy="8" r="2.6" fill="#e70013" />
+          <circle cx="13.0" cy="8" r="2.1" fill="#ffffff" />
+          <circle cx="13.5" cy="8" r="0.95" fill="#e70013" />
+        </>
+      );
+    case 'dz':
+      return (
+        <>
+          <rect x="0" width="12" height="16" fill="#006233" />
+          <rect x="12" width="12" height="16" fill="#ffffff" />
+          <circle cx="12" cy="8" r="3.6" fill="#d21034" />
+          <circle cx="13.1" cy="8" r="2.8" fill="#ffffff" />
+          <circle cx="13.7" cy="8" r="0.95" fill="#d21034" />
+        </>
+      );
+    case 'nz':
+      return (
+        <>
+          <rect width="24" height="16" fill="#00247d" />
+          <path d="M0 0 L10 7 M10 0 L0 7" stroke="#ffffff" strokeWidth="1.4" />
+          <rect x="4.2" width="1.6" height="7" fill="#cc142b" />
+          <rect y="2.7" width="10" height="1.6" fill="#cc142b" />
+          <circle cx="18" cy="3.6" r="1.25" fill="#ffffff" />
+          <circle cx="18" cy="3.6" r="0.85" fill="#cc142b" />
+          <circle cx="20.6" cy="7.2" r="1.15" fill="#ffffff" />
+          <circle cx="20.6" cy="7.2" r="0.75" fill="#cc142b" />
+          <circle cx="15.5" cy="7.8" r="1.15" fill="#ffffff" />
+          <circle cx="15.5" cy="7.8" r="0.75" fill="#cc142b" />
+          <circle cx="18" cy="12.2" r="1.4" fill="#ffffff" />
+          <circle cx="18" cy="12.2" r="0.95" fill="#cc142b" />
         </>
       );
     case 'za':

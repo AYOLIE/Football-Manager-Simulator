@@ -48,11 +48,16 @@ export async function saveGameToStorage(state: GameState): Promise<void> {
     return;
   }
 
-  localStorage.setItem(`${LS_PREFIX}${stamped.saveId}`, serialized);
-  const indexRaw = localStorage.getItem(LS_INDEX);
-  const ids: string[] = indexRaw ? JSON.parse(indexRaw) : [];
-  if (!ids.includes(stamped.saveId)) {
-    localStorage.setItem(LS_INDEX, JSON.stringify([stamped.saveId, ...ids]));
+  try {
+    localStorage.setItem(`${LS_PREFIX}${stamped.saveId}`, serialized);
+    const indexRaw = localStorage.getItem(LS_INDEX);
+    const ids: string[] = indexRaw ? JSON.parse(indexRaw) : [];
+    if (!ids.includes(stamped.saveId)) {
+      localStorage.setItem(LS_INDEX, JSON.stringify([stamped.saveId, ...ids]));
+    }
+  } catch (err) {
+    console.warn('[saveGameToStorage] localStorage konnte nicht schreiben:', err);
+    throw new Error('Lokaler Browser-Speicher voll. Bitte Savegame als JSON exportieren.');
   }
 }
 
@@ -76,21 +81,29 @@ export async function deleteSaveFromStorage(saveId: string): Promise<void> {
   localStorage.setItem(LS_INDEX, JSON.stringify(ids.filter((id) => id !== saveId)));
 }
 
-export async function exportSaveFile(state: GameState): Promise<boolean> {
-  const serialized = JSON.stringify(state, null, 2);
-  const fileName = `${state.saveName.replace(/[^a-zA-Z0-9_-]/g, '_')}.save.json`;
+export async function exportJsonSnapshotFile(
+  fileName: string,
+  jsonContent: string
+): Promise<boolean> {
+  const safeName = fileName.toLowerCase().endsWith('.json') ? fileName : `${fileName}.json`;
   if (typeof window !== 'undefined' && window.electronAPI) {
-    const res = await window.electronAPI.exportSaveDialog(fileName, serialized);
+    const res = await window.electronAPI.exportSaveDialog(safeName, jsonContent);
     return !res.canceled;
   }
-  const blob = new Blob([serialized], { type: 'application/json' });
+  const blob = new Blob([jsonContent], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = fileName;
+  a.download = safeName;
   a.click();
   URL.revokeObjectURL(url);
   return true;
+}
+
+export async function exportSaveFile(state: GameState): Promise<boolean> {
+  const serialized = JSON.stringify(state, null, 2);
+  const fileName = `${state.saveName.replace(/[^a-zA-Z0-9_-]/g, '_')}.save.json`;
+  return exportJsonSnapshotFile(fileName, serialized);
 }
 
 function arrayBufferToBase64(buffer: ArrayBuffer): string {

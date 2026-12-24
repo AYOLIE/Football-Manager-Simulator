@@ -6,16 +6,19 @@ import {
   getAvailablePartnerClubs,
   inspectPartnershipEligibility,
   promoteYouthProspect,
+  recallLoanedPlayer,
   recallPlayerFromReserve,
   releaseYouthProspect,
   sendPlayerToFarmteamLoan,
   setReserveFocus,
   setYouthProspectTier,
   setYouthScoutingFocus,
+  setYouthTrainingFocus,
   terminatePartnership,
   unlockReserveTeam,
   upgradeYouthAcademyLevel,
 } from '../engine';
+import type { YouthTrainingFocus } from '../types';
 import { ClubBadge, CountryFlag, PositionPill, formatEuro } from '../components/Shared';
 
 export const YouthReservePage: React.FC = () => {
@@ -201,6 +204,37 @@ export const YouthReservePage: React.FC = () => {
             </div>
           </div>
 
+          <div className="bg-[#12151a] border border-zinc-800 rounded p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="space-y-1">
+              <div className="font-semibold text-zinc-200">Jahrgangs-Profil</div>
+              <div className="text-[11px] text-zinc-400">
+                {academy.cohortProfile ? (
+                  <>
+                    <span className="text-emerald-300">Stärke:</span> {academy.cohortProfile.strengths.join(', ')} •{' '}
+                    <span className="text-rose-300">Schwäche:</span> {academy.cohortProfile.weaknesses.join(', ')}
+                  </>
+                ) : (
+                  'Ausgeglichener Nachwuchs-Jahrgang'
+                )}
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <label className="text-zinc-500">Förder-Fokus:</label>
+              <select
+                value={academy.trainingFocus ?? 'Technik & Ballbesitz'}
+                onChange={(e) =>
+                  updateState((prev) => setYouthTrainingFocus(prev, e.target.value as YouthTrainingFocus), false)
+                }
+                className="px-2 py-1 rounded-sm bg-[#0b0d10] border border-zinc-700 text-xs text-zinc-100"
+              >
+                <option value="Technik & Ballbesitz">Technik & Ballbesitz</option>
+                <option value="Athletik & Tempo">Athletik & Tempo</option>
+                <option value="Taktik & Defensive">Taktik & Defensive</option>
+                <option value="Torabschluss">Torabschluss</option>
+              </select>
+            </div>
+          </div>
+
           <div className="bg-[#12151a] border border-zinc-800 rounded-xl overflow-hidden">
             <table className="w-full text-xs">
               <thead className="bg-[#0b0d10] text-zinc-500 uppercase text-[10px] border-b border-zinc-800">
@@ -240,6 +274,20 @@ export const YouthReservePage: React.FC = () => {
                         {pr.talentLabel}
                       </span>
                       {pr.prognosis ? ` – ${pr.prognosis}` : ''}
+                      {(pr.strengthTag || pr.weaknessTag) && (
+                        <div className="flex flex-wrap gap-1 mt-0.5 text-[9px]">
+                          {pr.strengthTag && (
+                            <span className="px-1 py-0.5 rounded-sm bg-emerald-950/40 border border-emerald-900 text-emerald-300">
+                              + {pr.strengthTag}
+                            </span>
+                          )}
+                          {pr.weaknessTag && (
+                            <span className="px-1 py-0.5 rounded-sm bg-rose-950/40 border border-rose-900 text-rose-300">
+                              - {pr.weaknessTag}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </td>
                     <td className="py-2 px-3 text-right whitespace-nowrap">
                       <button
@@ -330,6 +378,33 @@ export const YouthReservePage: React.FC = () => {
                           Verleihen
                         </button>
                       </div>
+                      {pt.loanedPlayerIds.length > 0 && (
+                        <div className="pt-2 border-t border-zinc-800 space-y-1 text-[11px]">
+                          {pt.loanedPlayerIds.map((pid) => {
+                            const lp = gameState.players[pid];
+                            if (!lp) return null;
+                            return (
+                              <div key={pid} className="flex items-center justify-between gap-2">
+                                <span className="text-zinc-300">
+                                  {lp.firstName} {lp.lastName} ({lp.primaryPosition})
+                                </span>
+                                <button
+                                  disabled={lp.loanRecallAllowed === false}
+                                  onClick={() => {
+                                    const res = recallLoanedPlayer(gameState, pid);
+                                    if (res.error) return showToast(res.error, 'error');
+                                    updateState(() => res.state, false);
+                                    showToast(`${lp.lastName} zurückgerufen.`, 'info');
+                                  }}
+                                  className="px-2 py-0.5 rounded-sm border border-zinc-700 bg-[#0b0d10] hover:bg-zinc-800 disabled:opacity-40 text-[10px] text-zinc-200"
+                                >
+                                  Leih-Rückruf
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   );
                 })}

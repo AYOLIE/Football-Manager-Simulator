@@ -34,12 +34,26 @@ export interface PlayerImportPreview {
   physical?: number;
 }
 
+export interface BadgeMappingStatusItem {
+  rawClubKey: string;
+  rawBadgeValue: string;
+  resolvedClubId: string | null;
+  resolvedClubName: string | null;
+  normalizedBadgeUrl: string | null;
+  recognized: boolean;
+  reason?: string;
+}
+
 export interface ImportPreview {
   fileName: string;
   format: 'json' | 'csv' | 'xlsx';
   clubUpdates: ClubRenamePreview[];
   players: PlayerImportPreview[];
   badgeMappingsCount: number;
+  badgeCandidatesTotal: number;
+  badgeRecognizedCount: number;
+  badgeStatusLabel: string;
+  badgeMappingItems: BadgeMappingStatusItem[];
   clubRenamesCount: number;
   rejectedEntries: string[];
 }
@@ -144,14 +158,92 @@ function collectClubUpdate(
   }
 }
 
+function isValidBadgeAssetPath(raw: string | undefined): boolean {
+  if (!raw) return false;
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  const lower = trimmed.toLowerCase();
+  if (lower === '-' || lower === 'none' || lower === 'null' || lower === 'n/a' || lower === 'leer') {
+    return false;
+  }
+  if (lower.startsWith('data:image/')) return true;
+  const withoutQuery = lower.split(/[?#]/)[0];
+  return /\.(svg|png|webp|jpg|jpeg|gif|avif|ico)$/.test(withoutQuery);
+}
+
+function formatBadgeStatusLabel(recognized: number, total: number): string {
+  return `${recognized}/${total} Wappen erkannt`;
+}
+
+function recordBadgeStatus(
+  items: BadgeMappingStatusItem[],
+  state: GameState,
+  rawClubKey: string,
+  rawBadgeValue: string,
+  resolvedClubId: string | null
+): { recognized: boolean; normalized: string | null } {
+  if (!resolvedClubId) {
+    items.push({
+      rawClubKey: rawClubKey || '?',
+      rawBadgeValue,
+      resolvedClubId: null,
+      resolvedClubName: null,
+      normalizedBadgeUrl: null,
+      recognized: false,
+      reason: 'Verein nicht zugeordnet',
+    });
+    return { recognized: false, normalized: null };
+  }
+  if (!rawBadgeValue.trim()) {
+    items.push({
+      rawClubKey,
+      rawBadgeValue,
+      resolvedClubId,
+      resolvedClubName: state.clubs[resolvedClubId]?.name ?? resolvedClubId,
+      normalizedBadgeUrl: null,
+      recognized: false,
+      reason: 'Kein Wappen angegeben',
+    });
+    return { recognized: false, normalized: null };
+  }
+  if (!isValidBadgeAssetPath(rawBadgeValue)) {
+    items.push({
+      rawClubKey,
+      rawBadgeValue,
+      resolvedClubId,
+      resolvedClubName: state.clubs[resolvedClubId]?.name ?? resolvedClubId,
+      normalizedBadgeUrl: null,
+      recognized: false,
+      reason: 'Ungültiges Dateiformat',
+    });
+    return { recognized: false, normalized: null };
+  }
+  const normalized = normalizeBadgeUrl(rawBadgeValue) ?? null;
+  items.push({
+    rawClubKey,
+    rawBadgeValue,
+    resolvedClubId,
+    resolvedClubName: state.clubs[resolvedClubId]?.name ?? resolvedClubId,
+    normalizedBadgeUrl: normalized,
+    recognized: true,
+  });
+  return { recognized: true, normalized };
+}
+
 function parseRowRecords(
   state: GameState,
   rows: Record<string, unknown>[],
   clubUpdatesMap: Map<string, ClubRenamePreview>,
   playersOut: PlayerImportPreview[],
+  badgeMappingItems: BadgeMappingStatusItem[],
   rejectedEntries: string[],
   hint: 'auto' | 'clubs' | 'players' | 'badges' = 'auto'
 ) {
+  const BADGE_COLUMN_KEYS = ['badgeurl', 'badge', 'wappen', 'logo', 'crest', 'icon'];
+  const tableHasBadgeColumn = rows.some((r) =>
+    Object.keys(r).some((k) => BADGE_COLUMN_KEYS.includes(k.trim().toLowerCase()))
+  );
+
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
     const firstName = getField(row, ['firstName', 'vorname', 'first_name']);
@@ -180,7 +272,7 @@ function parseRowRecords(
     const looksLikeClubOrBadge =
       hint === 'clubs' ||
       hint === 'badges' ||
-      (!looksLikePlayer && Boolean(rawBadge || (clubIdent && newClubName)));
+      (!looksLikePlayer && Boolean(rawBadge || (clubIdent && newClubName) || (tableHasBadgeColumn && clubIdent)));
 
     if (looksLikePlayer) {
       let fn = firstName;
@@ -241,9 +333,44 @@ function parseRowRecords(
     }
 
     if (looksLikeClubOrBadge) {
-      const targetId = resolveClubId(state, clubIdent || getField(row, ['id']));
+      const effectiveClubKey = clubIdent || getField(row, ['id']);
+      const targetId = resolveClubId(state, effectiveClubKey);
+      const isBadgeCandidate = hint === 'badges' || tableHasBadgeColumn || Boolean(rawBadge);
+      if (isBadgeCandidate) {
+        const badgeStatus = recordBadgeStatus(
+          badgeMappingItems,
+          state,
+          effectiveClubKey,
+          rawBadge,
+          targetId
+        );
+        if (!targetId) {
+          rejectedEntries.push(`Zeile ${i + 1}: Verein "${effectiveClubKey || '?'}" nicht gefunden`);
+          continue;
+        }
+        const renameValue =
+          newClubName && newClubName !== clubIdent && newClubName !== state.clubs[targetId].name
+            ? newClubName
+            : hint === 'clubs' && newClubName
+              ? newClubName
+              : undefined;
+        collectClubUpdate(
+          clubUpdatesMap,
+          state,
+          targetId,
+          renameValue,
+          badgeStatus.recognized ? badgeStatus.normalized ?? undefined : undefined
+        );
+        if (!renameValue && !badgeStatus.recognized) {
+          rejectedEntries.push(
+            `Zeile ${i + 1}: Wappen für "${effectiveClubKey}" ungültig oder fehlt`
+          );
+        }
+        continue;
+      }
+
       if (!targetId) {
-        rejectedEntries.push(`Zeile ${i + 1}: Verein "${clubIdent || '?'}" nicht gefunden`);
+        rejectedEntries.push(`Zeile ${i + 1}: Verein "${effectiveClubKey || '?'}" nicht gefunden`);
         continue;
       }
       const renameValue =
@@ -254,7 +381,7 @@ function parseRowRecords(
             : undefined;
       collectClubUpdate(clubUpdatesMap, state, targetId, renameValue, rawBadge);
       if (!renameValue && !rawBadge) {
-        rejectedEntries.push(`Zeile ${i + 1}: Keine Änderung (Name/Wappen) für "${clubIdent}"`);
+        rejectedEntries.push(`Zeile ${i + 1}: Keine Änderung (Name/Wappen) für "${effectiveClubKey}"`);
       }
     }
   }
@@ -267,19 +394,32 @@ export function parseImportPreview(
   const lower = input.fileName.toLowerCase();
   const clubUpdatesMap = new Map<string, ClubRenamePreview>();
   const players: PlayerImportPreview[] = [];
+  const badgeMappingItems: BadgeMappingStatusItem[] = [];
   const rejectedEntries: string[] = [];
+
+  const finalizePreview = (format: 'json' | 'csv' | 'xlsx'): ImportPreview => {
+    const clubUpdates = Array.from(clubUpdatesMap.values());
+    const badgeCandidatesTotal = badgeMappingItems.length;
+    const badgeRecognizedCount = badgeMappingItems.filter((b) => b.recognized).length;
+    return {
+      fileName: input.fileName,
+      format,
+      clubUpdates,
+      players,
+      badgeMappingsCount: clubUpdates.filter((c) => Boolean(c.badgeUrl)).length,
+      badgeCandidatesTotal,
+      badgeRecognizedCount,
+      badgeStatusLabel: formatBadgeStatusLabel(badgeRecognizedCount, badgeCandidatesTotal),
+      badgeMappingItems,
+      clubRenamesCount: clubUpdates.filter((c) => Boolean(c.newName)).length,
+      rejectedEntries,
+    };
+  };
 
   if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) {
     if (!input.base64) {
-      return {
-        fileName: input.fileName,
-        format: 'xlsx',
-        clubUpdates: [],
-        players: [],
-        badgeMappingsCount: 0,
-        clubRenamesCount: 0,
-        rejectedEntries: ['Excel-Datei enthält keine Binärdaten.'],
-      };
+      rejectedEntries.push('Excel-Datei enthält keine Binärdaten.');
+      return finalizePreview('xlsx');
     }
     const workbook = XLSX.read(base64ToUint8Array(input.base64), { type: 'array' });
     for (const sheetName of workbook.SheetNames) {
@@ -294,33 +434,17 @@ export function parseImportPreview(
             : sLow.includes('club') || sLow.includes('verein')
               ? 'clubs'
               : 'auto';
-      parseRowRecords(state, rows, clubUpdatesMap, players, rejectedEntries, hint);
+      parseRowRecords(state, rows, clubUpdatesMap, players, badgeMappingItems, rejectedEntries, hint);
     }
-    const clubUpdates = Array.from(clubUpdatesMap.values());
-    return {
-      fileName: input.fileName,
-      format: 'xlsx',
-      clubUpdates,
-      players,
-      badgeMappingsCount: clubUpdates.filter((c) => Boolean(c.badgeUrl)).length,
-      clubRenamesCount: clubUpdates.filter((c) => Boolean(c.newName)).length,
-      rejectedEntries,
-    };
+    return finalizePreview('xlsx');
   }
 
   if (lower.endsWith('.csv')) {
     const csvText = input.content || '';
     const trimmed = csvText.trim();
     if (!trimmed) {
-      return {
-        fileName: input.fileName,
-        format: 'csv',
-        clubUpdates: [],
-        players: [],
-        badgeMappingsCount: 0,
-        clubRenamesCount: 0,
-        rejectedEntries: ['Leere CSV-Datei'],
-      };
+      rejectedEntries.push('Leere CSV-Datei');
+      return finalizePreview('csv');
     }
     const firstLine = trimmed.split(/\r?\n/)[0] || '';
     const sep = firstLine.includes(';') ? ';' : ',';
@@ -333,11 +457,13 @@ export function parseImportPreview(
       headerCheck.includes('club') ||
       headerCheck.includes('verein') ||
       headerCheck.includes('badge') ||
-      headerCheck.includes('wappen');
+      headerCheck.includes('wappen') ||
+      headerCheck.includes('logo') ||
+      headerCheck.includes('crest');
 
     if (hasHeader && firstSheet) {
       const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(firstSheet, { defval: '' });
-      parseRowRecords(state, rows, clubUpdatesMap, players, rejectedEntries, 'auto');
+      parseRowRecords(state, rows, clubUpdatesMap, players, badgeMappingItems, rejectedEntries, 'auto');
     } else {
       const lines = trimmed
         .split(/\r?\n/)
@@ -355,19 +481,10 @@ export function parseImportPreview(
           overall: parts[6] || '60',
         };
       });
-      parseRowRecords(state, fallbackRows, clubUpdatesMap, players, rejectedEntries, 'players');
+      parseRowRecords(state, fallbackRows, clubUpdatesMap, players, badgeMappingItems, rejectedEntries, 'players');
     }
 
-    const clubUpdates = Array.from(clubUpdatesMap.values());
-    return {
-      fileName: input.fileName,
-      format: 'csv',
-      clubUpdates,
-      players,
-      badgeMappingsCount: clubUpdates.filter((c) => Boolean(c.badgeUrl)).length,
-      clubRenamesCount: clubUpdates.filter((c) => Boolean(c.newName)).length,
-      rejectedEntries,
-    };
+    return finalizePreview('csv');
   }
 
   // JSON
@@ -406,8 +523,10 @@ export function parseImportPreview(
   if (parsed.badgeMappings) {
     for (const [clubKey, badgeVal] of Object.entries(parsed.badgeMappings)) {
       const targetId = resolveClubId(state, clubKey);
-      if (targetId && typeof badgeVal === 'string' && badgeVal.trim().length > 0) {
-        collectClubUpdate(clubUpdatesMap, state, targetId, undefined, badgeVal.trim());
+      const rawBadgeStr = typeof badgeVal === 'string' ? badgeVal : '';
+      const status = recordBadgeStatus(badgeMappingItems, state, clubKey, rawBadgeStr, targetId);
+      if (targetId && status.recognized && status.normalized) {
+        collectClubUpdate(clubUpdatesMap, state, targetId, undefined, status.normalized);
       } else {
         rejectedEntries.push(`Wappen-Zuordnung für "${clubKey}" ungültig`);
       }
@@ -415,23 +534,14 @@ export function parseImportPreview(
   }
 
   if (Array.isArray(parsed.clubs)) {
-    parseRowRecords(state, parsed.clubs as Record<string, unknown>[], clubUpdatesMap, players, rejectedEntries, 'clubs');
+    parseRowRecords(state, parsed.clubs as Record<string, unknown>[], clubUpdatesMap, players, badgeMappingItems, rejectedEntries, 'clubs');
   }
 
   if (Array.isArray(parsed.players)) {
-    parseRowRecords(state, parsed.players as Record<string, unknown>[], clubUpdatesMap, players, rejectedEntries, 'players');
+    parseRowRecords(state, parsed.players as Record<string, unknown>[], clubUpdatesMap, players, badgeMappingItems, rejectedEntries, 'players');
   }
 
-  const clubUpdates = Array.from(clubUpdatesMap.values());
-  return {
-    fileName: input.fileName,
-    format: 'json',
-    clubUpdates,
-    players,
-    badgeMappingsCount: clubUpdates.filter((c) => Boolean(c.badgeUrl)).length,
-    clubRenamesCount: clubUpdates.filter((c) => Boolean(c.newName)).length,
-    rejectedEntries,
-  };
+  return finalizePreview('json');
 }
 
 export function applyImportPreview(state: GameState, preview: ImportPreview): ImportReport {

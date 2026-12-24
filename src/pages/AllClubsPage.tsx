@@ -5,6 +5,7 @@ import {
   calculateScoutingCost,
   calculateStaffBuyoutFee,
   establishPartnership,
+  evaluatePoachingResistance,
   getDisplayedPlayerCard,
   getRoleSpecificStats,
   inspectPartnershipEligibility,
@@ -193,6 +194,7 @@ export const AllClubsPage: React.FC = () => {
                         const isMine = activeClub.id === userClub.id;
                         const bosman = !isMine && isBosmanEligible(gameState, p);
                         const intel = p.scoutingByClub[userClub.id];
+                        const resistance = !isMine ? evaluatePoachingResistance(gameState, p) : null;
                         return (
                           <tr key={p.id} className="hover:bg-zinc-900/70">
                             <td className="py-2 px-2 text-center">
@@ -202,10 +204,26 @@ export const AllClubsPage: React.FC = () => {
                                 </button>
                               )}
                             </td>
-                            <td className="py-2 px-3 text-zinc-100 flex items-center gap-1.5">
+                            <td className="py-2 px-3 text-zinc-100 flex items-center gap-1.5 flex-wrap">
                               <CountryFlag code={p.nationalityCode} size="xs" />
                               <span>{p.firstName} {p.lastName}</span>
-                              {p.transferListed && <span className="text-[9px] px-1 rounded bg-emerald-950 text-emerald-300 border border-emerald-800">TL</span>}
+                              {p.transferListed && <span className="text-[9px] px-1 rounded-sm bg-emerald-950 text-emerald-300 border border-emerald-800">TL</span>}
+                              {resistance && (
+                                <span
+                                  title={resistance.reason}
+                                  className={`text-[9px] px-1 py-0.5 rounded-sm border font-mono ${
+                                    resistance.level === 'UNVERKÄUFLICH'
+                                      ? 'bg-rose-950/60 border-rose-800 text-rose-300'
+                                      : resistance.level === 'HOCH'
+                                        ? 'bg-amber-950/50 border-amber-800 text-amber-300'
+                                        : resistance.level === 'MITTEL'
+                                          ? 'bg-zinc-900 border-zinc-700 text-zinc-300'
+                                          : 'bg-emerald-950/40 border-emerald-900 text-emerald-300'
+                                  }`}
+                                >
+                                  {resistance.level}
+                                </span>
+                              )}
                             </td>
                             <td className="py-2 px-2 text-center"><PositionPill position={p.primaryPosition} size="xs" /></td>
                             <td className="py-2 px-2 text-center font-semibold text-zinc-100">{card.overall.label}</td>

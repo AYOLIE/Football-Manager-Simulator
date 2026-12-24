@@ -13,8 +13,11 @@ import {
   AVAILABLE_TRAINING_CAMPS,
   bookTrainingCamp,
   buildTimetableFromPlan,
+  computeEveningFatigueCurve,
   ensureThreeSlotDay,
+  evaluateDayTrainingSynergies,
   evaluateWeeklyTrainingPlan,
+  getTrainingCampWindowStatus,
   getWeeklyTrainingHours,
   syncPlanFromTimetable,
   TRAINING_LOAD_IMPACT,
@@ -35,6 +38,7 @@ export const TrainingPage: React.FC = () => {
   };
   const report = evaluateWeeklyTrainingPlan(club, gameState.players, gameState.staff);
   const weeklyHours = getWeeklyTrainingHours(timetable);
+  const eveningCurve = computeEveningFatigueCurve(timetable);
 
   const setBlockFocus = (day: TrainingDay, slotIdx: number, focus: TrainingFocus) => {
     updateState((prev) => {
@@ -88,8 +92,7 @@ export const TrainingPage: React.FC = () => {
     .map((id) => gameState.players[id])
     .filter((p) => p && (p.injuryDaysRemaining > 0 || (p.matchRust ?? 0) >= 20));
 
-  const inSummer = gameState.currentMatchday >= 1 && gameState.currentMatchday <= 4;
-  const inWinter = gameState.currentMatchday >= 17 && gameState.currentMatchday <= 20;
+  const campWindow = getTrainingCampWindowStatus(gameState);
 
   return (
     <div className="max-w-6xl mx-auto space-y-5">
@@ -150,6 +153,30 @@ export const TrainingPage: React.FC = () => {
         </div>
       </div>
 
+      {/* Abendtraining-Müdigkeitskurve (18:00–19:30) */}
+      <div className="bg-[#12151a] border border-zinc-800 rounded px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-semibold text-zinc-200">Abendtraining-Kurve (18:00–19:30):</span>
+          <span
+            className={`px-1.5 py-0.5 rounded-sm border text-[10px] font-mono ${
+              eveningCurve.curveLevel === 'KRITISCH'
+                ? 'border-rose-800 bg-rose-950/40 text-rose-300'
+                : eveningCurve.curveLevel === 'HOCH'
+                  ? 'border-amber-800 bg-amber-950/40 text-amber-300'
+                  : eveningCurve.curveLevel === 'MODERAT'
+                    ? 'border-sky-800 bg-sky-950/35 text-sky-300'
+                    : 'border-zinc-700 bg-[#0b0d10] text-zinc-400'
+            }`}
+          >
+            {eveningCurve.curveLevel}
+          </span>
+          <span className="text-zinc-400">{eveningCurve.summary}</span>
+        </div>
+        <span className="font-mono text-[11px] text-zinc-300">
+          {eveningCurve.eveningSessionsCount}× Abend • Zusatz-Abzug -{eveningCurve.extraEnergyDrain} En.
+        </span>
+      </div>
+
       {/* Mon-Fri 3-Slot Timetable (Vormittag, Nachmittag, Abend) */}
       <div className="bg-[#12151a] border border-zinc-800 rounded-xl overflow-hidden">
         <div className="grid grid-cols-1 md:grid-cols-5 divide-y md:divide-y-0 md:divide-x divide-zinc-800">
@@ -158,6 +185,7 @@ export const TrainingPage: React.FC = () => {
             const isFullFree = blocks.every((b) => b.focus === 'Frei');
             const dayHours = blocks.reduce((sum, b) => sum + (b.focus !== 'Frei' ? b.hours : 0), 0);
             const blocked = report.blockedDays.includes(day);
+            const daySynergies = evaluateDayTrainingSynergies(blocks, day);
 
             return (
               <div key={day} className={`p-3 flex flex-col gap-2 ${blocked ? 'bg-rose-950/20' : ''}`}>
@@ -221,31 +249,48 @@ export const TrainingPage: React.FC = () => {
                     </div>
                   );
                 })}
+
+                {daySynergies.length > 0 && (
+                  <div className="pt-1 space-y-1">
+                    {daySynergies.map((syn) => (
+                      <div
+                        key={syn.pairLabel}
+                        className="rounded-sm border border-emerald-900 bg-emerald-950/30 px-2 py-1 text-[10px] text-emerald-300"
+                        title={`${syn.bonusAttrs} (+${syn.growthBonusPercent}% Entwicklung)`}
+                      >
+                        <div className="font-semibold">Synergie: {syn.title}</div>
+                        <div className="text-[9px] text-emerald-400/80">
+                          {syn.pairLabel} • +{syn.growthBonusPercent}%
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             );
           })}
         </div>
       </div>
 
-      {/* Trainingslager (Sommer & Winter) */}
-      <div className="bg-[#12151a] border border-zinc-800 rounded-xl p-4 space-y-3">
+      {/* Trainingslager (streng zeitgebunden: Sommervorbereitung / Winterpause) */}
+      <div className="bg-[#12151a] border border-zinc-800 rounded p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
-            <Tent className="w-4 h-4 text-emerald-400" /> Trainingslager (Sommer ST 1–4 / Winter ST 17–20)
+            <Tent className="w-4 h-4 text-zinc-400" /> Trainingslager (nur Sommervorbereitung & Winterpause)
           </div>
-          <span className="text-[11px] text-zinc-500">
-            Aktuell: {inSummer ? 'Sommerfenster offen' : inWinter ? 'Winterfenster offen' : 'Außerhalb des Fensters'}
+          <span className={`text-[11px] ${campWindow.openWindow ? 'text-emerald-400' : 'text-zinc-500'}`}>
+            {campWindow.nextWindowHint}
           </span>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
           {AVAILABLE_TRAINING_CAMPS.map((camp) => {
-            const windowOpen = camp.window === 'SOMMER' ? inSummer : inWinter;
+            const windowOpen = campWindow.openWindow === camp.window;
             const alreadyDone =
               camp.window === 'SOMMER'
                 ? gameState.trainingCamps?.lastSummerSeason === gameState.seasonStartYear
                 : gameState.trainingCamps?.lastWinterSeason === gameState.seasonStartYear;
             return (
-              <div key={camp.id} className="rounded-lg bg-[#0b0d10] border border-zinc-800 p-3 flex flex-col justify-between gap-2.5">
+              <div key={camp.id} className="rounded bg-[#0b0d10] border border-zinc-800 p-3 flex flex-col justify-between gap-2.5">
                 <div className="space-y-1">
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700 text-zinc-300">
@@ -275,7 +320,7 @@ export const TrainingPage: React.FC = () => {
                   }}
                   className="w-full py-1.5 rounded bg-emerald-700 hover:bg-emerald-600 disabled:opacity-40 text-white text-[11px] font-medium"
                 >
-                  {alreadyDone ? 'Bereits absolviert' : windowOpen ? 'Camp buchen' : 'Nicht verfügbar'}
+                  {alreadyDone ? 'Bereits absolviert' : windowOpen ? 'Camp buchen' : 'Außerhalb des Zeitraums'}
                 </button>
               </div>
             );

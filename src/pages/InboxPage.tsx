@@ -175,10 +175,9 @@ export const InboxPage: React.FC = () => {
                             updateState((prev) => replyToInboxMessage(prev, activeMsg.id, opt.id), false);
                             showToast(`Antwort gesendet: ${opt.label}`, 'success');
                           }}
-                          className="text-left p-3 rounded-lg bg-[#0b0d10] hover:bg-zinc-900 border border-zinc-700 text-xs space-y-0.5"
+                          className="text-left p-3 rounded bg-[#0b0d10] hover:bg-zinc-900 border border-zinc-700 text-xs"
                         >
                           <div className="font-semibold text-zinc-100">{opt.label}</div>
-                          {opt.effectHint && <div className="text-[10px] text-emerald-400">{opt.effectHint}</div>}
                         </button>
                       ))}
                     </div>
@@ -188,8 +187,8 @@ export const InboxPage: React.FC = () => {
 
               {activeMsg.senderType === 'BERATER' && relatedPlayer && (
                 <div className="bg-[#0b0d10] border border-zinc-800 rounded-xl p-4 space-y-3 text-xs">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <PositionPill position={relatedPlayer.primaryPosition} size="xs" />
                       <span className="font-semibold text-zinc-100">
                         {relatedPlayer.firstName} {relatedPlayer.lastName}
@@ -197,6 +196,11 @@ export const InboxPage: React.FC = () => {
                       <span className="text-zinc-500">
                         {relatedPlayer.age} J. • OVR {getDisplayedPlayerCard(relatedPlayer, userClub.id).overall.label}
                       </span>
+                      {activeMsg.agentAgendaLabel && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded-sm border border-zinc-700 bg-zinc-900 text-zinc-300">
+                          Agenda: {activeMsg.agentAgendaLabel}
+                        </span>
+                      )}
                     </div>
                     <span className="text-zinc-400">{formatEuro(relatedPlayer.marketValue)}</span>
                   </div>
@@ -204,9 +208,18 @@ export const InboxPage: React.FC = () => {
                     <button
                       onClick={() => {
                         if (relatedPlayer.clubId === null) {
-                          updateState((prev) => openBosmanNegotiation(prev, relatedPlayer.id), false);
+                          updateState((prev) => openBosmanNegotiation(prev, relatedPlayer.id, activeMsg.agentAgenda), false);
                         } else {
-                          updateState((prev) => openTransferNegotiation(prev, relatedPlayer.id, activeMsg.agentOfferType === 'LOAN' ? 'LOAN' : 'BUY'), false);
+                          updateState(
+                            (prev) =>
+                              openTransferNegotiation(
+                                prev,
+                                relatedPlayer.id,
+                                activeMsg.agentOfferType === 'LOAN' ? 'LOAN' : 'BUY',
+                                activeMsg.agentAgenda
+                              ),
+                            false
+                          );
                         }
                         setActiveTab('transfers');
                       }}

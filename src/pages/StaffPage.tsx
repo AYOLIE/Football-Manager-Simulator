@@ -7,6 +7,7 @@ import {
   adjustStaffSalaryAndContract,
   calculateStaffSeverance,
   getRoleSpecificStats,
+  getStaffRoleOverall,
   nominateNationalSquad,
   terminateStaffWithSeverance,
 } from '../engine';
@@ -174,8 +175,8 @@ export const StaffPage: React.FC = () => {
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-zinc-200">{role}</span>
                 {member && (
-                  <span className="px-2 py-0.5 rounded bg-zinc-900 border border-zinc-700 text-zinc-200 text-[11px] font-semibold">
-                    Ø {member.skill}
+                  <span className="px-2 py-0.5 rounded-sm bg-zinc-900 border border-zinc-700 text-zinc-200 text-[11px] font-mono font-semibold">
+                    Fachwert {getStaffRoleOverall(member)}
                   </span>
                 )}
               </div>
@@ -183,9 +184,14 @@ export const StaffPage: React.FC = () => {
               {member ? (
                 <>
                   <div>
-                    <div className="font-semibold text-zinc-100 text-sm flex items-center gap-1.5">
+                    <div className="font-semibold text-zinc-100 text-sm flex items-center gap-1.5 flex-wrap">
                       <CountryFlag code={member.nationalityCode} size="xs" />
-                      {member.firstName} {member.lastName}
+                      <span>{member.firstName} {member.lastName}</span>
+                      {member.specialty.startsWith('Ex-Profi') && (
+                        <span className="text-[9px] px-1.5 py-0.5 rounded-sm border border-amber-800 bg-amber-950/40 text-amber-300 font-mono">
+                          Ex-Profi
+                        </span>
+                      )}
                     </div>
                     <div className="text-[11px] text-zinc-500">{member.age} J. • {member.specialty} • bis {member.contractUntil}</div>
                     <div className="text-[11px] text-zinc-400 mt-0.5">Gehalt: {formatEuro(member.salary)} / Jahr</div>
