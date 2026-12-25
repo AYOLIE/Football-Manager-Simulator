@@ -550,7 +550,39 @@ export function generateWorld(options: GenerateWorldOptions): GameState {
               : attributes.taktik,
       attributes,
       roleAttributes: computeRoleSpecificAttributes(role, attributes, skill),
-      salary: Math.round((tier === 1 ? 380000 : tier === 2 ? 120000 : tier === 3 ? 58000 : 28000) * (skill / 60) / 1000) * 1000,
+      salary:
+        Math.round(
+          ((tier === 1 ? 360000 : tier === 2 ? 115000 : tier === 3 ? 54000 : 26000) *
+            (role === 'Trainer'
+              ? 1.5
+              : role === 'Sportdirektor'
+                ? 1.35
+                : role === 'Athletiktrainer'
+                  ? 0.9
+                  : role === 'Teamarzt'
+                    ? 0.95
+                    : 0.78) *
+            (skill / 60)) /
+            1000
+        ) * 1000,
+      qualificationLabel:
+        skill >= 78
+          ? role === 'Trainer'
+            ? 'Pro-Lizenz'
+            : role === 'Teamarzt' || role === 'Physio'
+              ? 'Facharzt / DOSB'
+              : 'Elite-Diplom'
+          : skill >= 64
+            ? role === 'Trainer'
+              ? 'A-Lizenz'
+              : 'Verbands-Zertifikat'
+            : skill >= 52
+              ? role === 'Trainer'
+                ? 'B-Lizenz'
+                : 'Regionale Lizenz'
+              : 'Basis-Ausbildung',
+      experienceYears: Math.max(2, Math.min(28, Math.round((skill - 32) * 0.4 + rng() * 6))),
+      minClubReputation: skill >= 80 ? 70 : skill >= 68 ? 55 : skill >= 58 ? 42 : 0,
       contractUntil: seasonStartYear + 1 + Math.floor(rng() * 3),
       specialty: pick(rng, ROLE_SPECIALTIES[role]),
     };
@@ -779,10 +811,10 @@ export function generateWorld(options: GenerateWorldOptions): GameState {
     };
   }
 
-  // Generate Free Agent Staff Market (10 per role = 90 free agents)
+  // Generate Free Agent Staff Market (5 per role = 45 realistic free agents)
   for (const role of ALL_STAFF_ROLES) {
-    for (let i = 0; i < 10; i++) {
-      const tier = i < 3 ? 4 : i < 7 ? 3 : i < 9 ? 2 : 1;
+    for (let i = 0; i < 5; i++) {
+      const tier = i < 2 ? 4 : i < 4 ? 3 : 2;
       const fa = createStaff(role, null, tier, 'DE');
       staff[fa.id] = fa;
       freeAgentStaffIds.push(fa.id);
@@ -859,7 +891,7 @@ export function generateWorld(options: GenerateWorldOptions): GameState {
   const safeNat = COUNTRIES_MAP[options.managerNationality] ? options.managerNationality : 'DE';
 
   const baseState: GameState = {
-    version: '0.5.0',
+    version: '0.5.2',
     saveId,
     saveName: options.saveName?.trim() || `${safeManagerName} – ${startClub.shortName}`,
     createdAt: nowIso,
@@ -1052,10 +1084,15 @@ export function ensureSaveCompatibility(raw: GameState): GameState {
   const updatedStaff = { ...raw.staff };
   for (const sid of Object.keys(updatedStaff)) {
     const s = updatedStaff[sid];
-    if (s && !s.roleAttributes) {
+    if (s) {
       updatedStaff[sid] = {
         ...s,
-        roleAttributes: computeRoleSpecificAttributes(s.role, s.attributes, s.skill),
+        roleAttributes: s.roleAttributes ?? computeRoleSpecificAttributes(s.role, s.attributes, s.skill),
+        qualificationLabel:
+          s.qualificationLabel ??
+          (s.skill >= 78 ? 'Elite-Diplom' : s.skill >= 64 ? 'A-Lizenz / Zertifikat' : s.skill >= 52 ? 'B-Lizenz' : 'Basis-Ausbildung'),
+        experienceYears: s.experienceYears ?? Math.max(2, Math.round((s.skill - 30) * 0.35)),
+        minClubReputation: s.minClubReputation ?? (s.skill >= 80 ? 70 : s.skill >= 68 ? 55 : s.skill >= 58 ? 42 : 0),
       };
     }
   }
@@ -1072,7 +1109,7 @@ export function ensureSaveCompatibility(raw: GameState): GameState {
 
   const base: GameState = {
     ...raw,
-    version: '0.5.0',
+    version: '0.5.2',
     leagues: updatedLeagues,
     clubs: updatedClubs,
     players: updatedPlayers,
@@ -1087,6 +1124,25 @@ export function ensureSaveCompatibility(raw: GameState): GameState {
       ? {
           ...raw.youthAcademy,
           trainingFocus: raw.youthAcademy.trainingFocus ?? 'Technik & Ballbesitz',
+          schedule: raw.youthAcademy.schedule ?? {
+            Mo: 'Technik & Ballannahme',
+            Di: 'Passspiel & Übersicht',
+            Mi: 'Defensiv-Schulung',
+            Do: 'Athletik & Tempo',
+            Fr: 'Torabschluss',
+            sessionsPerWeek: 4 as const,
+            intensity: 'Standard' as const,
+          },
+          avgAttendance: raw.youthAcademy.avgAttendance ?? 92,
+          avgLoad: raw.youthAcademy.avgLoad ?? 64,
+          lastCoachNote: raw.youthAcademy.lastCoachNote ?? 'Stabiler Akademiewochenplan mit verlässlicher Beteiligung.',
+          prospects: (raw.youthAcademy.prospects ?? []).map((pr) => ({
+            ...pr,
+            weeklyLoad: pr.weeklyLoad ?? 60,
+            attendanceRate: pr.attendanceRate ?? 92,
+            developmentProgress: pr.developmentProgress ?? 0,
+            lastGrowthDelta: pr.lastGrowthDelta ?? 0,
+          })),
           cohortProfile: raw.youthAcademy.cohortProfile ?? {
             season: `${raw.seasonStartYear}/${String((raw.seasonStartYear + 1) % 100).padStart(2, '0')}`,
             strengths: ['Einsatzbereitschaft', 'Grundtechnik'],

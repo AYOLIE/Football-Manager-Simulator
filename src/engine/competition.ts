@@ -20,6 +20,7 @@ import {
   createInitialTaxLedger,
   evaluateLicensingAudit,
   evaluateTieredObjectivesProgress,
+  generateInvestorOffers,
   generateSponsorOffers,
   triggerSponsorExitClauses,
 } from './financeAndSponsors';
@@ -1157,8 +1158,19 @@ export function resolveSeasonPromotionAndRelegation(state: GameState): {
 
   // Gestufte Saisonziele auswerten & Prämien auszahlen
   let nextSponsors = state.sponsors;
+  const activeInv = state.finances.activeInvestor;
+  const expiredInvestor = Boolean(
+    activeInv?.expiresAtSeasonStartYear && nextSeasonStart >= activeInv.expiresAtSeasonStartYear
+  );
+  if (expiredInvestor && activeInv) {
+    summaryLines.push(`Investor-Vertrag ausgelaufen: ${activeInv.name}`);
+  }
   let nextFinances = {
     ...state.finances,
+    activeInvestor: expiredInvestor ? null : activeInv,
+    availableInvestors: userClubNow
+      ? generateInvestorOffers(userClubNow, nextSeasonStart)
+      : state.finances.availableInvestors,
     pointsDeductedThisSeason: 0,
     taxLedger: userClubNow ? createInitialTaxLedger(userClubNow) : state.finances.taxLedger,
   };

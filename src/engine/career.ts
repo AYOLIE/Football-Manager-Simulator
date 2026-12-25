@@ -16,6 +16,7 @@ import {
 } from './tournaments';
 import { advanceAiTransferMarket, advanceContractUltimatums, generateIncomingAiOffers } from './transfers';
 import { advanceClubFormationFamiliarity, autoPickLineup } from './tactics';
+import { rotateStaffMarketWeekly } from './staffEngine';
 import { advanceWeeklyYouthAndReserve } from './youthAndReserve';
 import {
   applyClubFanDelta,
@@ -760,6 +761,9 @@ export function advanceMatchdayOrchestrator(
     runSafe('Training', (s) => applyWeeklyTraining(s, userClubId));
     runSafe('Nachwuchs', (s) => advanceWeeklyYouthAndReserve(s));
     runSafe('Finanzen', (s) => evaluateWeeklyFinancesAndDebt(s));
+    if (state.currentMatchday % 4 === 0) {
+      runSafe('Arbeitsmarkt', (s) => rotateStaffMarketWeekly(s));
+    }
     runSafe('Governance & Ultras', (s) => evaluateWeeklyGovernanceAndUltras(s));
     runSafe('Saisonziele', (s) => ({
       ...s,

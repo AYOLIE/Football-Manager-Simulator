@@ -22,15 +22,15 @@ export const ALL_STAFF_ROLES: readonly StaffRole[] = [
 ] as const;
 
 export const STAFF_ROLE_STAT_LABELS: Record<StaffRole, readonly [string, string, string]> = {
-  Trainer: ['Taktik', 'Spielentwicklung', 'Menschenführung'],
-  Athletiktrainer: ['Kondition', 'Belastungssteuerung', 'Schnelligkeit'],
-  Physio: ['Physiotherapie', 'Reha-Tempo', 'Prävention'],
-  Teamarzt: ['Diagnostik', 'Sportmedizin', 'Rückfall-Schutz'],
-  Scout: ['Spielerbewertung', 'Netzwerk', 'Potenzialblick'],
-  Sportdirektor: ['Verhandlung', 'Marktkenntnis', 'Vertragsgeschick'],
-  Jugendleiter: ['Nachwuchskonzept', 'Talenterkennung', 'Akademie-Leitung'],
-  Jugendcoach: ['Jugendtraining', 'Technikschulung', 'Charakterformung'],
-  Jugendscout: ['U19-Sichtung', 'Potenzialprognose', 'Regionale Kontakte'],
+  Trainer: ['Taktik & System', 'Spielerentwicklung', 'Kabinenführung'],
+  Athletiktrainer: ['Ausdauer & Kraft', 'Belastungssteuerung', 'Schnelligkeit'],
+  Physio: ['Physiotherapie', 'Regenerationstempo', 'Verletzungsprävention'],
+  Teamarzt: ['Diagnostik', 'Sportmedizin', 'Reha-Sicherheit'],
+  Scout: ['Spielerbewertung', 'Marktnetzwerk', 'Potenzialblick'],
+  Sportdirektor: ['Verhandlungsgeschick', 'Transfermarkt', 'Vertragsplanung'],
+  Jugendleiter: ['Akademie-Konzept', 'Talentsichtung', 'Strukturführung'],
+  Jugendcoach: ['Technikschulung', 'Jugendtraining', 'Persönlichkeitsentwicklung'],
+  Jugendscout: ['Nachwuchssichtung', 'Entwicklungsprognose', 'Regionalkontakte'],
 };
 
 export interface StaffSubAttributes {
@@ -55,4 +55,7 @@ export interface StaffMember {
   salary: number;
   contractUntil: number;
   specialty: string;
+  qualificationLabel?: string;
+  experienceYears?: number;
+  minClubReputation?: number;
 }

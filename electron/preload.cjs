@@ -9,4 +9,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
   exportSaveDialog: (defaultFileName, jsonString) =>
     ipcRenderer.invoke('save:exportDialog', defaultFileName, jsonString),
   importFileDialog: () => ipcRenderer.invoke('save:importDialog'),
+  getUpdateStatus: () => ipcRenderer.invoke('updater:getStatus'),
+  checkForUpdates: () => ipcRenderer.invoke('updater:check'),
+  downloadUpdate: () => ipcRenderer.invoke('updater:download'),
+  installUpdate: () => ipcRenderer.invoke('updater:install'),
+  onUpdateStatus: (callback) => {
+    const listener = (_event, state) => callback(state);
+    ipcRenderer.on('updater:status', listener);
+    return () => ipcRenderer.removeListener('updater:status', listener);
+  },
 });

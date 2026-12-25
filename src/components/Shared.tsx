@@ -17,7 +17,7 @@ export const AppLogo: React.FC<{ size?: 'sm' | 'md' | 'lg'; className?: string }
   const cls = size === 'sm' ? 'w-7 h-7' : size === 'lg' ? 'w-11 h-11' : 'w-9 h-9';
   return (
     <div
-      className={`${cls} rounded-sm bg-zinc-200/95 p-1 flex items-center justify-center shrink-0 border border-zinc-700 ${className}`}
+      className={`${cls} rounded-[2px] bg-[#1e222a] p-1 flex items-center justify-center shrink-0 border border-[#2b303b] ${className}`}
     >
       <img
         src="./logo.png"
@@ -46,7 +46,7 @@ export const ClubBadge: React.FC<{
   if (badgeUrl && !imgFailed) {
     return (
       <div
-        className={`${cls} rounded-sm bg-zinc-900 border border-zinc-700 flex items-center justify-center shrink-0 overflow-hidden p-0.5`}
+        className={`${cls} rounded-[2px] bg-[#171a20] border border-[#2b303b] flex items-center justify-center shrink-0 overflow-hidden p-0.5`}
       >
         <img
           src={badgeUrl}
@@ -72,9 +72,9 @@ export const PositionPill: React.FC<{ position: string; size?: 'xs' | 'sm' }> = 
   position,
   size = 'sm',
 }) => {
-  const sz = size === 'xs' ? 'px-1 py-0.5 text-[10px]' : 'px-1.5 py-0.5 text-[11px]';
+  const sz = size === 'xs' ? 'px-1 py-0 text-[10px]' : 'px-1.5 py-0.5 text-[10px]';
   return (
-    <span className={`inline-flex items-center justify-center rounded-sm border border-zinc-700 bg-zinc-900 text-zinc-200 font-mono font-medium ${sz}`}>
+    <span className={`inline-flex items-center justify-center rounded-[2px] border border-[#2b303b] bg-[#1e222a] text-[#d3d8e2] font-mono font-semibold ${sz}`}>
       {position}
     </span>
   );
@@ -86,13 +86,13 @@ export const ToastBanner: React.FC<{
   if (!toast) return null;
   const styles =
     toast.type === 'success'
-      ? 'bg-emerald-950 border-emerald-800 text-emerald-100'
+      ? 'bg-[#171a20] border-[#3d6b52] text-[#d8eadf]'
       : toast.type === 'error'
-        ? 'bg-rose-950 border-rose-800 text-rose-100'
-        : 'bg-[#12151a] border-zinc-700 text-zinc-100';
+        ? 'bg-[#171a20] border-[#7a3a3a] text-[#efd4d4]'
+        : 'bg-[#171a20] border-[#3d4452] text-[#e6e9ef]';
   return (
     <div
-      className={`fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded border text-xs font-medium ${styles}`}
+      className={`fixed bottom-4 right-4 z-50 px-3.5 py-2 rounded-[2px] border text-xs font-medium ${styles}`}
     >
       {toast.message}
     </div>

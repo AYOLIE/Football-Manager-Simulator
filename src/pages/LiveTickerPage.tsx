@@ -43,6 +43,7 @@ import {
 } from '../engine';
 import { ClubBadge, PositionPill } from '../components/Shared';
 import { SubstitutionCompareModal } from '../components/SubstitutionCompareModal';
+import { TacticalPitchMap } from '../components/TacticalPitchMap';
 
 const SPEEDS: readonly MatchSpeed[] = ['1x', '2x', '5x', 'Sofort'];
 
@@ -60,61 +61,61 @@ function getEventVisual(type: MatchEventType): EventVisual {
       return {
         cardCls:
           type === 'OWN_GOAL'
-            ? 'bg-rose-950/45 border-rose-800 text-rose-100 font-semibold'
-            : 'bg-emerald-950/55 border-emerald-800 text-emerald-100 font-semibold',
-        badgeLabel: type === 'OWN_GOAL' ? 'EIGENTOR' : 'TOR',
-        badgeCls: type === 'OWN_GOAL' ? 'bg-rose-800 text-white' : 'bg-emerald-700 text-white',
+            ? 'bg-[#1a1718] border-[#2b303b] border-l-2 border-l-[#9a4b4b] text-[#f0dede] font-semibold'
+            : 'bg-[#151c18] border-[#2b303b] border-l-2 border-l-[#4f8665] text-[#e1efe6] font-semibold',
+        badgeLabel: type === 'OWN_GOAL' ? '[EIGENTOR]' : '[TOR]',
+        badgeCls: type === 'OWN_GOAL' ? 'text-[#c97c7c]' : 'text-[#7db090]',
         Icon: Flame,
       };
     case 'RED_CARD':
     case 'YELLOW_RED_CARD':
       return {
-        cardCls: 'bg-rose-950/55 border-rose-800 text-rose-100 font-semibold',
-        badgeLabel: type === 'RED_CARD' ? 'ROT' : 'G/R',
-        badgeCls: 'bg-rose-700 text-white',
+        cardCls: 'bg-[#1a1617] border-[#2b303b] border-l-2 border-l-[#9a4b4b] text-[#f0dede] font-semibold',
+        badgeLabel: type === 'RED_CARD' ? '[ROT]' : '[G/R]',
+        badgeCls: 'text-[#d17f7f]',
         Icon: OctagonAlert,
       };
     case 'INJURY':
       return {
-        cardCls: 'bg-amber-950/45 border-amber-800 text-amber-100 font-semibold',
-        badgeLabel: 'VERL.',
-        badgeCls: 'bg-amber-700 text-white',
+        cardCls: 'bg-[#1b1a16] border-[#2b303b] border-l-2 border-l-[#a48a46] text-[#ebe3ce] font-medium',
+        badgeLabel: '[VERL.]',
+        badgeCls: 'text-[#cbb068]',
         Icon: HeartPulse,
       };
     case 'YELLOW_CARD':
       return {
-        cardCls: 'bg-yellow-950/30 border-yellow-800 text-yellow-100',
-        badgeLabel: 'GELB',
-        badgeCls: 'bg-yellow-600 text-zinc-950',
+        cardCls: 'bg-[#171a20] border-[#2b303b] border-l-2 border-l-[#9c8a47] text-[#d6dae3]',
+        badgeLabel: '[GELB]',
+        badgeCls: 'text-[#ccb96c]',
         Icon: Flag,
       };
     case 'WOODWORK':
       return {
-        cardCls: 'bg-sky-950/35 border-sky-800 text-sky-100',
-        badgeLabel: 'ALU',
-        badgeCls: 'bg-sky-700 text-white',
+        cardCls: 'bg-[#171a20] border-[#2b303b] border-l-2 border-l-[#5d7b99] text-[#d6dae3]',
+        badgeLabel: '[ALU]',
+        badgeCls: 'text-[#89a9c7]',
         Icon: Sparkles,
       };
     case 'SUBSTITUTION':
       return {
-        cardCls: 'bg-zinc-900 border-zinc-700 text-zinc-200',
-        badgeLabel: 'WECHSEL',
-        badgeCls: 'bg-zinc-700 text-zinc-100',
+        cardCls: 'bg-[#171a20] border-[#2b303b] border-l-2 border-l-[#556070] text-[#cfd4df]',
+        badgeLabel: '[WECHSEL]',
+        badgeCls: 'text-[#9aa4b6]',
         Icon: ArrowLeftRight,
       };
     case 'HALFTIME':
     case 'FULLTIME':
       return {
-        cardCls: 'bg-zinc-900 border-zinc-700 text-zinc-100 font-semibold',
-        badgeLabel: type === 'HALFTIME' ? 'HZ' : 'ENDE',
-        badgeCls: 'bg-zinc-200 text-zinc-950',
+        cardCls: 'bg-[#1e222a] border-[#3d4452] text-[#e6e9ef] font-semibold',
+        badgeLabel: type === 'HALFTIME' ? '[HZ]' : '[ENDE]',
+        badgeCls: 'text-[#d3d8e2]',
         Icon: Clock,
       };
     default:
       return {
-        cardCls: 'bg-[#0b0d10] border-zinc-800 text-zinc-300',
-        badgeLabel: type === 'OFFSIDE' ? 'ABSEITS' : type === 'KICKOFF' ? 'ANSTOSS' : 'AKTION',
-        badgeCls: 'bg-zinc-800 text-zinc-300',
+        cardCls: 'bg-[#14171d] border-[#242832] text-[#a5aebf]',
+        badgeLabel: type === 'OFFSIDE' ? '[ABSEITS]' : type === 'KICKOFF' ? '[ANSTOSS]' : '[AKTION]',
+        badgeCls: 'text-[#7f8899]',
         Icon: Radio,
       };
   }
@@ -564,18 +565,45 @@ export const LiveTickerPage: React.FC = () => {
           </div>
         )}
 
-        {/* Startelf (11 Slots) | Bank & Restlicher Kader + Sperren */}
+        {/* Spielfeld-Karte & Startelf | Bank & Restlicher Kader + Sperren */}
         <div className="grid grid-cols-1 md:grid-cols-12 gap-4 text-xs">
-          <section className="md:col-span-6 bg-[#12151a] border border-zinc-800 rounded overflow-hidden">
-            <div className="px-4 py-2 bg-[#0b0d10] border-b border-zinc-800 flex items-center justify-between">
-              <span className="font-semibold text-zinc-200">
-                Startelf — {myClub.name} ({currentFormation})
-              </span>
-              <span className="text-[10px] text-zinc-500">
-                {subOut ? 'Jetzt rechts Ersatzspieler anklicken' : 'Slot klicken zum Tauschen'}
-              </span>
+          <section className="md:col-span-6 space-y-3">
+            <div className="bg-[#171a20] border border-[#2b303b] rounded-[2px] p-3 space-y-2">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-semibold text-zinc-200">
+                  Spielfeld — {myClub.name} ({currentFormation})
+                </span>
+                <span className="text-[10px] text-zinc-500">
+                  {subOut ? 'Jetzt rechts Ersatzspieler anklicken' : 'Position klicken zum Tauschen'}
+                </span>
+              </div>
+              <TacticalPitchMap
+                formation={currentFormation}
+                lineupBySlot={myClub.tactics.lineup}
+                players={gameState.players}
+                selectedSlotId={selectedIntroSlotId}
+                captainId={myClub.tactics.captainId}
+                onSelectSlot={(slotId, p) => {
+                  if (!p) return;
+                  if (selectedIntroSlotId === slotId) {
+                    setSelectedIntroSlotId(null);
+                    setSubOut('');
+                  } else {
+                    setSelectedIntroSlotId(slotId);
+                    setSubOut(p.id);
+                  }
+                }}
+              />
             </div>
-            <div className="divide-y divide-zinc-800/80">
+
+            <div className="bg-[#171a20] border border-[#2b303b] rounded-[2px] overflow-hidden">
+              <div className="px-3.5 py-2 bg-[#111317] border-b border-[#2b303b] flex items-center justify-between">
+                <span className="font-semibold text-zinc-200">
+                  Startelf-Liste ({currentFormation})
+                </span>
+                <span className="text-[10px] text-zinc-500">11 Spieler</span>
+              </div>
+              <div className="divide-y divide-[#242832] max-h-56 overflow-y-auto">
               {slots.map((slot) => {
                 const id = myClub.tactics.lineup[slot.slotId];
                 const p = id ? gameState.players[id] : null;
@@ -593,8 +621,8 @@ export const LiveTickerPage: React.FC = () => {
                         setSubOut(id);
                       }
                     }}
-                    className={`px-3.5 py-2 flex items-center justify-between cursor-pointer ${
-                      isSelected ? 'bg-zinc-800 text-zinc-100' : 'hover:bg-zinc-900/70'
+                    className={`px-3.5 py-1.5 flex items-center justify-between cursor-pointer ${
+                      isSelected ? 'bg-[#2a313c] text-zinc-100' : 'hover:bg-[#1e222a]'
                     }`}
                   >
                     <div className="flex items-center gap-2 min-w-0">
@@ -606,16 +634,16 @@ export const LiveTickerPage: React.FC = () => {
                             {p.firstName} {p.lastName}
                           </span>
                           {myClub.tactics.captainId === p.id && (
-                            <span className="text-[10px] text-amber-400 font-mono">[K]</span>
+                            <span className="text-[10px] text-zinc-400 font-mono">[K]</span>
                           )}
                         </>
                       ) : (
-                        <span className="text-rose-400">Unbesetzt</span>
+                        <span className="text-[#c97c7c]">Unbesetzt</span>
                       )}
                     </div>
                     {p && (
                       <div className="flex items-center gap-2.5 text-[11px] font-mono shrink-0">
-                        <span className={p.freshness < 55 ? 'text-rose-400' : 'text-zinc-400'}>{p.freshness}%</span>
+                        <span className={p.freshness < 55 ? 'text-[#c97c7c]' : 'text-zinc-400'}>{p.freshness}%</span>
                         <span className="text-zinc-500 hidden sm:inline">F {p.form}</span>
                         <span className="text-zinc-100 font-semibold w-6 text-right">{p.attributes.overall}</span>
                       </div>
@@ -623,6 +651,7 @@ export const LiveTickerPage: React.FC = () => {
                   </div>
                 );
               })}
+              </div>
             </div>
           </section>
 
@@ -825,21 +854,37 @@ export const LiveTickerPage: React.FC = () => {
 
   const renderSideEvent = (ev: MatchEvent) => {
     const vis = getEventVisual(ev.type);
-    const Icon = vis.Icon;
     return (
-      <div key={ev.id} className={`px-2.5 py-1.5 rounded-sm border text-[11px] flex items-start gap-2 ${vis.cardCls}`}>
-        <span className="font-mono font-semibold text-zinc-400 shrink-0 mt-0.5">
+      <div key={ev.id} className={`px-2 py-1.5 rounded-[2px] border text-[11px] flex items-start gap-2 ${vis.cardCls}`}>
+        <span className="font-mono font-semibold text-zinc-500 shrink-0 w-9">
           {formatMatchMinuteLabel(ev.minute, session.inExtraTime)}
         </span>
-        <div className="min-w-0 flex-1 space-y-0.5">
-          <span className={`inline-flex items-center gap-1 px-1 py-0.5 rounded-sm text-[9px] font-semibold ${vis.badgeCls}`}>
-            <Icon className="w-2.5 h-2.5" /> {vis.badgeLabel}
+        <div className="min-w-0 flex-1 leading-snug">
+          <span className={`font-mono text-[10px] font-semibold mr-1.5 ${vis.badgeCls}`}>
+            {vis.badgeLabel}
           </span>
-          <div className="leading-snug">{ev.text}</div>
+          <span>{ev.text}</span>
         </div>
       </div>
     );
   };
+
+  const redCardedIds = new Set<string>(
+    session.events
+      .filter((ev) => (ev.type === 'RED_CARD' || ev.type === 'YELLOW_RED_CARD') && ev.primaryPlayerId)
+      .map((ev) => ev.primaryPlayerId as string)
+  );
+  const liveLineupBySlot: Record<string, string | null> = {};
+  const liveFormation: FormationName = FORMATIONS[myClub.tactics.formation]
+    ? myClub.tactics.formation
+    : '4-4-2';
+  const liveSlots = FORMATIONS[liveFormation];
+  liveSlots.forEach((slot, idx) => {
+    liveLineupBySlot[slot.slotId] =
+      myActiveLineup.find((id) => myClub.tactics.lineup[slot.slotId] === id) ??
+      myActiveLineup[idx] ??
+      null;
+  });
 
   const reversedEvents = [...session.events].reverse();
   const homeEvents = reversedEvents.filter((ev) => ev.clubId === session.homeClubId);
@@ -892,11 +937,9 @@ export const LiveTickerPage: React.FC = () => {
                 {session.homeScore} : {session.awayScore}
               </span>
             </div>
-            <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-sm border border-zinc-700 bg-[#0b0d10] text-2xl font-mono font-bold text-emerald-400">
+            <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-[2px] border border-[#3d4452] bg-[#111317] text-2xl font-mono font-semibold text-[#e6e9ef]">
               <Clock className="w-4 h-4 text-zinc-500" />
-              {session.isFinished
-                ? formatMatchMinuteLabel(session.minute, session.inExtraTime)
-                : formatMatchMinuteLabel(session.minute, session.inExtraTime)}
+              {formatMatchMinuteLabel(session.minute, session.inExtraTime)}
             </div>
             {session.minute >= 80 && !session.isFinished && Math.abs(session.homeScore - session.awayScore) <= 1 && (
               <div className="text-[10px] text-amber-300 font-mono">
@@ -970,17 +1013,17 @@ export const LiveTickerPage: React.FC = () => {
             </div>
           )}
 
-          <div className="pt-2 border-t border-zinc-800 space-y-2">
-            <div className="flex items-center justify-center gap-1">
+          <div className="pt-2 border-t border-[#2b303b] space-y-2">
+            <div className="inline-flex w-full border border-[#2b303b] bg-[#111317]">
               {SPEEDS.map((sp) => (
                 <button
                   key={sp}
                   onClick={() => setSpeed(sp)}
                   disabled={session.isFinished}
-                  className={`px-2.5 py-1 rounded-sm border text-[10px] font-mono font-semibold ${
+                  className={`flex-1 py-1 text-[10px] font-mono font-semibold border-r border-[#2b303b] last:border-r-0 ${
                     speed === sp
-                      ? 'bg-zinc-100 text-zinc-950 border-zinc-100'
-                      : 'bg-[#0b0d10] text-zinc-400 border-zinc-800 hover:text-zinc-100'
+                      ? 'bg-[#2a313c] text-white'
+                      : 'bg-[#111317] text-zinc-400 hover:bg-[#1e222a] hover:text-zinc-100'
                   }`}
                 >
                   {sp}
@@ -1033,7 +1076,7 @@ export const LiveTickerPage: React.FC = () => {
                 </div>
 
                 {subOpen && (
-                  <div className="pt-2 border-t border-zinc-800 space-y-1.5 text-[11px]">
+                  <div className="pt-2 border-t border-[#2b303b] space-y-2 text-[11px] text-left">
                     <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-zinc-400">
                       <span>
                         Kontingent: {quotaInfo.subsUsed}/{quotaInfo.maxSubs} Wechsel • Slots {quotaInfo.slotsUsed}/{quotaInfo.maxSlots}
@@ -1051,11 +1094,24 @@ export const LiveTickerPage: React.FC = () => {
                       </span>
                     </div>
                     {!quotaInfo.allowed && quotaInfo.reason && (
-                      <div className="text-[10px] text-rose-300 bg-rose-950/35 border border-rose-800/70 rounded-sm px-2 py-1">
+                      <div className="text-[10px] text-[#e6b3b3] bg-[#251818] border border-[#7a3a3a] rounded-[2px] px-2 py-1">
                         {quotaInfo.reason}
                       </div>
                     )}
-                    <select value={subOut} onChange={(e) => setSubOut(e.target.value)} className="w-full px-2 py-1.5 rounded-sm bg-[#0b0d10] border border-zinc-700 text-zinc-100">
+                    <TacticalPitchMap
+                      compact
+                      formation={liveFormation}
+                      lineupBySlot={liveLineupBySlot}
+                      players={gameState.players}
+                      selectedPlayerId={subOut || null}
+                      captainId={myClub.tactics.captainId}
+                      redCardedIds={redCardedIds}
+                      onSelectSlot={(_slotId, p) => {
+                        if (!p || redCardedIds.has(p.id)) return;
+                        setSubOut(p.id);
+                      }}
+                    />
+                    <select value={subOut} onChange={(e) => setSubOut(e.target.value)} className="w-full px-2 py-1.5 rounded-[2px] bg-[#111317] border border-[#2b303b] text-zinc-100">
                       <option value="">Spieler raus…</option>
                       {myActiveLineup.map((id) => (
                         <option key={id} value={id}>
@@ -1063,7 +1119,7 @@ export const LiveTickerPage: React.FC = () => {
                         </option>
                       ))}
                     </select>
-                    <select value={subIn} onChange={(e) => setSubIn(e.target.value)} className="w-full px-2 py-1.5 rounded-sm bg-[#0b0d10] border border-zinc-700 text-zinc-100">
+                    <select value={subIn} onChange={(e) => setSubIn(e.target.value)} className="w-full px-2 py-1.5 rounded-[2px] bg-[#111317] border border-[#2b303b] text-zinc-100">
                       <option value="">Spieler rein…</option>
                       {myBench.map((id) => (
                         <option key={id} value={id}>
@@ -1074,7 +1130,7 @@ export const LiveTickerPage: React.FC = () => {
                     <button
                       onClick={openLiveSwapCompare}
                       disabled={!subOut || !subIn || !quotaInfo.allowed}
-                      className="w-full py-1.5 rounded-sm bg-emerald-700 hover:bg-emerald-600 disabled:opacity-40 text-white font-semibold"
+                      className="w-full py-1.5 rounded-[2px] border border-[#3d6b52] bg-[#1e3528] hover:bg-[#274634] disabled:opacity-40 text-zinc-100 font-semibold"
                     >
                       Split-Sheet öffnen & vergleichen
                     </button>

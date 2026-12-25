@@ -79,7 +79,7 @@ export const DashboardPage: React.FC = () => {
       } else {
         setSkipIndex((idx) => idx + 1);
       }
-    }, 135);
+    }, 480);
     return () => clearTimeout(timer);
   }, [skipSteps, skipIndex, skipPausedStop, startMatchdayLive]);
 
@@ -548,18 +548,32 @@ export const DashboardPage: React.FC = () => {
 
             {/* Tages-Skip-Fortschritt & Postfach-Stopp */}
             {skipSteps && (
-              <div className="border border-zinc-700 bg-[#0b0d10] rounded-sm p-3 space-y-2 text-xs">
+              <div className="border border-[#3d4452] bg-[#111317] rounded-[2px] p-3 space-y-2 text-xs">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold text-zinc-200">
                     {skipSteps[skipIndex]?.dayLabel} — {skipSteps[skipIndex]?.note}
                   </span>
-                  <span className="font-mono text-[10px] text-zinc-500">
-                    Tag {skipIndex + 1}/{skipSteps.length}
-                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="font-mono text-[10px] text-zinc-500">
+                      Tag {skipIndex + 1}/{skipSteps.length}
+                    </span>
+                    {!skipPausedStop && (
+                      <button
+                        onClick={() => {
+                          setSkipSteps(null);
+                          setSkipIndex(0);
+                          startMatchdayLive();
+                        }}
+                        className="px-2 py-0.5 rounded-[2px] border border-[#3d4452] bg-[#1e222a] hover:bg-[#2a313c] text-[10px] text-zinc-200"
+                      >
+                        Direkt vorrücken
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <div className="w-full h-1 bg-zinc-800 overflow-hidden">
+                <div className="w-full h-1 bg-[#242832] overflow-hidden">
                   <div
-                    className="h-full bg-emerald-600 transition-all duration-100"
+                    className="h-full bg-[#5b667a] transition-all duration-300"
                     style={{ width: `${Math.round(((skipIndex + 1) / skipSteps.length) * 100)}%` }}
                   />
                 </div>
@@ -777,7 +791,7 @@ export const DashboardPage: React.FC = () => {
       </div>
 
       <div className="flex items-center justify-between text-[11px] text-zinc-500 pt-1">
-        <span>Fokus: Deutschland (1. BL bis 5 Regionalligen) • Version 0.5.0</span>
+        <span>Fokus: Deutschland (1. BL bis 5 Regionalligen) • Version 0.5.2</span>
         <button
           onClick={() => updateState((prev) => triggerManualDismissal(prev, 'Vorstands-Demo-Entlassung'), false)}
           className="text-zinc-500 hover:text-rose-400 flex items-center gap-1"

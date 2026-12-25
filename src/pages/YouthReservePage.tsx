@@ -2,7 +2,10 @@ import React, { useState } from 'react';
 import { GraduationCap, Handshake, Sparkles, Users } from 'lucide-react';
 import { useGame } from '../store/gameStore';
 import {
+  ALL_YOUTH_MODULES,
+  createDefaultYouthSchedule,
   establishPartnership,
+  evaluateYouthScheduleImpact,
   getAvailablePartnerClubs,
   inspectPartnershipEligibility,
   promoteYouthProspect,
@@ -16,14 +19,16 @@ import {
   setYouthTrainingFocus,
   terminatePartnership,
   unlockReserveTeam,
+  updateYouthSchedule,
   upgradeYouthAcademyLevel,
 } from '../engine';
-import type { YouthTrainingFocus } from '../types';
+import type { YouthSessionModule, YouthTrainingFocus } from '../types';
 import { ClubBadge, CountryFlag, PositionPill, formatEuro } from '../components/Shared';
 
 export const YouthReservePage: React.FC = () => {
   const { gameState, updateState, showToast } = useGame();
   const [tab, setTab] = useState<'u23' | 'academy' | 'farm'>('u23');
+  const [cohortFilter, setCohortFilter] = useState<'ALL' | 'U16' | 'U17' | 'U19'>('ALL');
   const [loanChoice, setLoanChoice] = useState<Record<string, string>>({});
   const [feeOffers, setFeeOffers] = useState<Record<string, number>>({});
 
@@ -236,39 +241,151 @@ export const YouthReservePage: React.FC = () => {
             </div>
           </div>
 
-          <div className="bg-[#12151a] border border-zinc-800 rounded overflow-hidden">
+          <div className="bg-[#171a20] border border-[#2b303b] rounded-[2px] p-4 space-y-3 text-xs">
+            {(() => {
+              const sched = academy.schedule ?? createDefaultYouthSchedule();
+              const impact = evaluateYouthScheduleImpact(academy, club);
+              return (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2b303b] pb-2">
+                    <div>
+                      <div className="font-semibold text-zinc-100">Akademie-Wochenplan (Mo–Fr)</div>
+                      <div className="text-[11px] text-zinc-400">{impact.coachNote}</div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3 font-mono text-[11px]">
+                      <span className="text-zinc-300">Belastung: <strong>{impact.avgLoad}%</strong></span>
+                      <span className="text-zinc-300">Anwesenheit: <strong>{impact.avgAttendance}%</strong></span>
+                      <span className="text-zinc-400">Tempo: ×{impact.growthFactor.toFixed(2)}</span>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-5 lg:grid-cols-7 gap-2">
+                    {(['Mo', 'Di', 'Mi', 'Do', 'Fr'] as const).map((day) => (
+                      <div key={day} className="space-y-1">
+                        <label className="block text-[10px] font-mono text-zinc-500">{day}</label>
+                        <select
+                          value={sched[day]}
+                          onChange={(e) =>
+                            updateState(
+                              (prev) => updateYouthSchedule(prev, { [day]: e.target.value as YouthSessionModule }),
+                              false
+                            )
+                          }
+                          className="w-full px-1.5 py-1 rounded-[2px] bg-[#111317] border border-[#2b303b] text-[11px] text-zinc-100"
+                        >
+                          {ALL_YOUTH_MODULES.map((m) => (
+                            <option key={m} value={m}>{m}</option>
+                          ))}
+                        </select>
+                      </div>
+                    ))}
+                    <div className="space-y-1">
+                      <label className="block text-[10px] font-mono text-zinc-500">Einheiten / W.</label>
+                      <select
+                        value={sched.sessionsPerWeek}
+                        onChange={(e) =>
+                          updateState(
+                            (prev) => updateYouthSchedule(prev, { sessionsPerWeek: Number(e.target.value) as 3 | 4 | 5 | 6 }),
+                            false
+                          )
+                        }
+                        className="w-full px-1.5 py-1 rounded-[2px] bg-[#111317] border border-[#2b303b] text-[11px] text-zinc-100"
+                      >
+                        <option value={3}>3 Einheiten</option>
+                        <option value={4}>4 Einheiten</option>
+                        <option value={5}>5 Einheiten</option>
+                        <option value={6}>6 Einheiten</option>
+                      </select>
+                    </div>
+                    <div className="space-y-1">
+                      <label className="block text-[10px] font-mono text-zinc-500">Intensität</label>
+                      <select
+                        value={sched.intensity}
+                        onChange={(e) =>
+                          updateState(
+                            (prev) => updateYouthSchedule(prev, { intensity: e.target.value as 'Dosiert' | 'Standard' | 'Intensiv' }),
+                            false
+                          )
+                        }
+                        className="w-full px-1.5 py-1 rounded-[2px] bg-[#111317] border border-[#2b303b] text-[11px] text-zinc-100"
+                      >
+                        <option value="Dosiert">Dosiert</option>
+                        <option value="Standard">Standard</option>
+                        <option value="Intensiv">Intensiv</option>
+                      </select>
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
+          </div>
+
+          <div className="bg-[#171a20] border border-[#2b303b] rounded-[2px] overflow-hidden">
+            <div className="px-3.5 py-2 bg-[#111317] border-b border-[#2b303b] flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-zinc-200">Nachwuchskader & Entwicklung</span>
+              <div className="flex gap-1">
+                {(['ALL', 'U16', 'U17', 'U19'] as const).map((g) => (
+                  <button
+                    key={g}
+                    onClick={() => setCohortFilter(g)}
+                    className={`px-2 py-0.5 rounded-[2px] border text-[10px] font-mono ${
+                      cohortFilter === g
+                        ? 'bg-[#2a313c] border-[#4c5567] text-white'
+                        : 'bg-[#171a20] border-[#2b303b] text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    {g === 'ALL' ? 'Alle' : g}
+                  </button>
+                ))}
+              </div>
+            </div>
             <table className="w-full text-xs">
-              <thead className="bg-[#0b0d10] text-zinc-500 uppercase text-[10px] border-b border-zinc-800">
+              <thead className="bg-[#111317] text-zinc-500 uppercase text-[10px] border-b border-[#2b303b]">
                 <tr>
                   <th className="py-2 px-3 text-left">Talent</th>
                   <th className="py-2 px-2 text-center">Jahrgang</th>
                   <th className="py-2 px-2 text-center">Pos</th>
                   <th className="py-2 px-2 text-center">OVR</th>
                   <th className="py-2 px-2 text-center">Förderstufe</th>
+                  <th className="py-2 px-2 text-left">Entwicklung / Präsenz</th>
                   <th className="py-2 px-2 text-left">Prognose</th>
                   <th className="py-2 px-3 text-right">Aktion</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-zinc-800/70">
-                {academy.prospects.map((pr) => (
+              <tbody className="divide-y divide-[#242832]">
+                {academy.prospects
+                  .filter((pr) => cohortFilter === 'ALL' || pr.team === cohortFilter)
+                  .map((pr) => (
                   <tr key={pr.id}>
                     <td className="py-2 px-3 text-zinc-100 font-medium flex items-center gap-1.5">
                       <CountryFlag code={pr.nationalityCode} size="xs" />
                       {pr.firstName} {pr.lastName} ({pr.age} J.)
                     </td>
-                    <td className="py-2 px-2 text-center text-zinc-400">{pr.team}</td>
+                    <td className="py-2 px-2 text-center text-zinc-400 font-mono">{pr.team}</td>
                     <td className="py-2 px-2 text-center"><PositionPill position={pr.position} size="xs" /></td>
-                    <td className="py-2 px-2 text-center font-semibold text-zinc-100">{pr.overall}</td>
+                    <td className="py-2 px-2 text-center font-semibold font-mono text-zinc-100">
+                      {pr.overall}
+                      {(pr.lastGrowthDelta ?? 0) > 0 && (
+                        <span className="ml-1 text-[10px] text-[#7db090]">+{pr.lastGrowthDelta}</span>
+                      )}
+                    </td>
                     <td className="py-2 px-2 text-center">
                       <select
                         value={pr.developmentTier ?? 'Basis'}
                         onChange={(e) => updateState((prev) => setYouthProspectTier(prev, pr.id, e.target.value as 'Basis' | 'Förderkader' | 'Elite-Förderung'), false)}
-                        className="px-1.5 py-0.5 rounded bg-[#0b0d10] border border-zinc-700 text-[10px] text-zinc-200"
+                        className="px-1.5 py-0.5 rounded-[2px] bg-[#111317] border border-[#2b303b] text-[10px] text-zinc-200"
                       >
                         <option value="Basis">Basis</option>
                         <option value="Förderkader">Förderkader</option>
                         <option value="Elite-Förderung">Elite</option>
                       </select>
+                    </td>
+                    <td className="py-2 px-2 min-w-[120px]">
+                      <div className="h-1.5 w-full bg-[#242832] overflow-hidden">
+                        <div className="h-full bg-[#4f8665]" style={{ width: `${Math.min(100, pr.developmentProgress ?? 0)}%` }} />
+                      </div>
+                      <div className="mt-0.5 font-mono text-[9px] text-zinc-400">
+                        {pr.developmentProgress ?? 0}% • Anwes. {pr.attendanceRate ?? 92}% • Last {pr.weeklyLoad ?? 60}%
+                      </div>
                     </td>
                     <td className="py-2 px-2 text-[11px] text-zinc-400">
                       <span className={pr.talentLabel === 'Goldenes Talent' ? 'text-amber-300 font-medium' : 'text-zinc-300'}>

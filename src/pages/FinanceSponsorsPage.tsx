@@ -8,7 +8,6 @@ import {
   Scale,
   Shirt,
   ShoppingBag,
-  Users,
   Vote,
 } from 'lucide-react';
 import type { SponsorExitClauseType } from '../types';
@@ -114,7 +113,7 @@ export const FinanceSponsorsPage: React.FC = () => {
           {([
             ['sponsoren', 'Sponsoren'],
             ['merch', 'Merch & Trikot'],
-            ['lizenz', 'Lizenz & Verein'],
+            ['lizenz', 'Lizenz & Steuern'],
             ['investoren', 'Investoren'],
           ] as const).map(([k, lbl]) => (
             <button
@@ -232,8 +231,8 @@ export const FinanceSponsorsPage: React.FC = () => {
               </span>
             </div>
             {sp.availableOffers.length === 0 ? (
-              <div className="bg-[#12151a] border border-zinc-800 rounded p-4 text-xs text-zinc-500">
-                Aktuell keine weiteren Angebote auf dem Tisch.
+              <div className="bg-[#171a20] border border-[#2b303b] rounded-[2px] p-4 text-xs text-zinc-500">
+                Aktuell keine weiteren Angebote auf dem Tisch. Neue Sponsoren-Anfragen treffen rotierend im Saisonverlauf ein.
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -258,6 +257,7 @@ export const FinanceSponsorsPage: React.FC = () => {
                           </div>
                           <div className="text-[10px] text-zinc-500">
                             Klausel: {SPONSOR_EXIT_CLAUSE_LABELS[offer.exitClause ?? 'KEINE']} • Geduld: {offer.negotiationPatience ?? 3}/3
+                            {offer.expiresMatchday ? ` • Gültig bis ST ${offer.expiresMatchday}` : ''}
                           </div>
                           {offer.lastCounterNote && (
                             <div className="text-[10px] text-amber-300 pt-0.5">{offer.lastCounterNote}</div>
@@ -623,107 +623,67 @@ export const FinanceSponsorsPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Ultras, Fanclubs & Mitgliederversammlung */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            <div className="lg:col-span-6 bg-[#12151a] border border-zinc-800 rounded p-4 space-y-3">
-              <div className="flex items-center justify-between border-b border-zinc-800 pb-2">
-                <h3 className="text-sm font-semibold text-zinc-100 flex items-center gap-1.5">
-                  <Users className="w-4 h-4 text-zinc-400" /> Fanbasis & Gruppen
-                </h3>
-                <span className="text-[10px] text-zinc-500">
-                  Gesamt: {(att.totalFans ?? 0).toLocaleString('de-DE')} • Ø Stadion: {att.avgAttendance.toLocaleString('de-DE')}
-                </span>
-              </div>
-
-              {gov.ultrasBoycottActive && (
-                <div className="bg-rose-950/40 border border-rose-800 rounded-sm p-2.5 text-[11px] text-rose-200">
-                  Stimmungsboykott der aktiven Ultras aktiv – geringere Stadionauslastung bei Heimspielen.
-                </div>
-              )}
-
-              <div className="space-y-2.5">
-                {gov.factions.map((f) => (
-                  <div key={f.id} className="bg-[#0b0d10] border border-zinc-800 rounded-sm p-2.5 space-y-1">
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold text-zinc-200">{f.name}</span>
-                      <span className={`font-mono text-[11px] ${f.mood < 35 ? 'text-rose-400' : f.mood >= 72 ? 'text-emerald-400' : 'text-zinc-300'}`}>
-                        {f.mood}%
-                      </span>
-                    </div>
-                    <div className="w-full h-1.5 bg-zinc-900 rounded-sm overflow-hidden">
-                      <div
-                        className={`h-full ${f.mood < 35 ? 'bg-rose-600' : f.mood >= 72 ? 'bg-emerald-600' : 'bg-zinc-400'}`}
-                        style={{ width: `${f.mood}%` }}
-                      />
-                    </div>
-                    <div className="text-[10px] text-zinc-500">{f.statusNote}</div>
-                  </div>
-                ))}
-              </div>
-
-              <div className="flex flex-wrap gap-1.5 pt-1 text-[10px]">
-                <span className={`px-2 py-0.5 rounded-sm border ${gov.strict50Plus1Enforced ? 'border-emerald-800 text-emerald-300 bg-emerald-950/30' : 'border-zinc-800 text-zinc-500 bg-[#0b0d10]'}`}>
+          {/* Satzungs- & Mitglieder-Wahlen (ohne Fan-Gruppen-/Cliquen-Ansicht) */}
+          <div className="bg-[#171a20] border border-[#2b303b] rounded-[2px] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2b303b] pb-2">
+              <h3 className="text-sm font-semibold text-zinc-100 flex items-center gap-1.5">
+                <Vote className="w-4 h-4 text-zinc-400" /> Satzungs- & Mitglieder-Wahlen
+              </h3>
+              <div className="flex flex-wrap gap-1.5 text-[10px]">
+                <span className="px-2 py-0.5 rounded-[2px] border border-[#2b303b] bg-[#111317] text-zinc-300">
                   50+1-Schutz: {gov.strict50Plus1Enforced ? 'Aktiv' : 'Standard'}
                 </span>
-                <span className={`px-2 py-0.5 rounded-sm border ${gov.ticketPriceCap !== null ? 'border-emerald-800 text-emerald-300 bg-emerald-950/30' : 'border-zinc-800 text-zinc-500 bg-[#0b0d10]'}`}>
+                <span className="px-2 py-0.5 rounded-[2px] border border-[#2b303b] bg-[#111317] text-zinc-300">
                   Ticket-Deckel: {gov.ticketPriceCap !== null ? `max. ${gov.ticketPriceCap} €` : 'Keiner'}
                 </span>
-                <span className={`px-2 py-0.5 rounded-sm border ${gov.youthPromotionPledge ? 'border-emerald-800 text-emerald-300 bg-emerald-950/30' : 'border-zinc-800 text-zinc-500 bg-[#0b0d10]'}`}>
+                <span className="px-2 py-0.5 rounded-[2px] border border-[#2b303b] bg-[#111317] text-zinc-300">
                   Jugend-Quote: {gov.youthPromotionPledge ? 'Beschlossen' : 'Frei'}
                 </span>
               </div>
             </div>
 
-            <div className="lg:col-span-6 bg-[#12151a] border border-zinc-800 rounded p-4 space-y-3">
-              <div className="border-b border-zinc-800 pb-2">
-                <h3 className="text-sm font-semibold text-zinc-100 flex items-center gap-1.5">
-                  <Vote className="w-4 h-4 text-zinc-400" /> Satzungs- & Mitglieder-Wahlen
-                </h3>
-              </div>
-
-              {gov.activeElection ? (
-                <div className="bg-[#0b0d10] border border-amber-800/70 rounded-sm p-3.5 space-y-3">
-                  <div>
-                    <div className="text-[10px] text-amber-300 uppercase">Offener Antrag ({gov.activeElection.season})</div>
-                    <div className="text-sm font-semibold text-zinc-100 mt-0.5">{gov.activeElection.title}</div>
-                    <p className="text-[11px] text-zinc-400 mt-1">{gov.activeElection.description}</p>
-                  </div>
-                  <div className="space-y-1.5">
-                    {gov.activeElection.options.map((opt) => (
-                      <button
-                        key={opt.id}
-                        onClick={() => {
-                          const res = voteInMemberElection(gameState, opt.id);
-                          if (res.error) return showToast(res.error, 'error');
-                          updateState(() => res.state, false);
-                          showToast(res.outcomeHeadline ?? 'Abstimmung abgeschlossen.', 'info');
-                        }}
-                        className="w-full text-left p-2.5 rounded-sm border border-zinc-700 bg-[#12151a] hover:bg-zinc-800 space-y-0.5"
-                      >
-                        <div className="font-semibold text-zinc-100">{opt.label}</div>
-                        <div className="text-[10px] text-zinc-400">{opt.description}</div>
-                      </button>
-                    ))}
-                  </div>
+            {gov.activeElection ? (
+              <div className="bg-[#111317] border border-[#3d4452] rounded-[2px] p-3.5 space-y-3">
+                <div>
+                  <div className="text-[10px] text-zinc-400 uppercase">Offener Antrag ({gov.activeElection.season})</div>
+                  <div className="text-sm font-semibold text-zinc-100 mt-0.5">{gov.activeElection.title}</div>
+                  <p className="text-[11px] text-zinc-400 mt-1">{gov.activeElection.description}</p>
                 </div>
-              ) : (
-                <div className="bg-[#0b0d10] border border-zinc-800 rounded-sm p-3.5 text-[11px] text-zinc-500">
-                  Aktuell steht keine Abstimmung an. Die nächste ordentliche Mitgliederversammlung tagt im Laufe der Saison (ab ST 6 / ST 22).
-                </div>
-              )}
-
-              {gov.electionHistory.length > 0 && (
                 <div className="space-y-1.5">
-                  <div className="text-[10px] text-zinc-500 uppercase">Bisherige Beschlüsse</div>
-                  {gov.electionHistory.slice(0, 4).map((h) => (
-                    <div key={h.id} className="bg-[#0b0d10] border border-zinc-800 rounded-sm px-2.5 py-2 text-[11px]">
-                      <div className="font-medium text-zinc-200">{h.title} ({h.season})</div>
-                      <div className="text-zinc-500">{h.outcomeHeadline}</div>
-                    </div>
+                  {gov.activeElection.options.map((opt) => (
+                    <button
+                      key={opt.id}
+                      onClick={() => {
+                        const res = voteInMemberElection(gameState, opt.id);
+                        if (res.error) return showToast(res.error, 'error');
+                        updateState(() => res.state, false);
+                        showToast(res.outcomeHeadline ?? 'Abstimmung abgeschlossen.', 'info');
+                      }}
+                      className="w-full text-left p-2.5 rounded-[2px] border border-[#2b303b] bg-[#171a20] hover:bg-[#1e222a] space-y-0.5"
+                    >
+                      <div className="font-semibold text-zinc-100">{opt.label}</div>
+                      <div className="text-[10px] text-zinc-400">{opt.description}</div>
+                    </button>
                   ))}
                 </div>
-              )}
-            </div>
+              </div>
+            ) : (
+              <div className="bg-[#111317] border border-[#2b303b] rounded-[2px] p-3.5 text-[11px] text-zinc-500">
+                Aktuell steht keine Abstimmung an. Die nächste ordentliche Mitgliederversammlung tagt im Laufe der Saison (ab ST 6 / ST 22).
+              </div>
+            )}
+
+            {gov.electionHistory.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-[10px] text-zinc-500 uppercase">Bisherige Beschlüsse</div>
+                {gov.electionHistory.slice(0, 4).map((h) => (
+                  <div key={h.id} className="bg-[#111317] border border-[#2b303b] rounded-[2px] px-2.5 py-2 text-[11px]">
+                    <div className="font-medium text-zinc-200">{h.title} ({h.season})</div>
+                    <div className="text-zinc-500">{h.outcomeHeadline}</div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </section>
       )}
@@ -741,9 +701,16 @@ export const FinanceSponsorsPage: React.FC = () => {
             )}
           </div>
           {fin.activeInvestor ? (
-            <div className="bg-[#12151a] border border-emerald-800/70 rounded p-4 text-xs space-y-1">
-              <div className="font-semibold text-emerald-300 text-sm">{fin.activeInvestor.name} ({fin.activeInvestor.kind})</div>
-              <div className="text-zinc-300">Einlage: {formatEuro(fin.activeInvestor.investedAmount)} • Einstieg: {fin.activeInvestor.joinedSeason}</div>
+            <div className="bg-[#171a20] border border-[#3d6b52] rounded-[2px] p-4 text-xs space-y-1.5">
+              <div className="font-semibold text-zinc-100 text-sm">{fin.activeInvestor.name} ({fin.activeInvestor.kind})</div>
+              <div className="text-zinc-300 font-mono">
+                Einlage: {formatEuro(fin.activeInvestor.investedAmount)} • Einstieg: {fin.activeInvestor.joinedSeason}
+                {fin.activeInvestor.durationSeasons ? ` • Laufzeit: ${fin.activeInvestor.durationSeasons} Saisons` : ''}
+                {fin.activeInvestor.expiresAtSeasonStartYear ? ` (bis ${fin.activeInvestor.expiresAtSeasonStartYear}/${String((fin.activeInvestor.expiresAtSeasonStartYear + 1) % 100).padStart(2, '0')})` : ''}
+              </div>
+              <div className="text-[11px] text-zinc-400">
+                Umsatzanteil: {fin.activeInvestor.revenueSharePercent ?? 0} % • Transferbeteiligung: {fin.activeInvestor.transferSaleCutPercent ?? 0} % • Ultimatum ab {fin.activeInvestor.boardUltimatumFloor} %
+              </div>
               <div className="text-zinc-500">Auflage: {fin.activeInvestor.conditionLabel}</div>
             </div>
           ) : (
@@ -751,11 +718,14 @@ export const FinanceSponsorsPage: React.FC = () => {
               {fin.availableInvestors.map((inv) => {
                 const blockedBy501 = inv.kind === 'Rendite-Investor' && gov.strict50Plus1Enforced;
                 return (
-                  <div key={inv.id} className="bg-[#12151a] border border-zinc-800 rounded p-4 flex flex-col justify-between gap-3 text-xs">
+                  <div key={inv.id} className="bg-[#171a20] border border-[#2b303b] rounded-[2px] p-4 flex flex-col justify-between gap-3 text-xs">
                     <div className="space-y-1">
                       <div className="text-sm font-semibold text-zinc-100">{inv.name}</div>
                       <div className="text-[11px] text-zinc-500">{inv.kind}</div>
-                      <div className="text-base font-semibold text-emerald-400 pt-1">+{formatEuro(inv.cashInjection)}</div>
+                      <div className="text-base font-semibold text-zinc-100 font-mono pt-1">+{formatEuro(inv.cashInjection)}</div>
+                      <div className="text-[10px] font-mono text-zinc-400">
+                        Laufzeit: {inv.durationSeasons ?? 2} S. • Umsatz: {inv.revenueSharePercent ?? 0} % • Transfer: {inv.transferSaleCutPercent ?? 0} %
+                      </div>
                       <p className="text-zinc-400 leading-snug">{inv.conditionLabel}</p>
                     </div>
                     <button
@@ -766,7 +736,7 @@ export const FinanceSponsorsPage: React.FC = () => {
                         updateState(() => res.state, false);
                         showToast(`Investor ${inv.name} eingestiegen.`, 'success');
                       }}
-                      className="w-full py-2 rounded-sm bg-zinc-800 hover:bg-emerald-700 disabled:opacity-40 text-zinc-100 font-medium"
+                      className="w-full py-2 rounded-[2px] border border-[#3d4452] bg-[#1e222a] hover:bg-[#2a313c] disabled:opacity-40 text-zinc-100 font-medium"
                     >
                       {blockedBy501 ? 'Durch 50+1 gesperrt' : 'Einstieg akzeptieren'}
                     </button>

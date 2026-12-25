@@ -22,6 +22,7 @@ import {
 } from '../engine';
 import { PositionPill } from '../components/Shared';
 import { SubstitutionCompareModal } from '../components/SubstitutionCompareModal';
+import { TacticalPitchMap } from '../components/TacticalPitchMap';
 import type { PlayerPosition } from '../types';
 
 const PRESSING_OPTS: readonly PressingIntensity[] = ['Niedrig', 'Normal', 'Hoch', 'Extrem'];
@@ -384,46 +385,19 @@ export const TacticsPage: React.FC = () => {
       </div>
 
       {/* Pitch + Bench/Reserve */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <section className="lg:col-span-7 relative rounded border border-[#234230] overflow-hidden bg-[#112218] aspect-[4/4.1]">
-          <div className="absolute inset-4 border border-zinc-300/20 rounded pointer-events-none" />
-          <div className="absolute left-4 right-4 top-1/2 h-px bg-zinc-300/20 pointer-events-none" />
-          <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-28 h-28 rounded-full border border-zinc-300/20 pointer-events-none" />
-          <div className="absolute left-1/2 top-4 -translate-x-1/2 w-48 h-20 border border-t-0 border-zinc-300/20 pointer-events-none" />
-          <div className="absolute left-1/2 bottom-4 -translate-x-1/2 w-48 h-20 border border-b-0 border-zinc-300/20 pointer-events-none" />
-
-          {slots.map((slot) => {
-            const pid = club.tactics.lineup[slot.slotId];
-            const player = pid ? gameState.players[pid] : null;
-            const selected = activeSlotId === slot.slotId;
-            return (
-              <button
-                key={slot.slotId}
-                onClick={() => setActiveSlotId(selected ? null : slot.slotId)}
-                style={{ left: `${slot.x}%`, top: `${slot.y}%` }}
-                className={`absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center ${
-                  selected ? 'z-20' : 'z-10'
-                }`}
-              >
-                <div
-                  className={`w-10 h-10 rounded-full border-2 flex items-center justify-center font-semibold text-xs ${
-                    selected
-                      ? 'bg-emerald-500 border-white text-zinc-950'
-                      : 'bg-[#0b0d10] border-emerald-500/80 text-zinc-100'
-                  }`}
-                >
-                  {player ? player.attributes.overall : slot.label}
-                </div>
-                <div className="mt-1 px-2 py-0.5 rounded bg-[#0b0d10]/90 border border-zinc-700 text-[10px] font-medium text-zinc-100 whitespace-nowrap">
-                  <span className="text-emerald-400 font-semibold mr-1">{slot.label}</span>
-                  {player ? player.lastName : 'Leer'}
-                </div>
-              </button>
-            );
-          })}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <section className="lg:col-span-7">
+          <TacticalPitchMap
+            formation={currentFormation}
+            lineupBySlot={club.tactics.lineup}
+            players={gameState.players}
+            selectedSlotId={activeSlotId}
+            captainId={club.tactics.captainId}
+            onSelectSlot={(slotId) => setActiveSlotId(activeSlotId === slotId ? null : slotId)}
+          />
         </section>
 
-        <section className="lg:col-span-5 bg-[#12151a] border border-zinc-800 rounded p-4 flex flex-col gap-4 max-h-[580px] overflow-y-auto">
+        <section className="lg:col-span-5 bg-[#171a20] border border-[#2b303b] rounded-[2px] p-4 flex flex-col gap-4 max-h-[580px] overflow-y-auto">
           <div className="flex items-center justify-between">
             <div>
               <h3 className="text-sm font-semibold text-zinc-100">

@@ -102,6 +102,95 @@ export function getStaffRoleOverall(member: StaffMember): number {
   return Math.round(stats.reduce((s, st) => s + st.value, 0) / stats.length);
 }
 
+export function getStaffQualityLabel(
+  overall: number
+): 'Basis' | 'Solide' | 'Gut' | 'Stark' | 'Spitzenklasse' {
+  if (overall >= 82) return 'Spitzenklasse';
+  if (overall >= 72) return 'Stark';
+  if (overall >= 61) return 'Gut';
+  if (overall >= 50) return 'Solide';
+  return 'Basis';
+}
+
+export function hireStaffCandidate(
+  state: GameState,
+  staffId: string
+): { state: GameState; error?: string } {
+  const userClubId = state.manager.currentClubId;
+  if (!userClubId) return { state, error: 'Kein Verein aktiv.' };
+  const club = state.clubs[userClubId];
+  const candidate = state.staff[staffId];
+  if (!club || !candidate) return { state, error: 'Mitarbeiter nicht gefunden.' };
+  if (candidate.clubId === userClubId) return { state, error: 'Bereits unter Vertrag.' };
+  if (candidate.clubId !== null) {
+    return { state, error: 'Dieser Mitarbeiter steht bei einem anderen Verein unter Vertrag.' };
+  }
+  const minRep = candidate.minClubReputation ?? 0;
+  if (club.reputation + 4 < minRep) {
+    return {
+      state,
+      error: `${candidate.lastName} verlangt höheres Vereinsansehen (mind. ${minRep}, aktuell ${club.reputation}).`,
+    };
+  }
+  const signOn = Math.round(candidate.salary * 0.25);
+  if (club.transferBudget < signOn) {
+    return { state, error: `Benötigt ${signOn.toLocaleString('de-DE')} € Antritts-/Einarbeitungsbudget.` };
+  }
+
+  const replacedId = club.staffIds.find((id) => state.staff[id]?.role === candidate.role);
+  const nextStaffIds = replacedId
+    ? club.staffIds.map((id) => (id === replacedId ? staffId : id))
+    : [...club.staffIds, staffId];
+  const nextStaffMap = { ...state.staff };
+  const nextFreeAgents = state.freeAgentStaffIds.filter((id) => id !== staffId);
+  if (replacedId && nextStaffMap[replacedId]) {
+    nextStaffMap[replacedId] = { ...nextStaffMap[replacedId], clubId: null };
+    nextFreeAgents.unshift(replacedId);
+  }
+  nextStaffMap[staffId] = {
+    ...candidate,
+    clubId: userClubId,
+    contractUntil: state.seasonStartYear + 2,
+  };
+
+  return {
+    state: {
+      ...state,
+      clubs: {
+        ...state.clubs,
+        [userClubId]: {
+          ...club,
+          staffIds: nextStaffIds,
+          transferBudget: club.transferBudget - signOn,
+        },
+      },
+      staff: nextStaffMap,
+      freeAgentStaffIds: nextFreeAgents,
+      logbook: [
+        {
+          id: `log-staff-hire-${Date.now()}`,
+          date: state.currentDate,
+          season: formatSeasonLabel(state.seasonStartYear),
+          category: 'TRANSFER',
+          title: `Mitarbeiter verpflichtet: ${candidate.role} ${candidate.lastName}`,
+          description: `${candidate.firstName} ${candidate.lastName} übernimmt als ${candidate.role} (${getStaffQualityLabel(getStaffRoleOverall(candidate))}).`,
+          clubId: userClubId,
+        },
+        ...state.logbook,
+      ],
+    },
+  };
+}
+
+export function rotateStaffMarketWeekly(state: GameState): GameState {
+  if (state.freeAgentStaffIds.length <= 12) return state;
+  // Subtle market shuffle every few weeks so availability feels alive
+  const nextFree = [...state.freeAgentStaffIds];
+  const head = nextFree.shift();
+  if (head) nextFree.push(head);
+  return { ...state, freeAgentStaffIds: nextFree };
+}
+
 export function canConvertPlayerToStaff(player: Player): boolean {
   return player.age >= 32 || Boolean(player.retiringAtSeasonEnd) || (player.age >= 30 && player.injuryDaysRemaining >= 35);
 }

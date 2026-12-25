@@ -34,6 +34,24 @@ export interface ReserveTeamState {
   focus: 'Spielpraxis' | 'Taktik' | 'Physis';
 }
 
+export type YouthSessionModule =
+  | 'Technik & Ballannahme'
+  | 'Passspiel & Übersicht'
+  | 'Athletik & Tempo'
+  | 'Defensiv-Schulung'
+  | 'Torabschluss'
+  | 'Schule & Erholung';
+
+export interface YouthTrainingSchedule {
+  Mo: YouthSessionModule;
+  Di: YouthSessionModule;
+  Mi: YouthSessionModule;
+  Do: YouthSessionModule;
+  Fr: YouthSessionModule;
+  sessionsPerWeek: 3 | 4 | 5 | 6;
+  intensity: 'Dosiert' | 'Standard' | 'Intensiv';
+}
+
 export interface YouthProspect {
   id: string;
   firstName: string;
@@ -50,6 +68,10 @@ export interface YouthProspect {
   strengthTag?: string;
   weaknessTag?: string;
   form: number;
+  weeklyLoad?: number;
+  attendanceRate?: number;
+  developmentProgress?: number; // 0..100 -> +1 OVR
+  lastGrowthDelta?: number;
 }
 
 export type YouthTrainingFocus =
@@ -66,6 +88,10 @@ export interface YouthAcademyState {
   goldenGenSeason?: string;
   scoutingFocus: 'Ausgewogen' | 'Defensiv' | 'Mittelfeld' | 'Offensiv';
   trainingFocus?: YouthTrainingFocus;
+  schedule?: YouthTrainingSchedule;
+  avgAttendance?: number;
+  avgLoad?: number;
+  lastCoachNote?: string;
   cohortProfile?: {
     season: string;
     strengths: string[];
@@ -176,6 +202,10 @@ export interface InvestorOffer {
   conditionLabel: string;
   targetObjective?: SeasonObjective;
   boardUltimatumFloor: number;
+  durationSeasons?: number;
+  revenueSharePercent?: number;
+  transferSaleCutPercent?: number;
+  minReputation?: number;
 }
 
 export interface ActiveInvestor {
@@ -185,6 +215,10 @@ export interface ActiveInvestor {
   conditionLabel: string;
   boardUltimatumFloor: number;
   joinedSeason: string;
+  durationSeasons?: number;
+  revenueSharePercent?: number;
+  transferSaleCutPercent?: number;
+  expiresAtSeasonStartYear?: number;
 }
 
 export type LicensingStatus = 'LIZENZ_SICHER' | 'AUFLAGEN' | 'GEFAEHRDET';
@@ -247,6 +281,7 @@ export interface SponsorDeal {
   relegationPenaltyPercent?: number;
   europeBonus?: number;
   contractUntilSeason: number;
+  expiresMatchday?: number;
 }
 
 export interface SponsorState {

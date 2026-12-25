@@ -20,6 +20,7 @@ import {
   advanceContractUltimatums,
   advanceMatchdayOrchestrator,
   advanceTournamentNextRound,
+  advanceWeeklyYouthAndReserve,
   ALL_FORMATIONS,
   answerDynamicPressConference,
   applyLiveIntervention,
@@ -120,10 +121,14 @@ import {
   evaluateWeeklyGovernanceAndUltras,
   formatMatchMinuteLabel,
   generateSponsorOffers,
+  FORMATIONS,
   getCurrentMerchSeasonality,
   getFormationFamiliarity,
   getPreseasonEventWindowStatus,
+  getStaffQualityLabel,
+  hireStaffCandidate,
   hostSeasonOpeningFestival,
+  INVESTOR_POOL,
   maybeGenerateMediaColumn,
   negotiateSponsorOffer,
   parseJerseyDesignJson,
@@ -133,6 +138,7 @@ import {
   triggerSponsorExitClauses,
   updateAllTimeTableFromFixtures,
   updateDynamicMarketValues,
+  updateYouthSchedule,
   voteInMemberElection,
   terminatePlayerWithSeverance,
   terminateStaffWithSeverance,
@@ -801,10 +807,10 @@ describe('World-Generator, Seeds & Spiellogik', () => {
     expect(world.currentDate).toBe(md1Date);
   });
 
-  it('v0.5.0: Version 0.5.0, 105+ PK-Fragen (je >= 5 Optionen), alle 8 Sonder-Trigger & Opt-In', () => {
+  it('v0.5.2: Version 0.5.2, 105+ PK-Fragen (je >= 5 Optionen), alle 8 Sonder-Trigger & Opt-In', () => {
     const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf-8'));
-    expect(pkg.version).toBe('0.5.0');
-    expect(world.version).toBe('0.5.0');
+    expect(pkg.version).toBe('0.5.2');
+    expect(world.version).toBe('0.5.2');
 
     expect(PRESS_QUESTIONS_POOL.length).toBeGreaterThanOrEqual(100);
     const ids = new Set(PRESS_QUESTIONS_POOL.map((q) => q.id));
@@ -1784,9 +1790,27 @@ describe('World-Generator, Seeds & Spiellogik', () => {
     expect(voted.state.governance?.electionHistory.length).toBe(1);
 
     // Verify strict 50+1 blocks Rendite-Investor
+    const roiTemplate = INVESTOR_POOL.find((i) => i.id === 'inv-roi')!;
     const locked501: GameState = {
       ...world,
       governance: { ...world.governance!, strict50Plus1Enforced: true },
+      finances: {
+        ...world.finances,
+        availableInvestors: world.finances.availableInvestors.some((i) => i.id === 'inv-roi')
+          ? world.finances.availableInvestors
+          : [
+              {
+                id: roiTemplate.id,
+                name: roiTemplate.name,
+                kind: roiTemplate.kind,
+                cashInjection: 1500000,
+                conditionLabel: roiTemplate.conditionLabel,
+                targetObjective: roiTemplate.targetObjective,
+                boardUltimatumFloor: roiTemplate.boardUltimatumFloor,
+              },
+              ...world.finances.availableInvestors,
+            ],
+      },
     };
     const roiBlocked = acceptInvestorOffer(locked501, 'inv-roi');
     expect(roiBlocked.error).toContain('50+1');
@@ -1910,5 +1934,75 @@ describe('World-Generator, Seeds & Spiellogik', () => {
     const afterMs = recordPostMatchMilestones(milestonePrep, session, session.homeClubId);
     expect(afterMs.milestones?.some((m) => m.category === 'DEBUET_JUNG')).toBe(true);
     expect(afterMs.milestones?.some((m) => m.category === 'JUBILAEUM_SPIELE' && m.title.includes('100.'))).toBe(true);
+  });
+
+  it('v0.5.2: Spielfeld-Koordinaten, Club-Aliases, knappe Sponsoren, großer Investoren-Pool, Staff, Jugend-Plan & Multi-OS-Release', () => {
+    // 1) All 10 formation coordinates cleanly distributed (strikers well off top goal line)
+    for (const [name, slots] of Object.entries(FORMATIONS)) {
+      expect(slots).toHaveLength(11);
+      for (const s of slots) {
+        expect(s.x, `${name}.${s.slotId}.x`).toBeGreaterThanOrEqual(10);
+        expect(s.x, `${name}.${s.slotId}.x`).toBeLessThanOrEqual(90);
+        expect(s.y, `${name}.${s.slotId}.y`).toBeGreaterThanOrEqual(22);
+        expect(s.y, `${name}.${s.slotId}.y`).toBeLessThanOrEqual(92);
+        if (s.requiredPosition === 'ST') {
+          expect(s.y, `${name}.${s.slotId} ST y`).toBeGreaterThanOrEqual(24);
+        }
+      }
+    }
+
+    // 2) Distinct club aliases (no lazy single-letter drops or reserve teams)
+    for (const c of ALL_CLUB_SEEDS) {
+      expect(c.name).not.toMatch(/Bayrn|Dortmnd|Leverkusn|Manchestr|Barclona|\bU23\b|\bU21\b|\bII\b/i);
+    }
+
+    // 3) Scarce/rotating sponsors & larger rotating investor pool
+    const club = world.clubs[startClubId];
+    const scarceRl = generateSponsorOffers(club, world.seasonStartYear, 0, 1);
+    expect(scarceRl.length).toBeLessThanOrEqual(3);
+    expect(scarceRl.every((o) => typeof o.expiresMatchday === 'number')).toBe(true);
+    expect(INVESTOR_POOL.length).toBeGreaterThanOrEqual(12);
+    expect(world.finances.availableInvestors.length).toBeGreaterThanOrEqual(2);
+
+    // 4) Staff market quality labels & reputation willingness check
+    expect(getStaffQualityLabel(85)).toBe('Spitzenklasse');
+    expect(getStaffQualityLabel(55)).toBe('Solide');
+    expect(world.freeAgentStaffIds.length).toBe(45);
+    const highRepStaffId = world.freeAgentStaffIds.find((id) => (world.staff[id]?.minClubReputation ?? 0) > club.reputation + 4);
+    if (highRepStaffId) {
+      const blocked = hireStaffCandidate(world, highRepStaffId);
+      expect(blocked.error).toBeDefined();
+    }
+
+    // 5) Real Youth Academy training schedule & progression
+    const scheduled = updateYouthSchedule(world, {
+      sessionsPerWeek: 6,
+      intensity: 'Intensiv',
+      Mo: 'Athletik & Tempo',
+      Di: 'Technik & Ballannahme',
+    });
+    expect(scheduled.youthAcademy.schedule?.sessionsPerWeek).toBe(6);
+    expect(scheduled.youthAcademy.avgLoad).toBeGreaterThan(70);
+    const afterYouthWeek = advanceWeeklyYouthAndReserve(scheduled);
+    expect(
+      afterYouthWeek.youthAcademy.prospects.some((p) => (p.developmentProgress ?? 0) > 0 || (p.lastGrowthDelta ?? 0) > 0)
+    ).toBe(true);
+
+    // 6) Multi-OS package.json, icon.png (512x512) & GitHub Actions workflow sanity
+    const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf-8'));
+    expect(pkg.version).toBe('0.5.2');
+    expect(pkg.build?.nsis?.oneClick).toBe(false);
+    expect(pkg.build?.nsis?.allowToChangeInstallationDirectory).toBe(true);
+    expect(pkg.build?.nsis?.deleteAppDataOnUninstall).toBe(false);
+    expect(pkg.build?.mac?.target).toBeDefined();
+    expect(pkg.build?.linux?.target).toBeDefined();
+    const publishEntry = Array.isArray(pkg.build?.publish) ? pkg.build.publish[0] : pkg.build?.publish;
+    expect(publishEntry?.provider).toBe('github');
+    expect(fs.existsSync(path.resolve(process.cwd(), 'build/icon.png'))).toBe(true);
+    const wf = fs.readFileSync(path.resolve(process.cwd(), '.github/workflows/build-windows.yml'), 'utf-8');
+    expect(wf).toContain('windows-latest');
+    expect(wf).toContain('macos-latest');
+    expect(wf).toContain('ubuntu-latest');
+    expect(wf).toContain('softprops/action-gh-release@v2');
   });
 });

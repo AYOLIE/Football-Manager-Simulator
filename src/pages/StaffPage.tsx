@@ -8,7 +8,9 @@ import {
   calculateDetailedStaffSeverance,
   calculateStaffSeverance,
   getRoleSpecificStats,
+  getStaffQualityLabel,
   getStaffRoleOverall,
+  hireStaffCandidate,
   nominateNationalSquad,
   terminateStaffWithSeverance,
 } from '../engine';
@@ -46,20 +48,12 @@ export const StaffPage: React.FC = () => {
   const hireStaff = (staffId: string) => {
     const candidate = gameState.staff[staffId];
     if (!candidate) return;
-    updateState((prev) => {
-      const c = prev.clubs[club.id];
-      const existingRoleStaffId = c.staffIds.find((id) => prev.staff[id]?.role === candidate.role);
-      const nextStaffIds = existingRoleStaffId
-        ? c.staffIds.map((id) => (id === existingRoleStaffId ? staffId : id))
-        : [...c.staffIds, staffId];
-      const nextFreeAgents = prev.freeAgentStaffIds.filter((id) => id !== staffId);
-      if (existingRoleStaffId) nextFreeAgents.push(existingRoleStaffId);
-
-      const staffMap = { ...prev.staff, [staffId]: { ...candidate, clubId: club.id } };
-      if (existingRoleStaffId) staffMap[existingRoleStaffId] = { ...staffMap[existingRoleStaffId], clubId: null };
-
-      return { ...prev, clubs: { ...prev.clubs, [club.id]: { ...c, staffIds: nextStaffIds } }, staff: staffMap, freeAgentStaffIds: nextFreeAgents };
-    });
+    const res = hireStaffCandidate(gameState, staffId);
+    if (res.error) {
+      showToast(res.error, 'error');
+      return;
+    }
+    updateState(() => res.state, false);
     showToast(`${candidate.role} ${candidate.firstName} ${candidate.lastName} verpflichtet.`, 'success');
   };
 
@@ -175,8 +169,8 @@ export const StaffPage: React.FC = () => {
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-zinc-200">{role}</span>
                 {member && (
-                  <span className="px-2 py-0.5 rounded-sm bg-zinc-900 border border-zinc-700 text-zinc-200 text-[11px] font-mono font-semibold">
-                    Fachwert {getStaffRoleOverall(member)}
+                  <span className="px-2 py-0.5 rounded-[2px] bg-[#1e222a] border border-[#2b303b] text-zinc-200 text-[10px] font-mono font-semibold">
+                    Ø {getStaffRoleOverall(member)} • {getStaffQualityLabel(getStaffRoleOverall(member))}
                   </span>
                 )}
               </div>
@@ -193,8 +187,10 @@ export const StaffPage: React.FC = () => {
                         </span>
                       )}
                     </div>
-                    <div className="text-[11px] text-zinc-500">{member.age} J. • {member.specialty} • bis {member.contractUntil}</div>
-                    <div className="text-[11px] text-zinc-400 mt-0.5">Gehalt: {formatEuro(member.salary)} / Jahr</div>
+                    <div className="text-[11px] text-zinc-500">
+                      {member.age} J. • {member.qualificationLabel ?? 'Zertifikat'} • {member.experienceYears ?? 5} J. Erf. • bis {member.contractUntil}
+                    </div>
+                    <div className="text-[11px] text-zinc-400 mt-0.5">{member.specialty} • Gehalt: {formatEuro(member.salary)} / Jahr</div>
                   </div>
                   <div className="grid grid-cols-3 gap-1.5">
                     {roleStats.map((st) => (
@@ -247,27 +243,40 @@ export const StaffPage: React.FC = () => {
               <tr>
                 <th className="py-2 px-3 text-left">Name</th>
                 <th className="py-2 px-3 text-left">Rolle</th>
-                <th className="py-2 px-3 text-left">Fachwerte ({roleFilter !== 'ALL' ? STAFF_ROLE_STAT_LABELS[roleFilter].join(' / ') : 'rollenspezifisch'})</th>
+                <th className="py-2 px-3 text-left">Qualifikation & Kompetenzen ({roleFilter !== 'ALL' ? STAFF_ROLE_STAT_LABELS[roleFilter].join(' / ') : 'rollenspezifisch'})</th>
                 <th className="py-2 px-3 text-right">Gehalt</th>
                 <th className="py-2 px-3 text-right">Aktion</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-zinc-800/70">
+            <tbody className="divide-y divide-[#242832]">
               {freeAgents.slice(0, 35).map((s) => {
                 const stats = getRoleSpecificStats(s);
+                const ovr = getStaffRoleOverall(s);
+                const blockedRep = (s.minClubReputation ?? 0) > club.reputation + 4;
                 return (
-                  <tr key={s.id} className="hover:bg-zinc-900/70">
+                  <tr key={s.id} className="hover:bg-[#1e222a]">
                     <td className="py-2 px-3 text-zinc-100 flex items-center gap-1.5">
                       <CountryFlag code={s.nationalityCode} size="xs" />
                       <span>{s.firstName} {s.lastName}</span>
                     </td>
-                    <td className="py-2 px-3 text-zinc-300">{s.role}</td>
-                    <td className="py-2 px-3 text-zinc-400">
-                      {stats.map((st) => `${st.label}: ${st.value}`).join(' • ')}
+                    <td className="py-2 px-3 text-zinc-300">
+                      {s.role}
+                      <div className="text-[10px] text-zinc-500">{s.qualificationLabel ?? 'Lizenz'} • {s.experienceYears ?? 5} J.</div>
                     </td>
-                    <td className="py-2 px-3 text-right text-zinc-400">{formatEuro(s.salary)}</td>
+                    <td className="py-2 px-3 text-zinc-400">
+                      <span className="text-zinc-200 font-mono mr-1.5">Ø {ovr} ({getStaffQualityLabel(ovr)})</span>
+                      {stats.map((st) => `${st.label}: ${st.value}`).join(' • ')}
+                      {blockedRep && (
+                        <div className="text-[10px] text-amber-300/90">Mind. Vereinsansehen {s.minClubReputation}</div>
+                      )}
+                    </td>
+                    <td className="py-2 px-3 text-right text-zinc-400 font-mono">{formatEuro(s.salary)}</td>
                     <td className="py-2 px-3 text-right">
-                      <button onClick={() => hireStaff(s.id)} className="px-2 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-white text-[10px] inline-flex items-center gap-1">
+                      <button
+                        onClick={() => hireStaff(s.id)}
+                        disabled={blockedRep}
+                        className="px-2 py-1 rounded-[2px] border border-[#3d4452] bg-[#1e222a] hover:bg-[#2a313c] disabled:opacity-40 text-zinc-100 text-[10px] inline-flex items-center gap-1"
+                      >
                         <UserPlus className="w-3 h-3" /> Einstellen
                       </button>
                     </td>

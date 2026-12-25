@@ -7,9 +7,101 @@ import type {
   ReserveTeamState,
   YouthAcademyState,
   YouthProspect,
+  YouthSessionModule,
   YouthTrainingFocus,
+  YouthTrainingSchedule,
 } from '../types';
 import { autoPickLineup } from './tactics';
+
+export const ALL_YOUTH_MODULES: ReadonlyArray<YouthSessionModule> = [
+  'Technik & Ballannahme',
+  'Passspiel & Übersicht',
+  'Athletik & Tempo',
+  'Defensiv-Schulung',
+  'Torabschluss',
+  'Schule & Erholung',
+];
+
+export function createDefaultYouthSchedule(): YouthTrainingSchedule {
+  return {
+    Mo: 'Technik & Ballannahme',
+    Di: 'Passspiel & Übersicht',
+    Mi: 'Defensiv-Schulung',
+    Do: 'Athletik & Tempo',
+    Fr: 'Torabschluss',
+    sessionsPerWeek: 4,
+    intensity: 'Standard',
+  };
+}
+
+export function evaluateYouthScheduleImpact(
+  academy: YouthAcademyState,
+  club: Club | undefined
+): {
+  avgLoad: number;
+  avgAttendance: number;
+  growthFactor: number;
+  coachNote: string;
+} {
+  const sched = academy.schedule ?? createDefaultYouthSchedule();
+  const days = [sched.Mo, sched.Di, sched.Mi, sched.Do, sched.Fr];
+  const recoveryDays = days.filter((d) => d === 'Schule & Erholung').length;
+  const athleticsDays = days.filter((d) => d === 'Athletik & Tempo').length;
+  const intensityLoad = sched.intensity === 'Intensiv' ? 16 : sched.intensity === 'Standard' ? 8 : 0;
+  const rawLoad = 42 + sched.sessionsPerWeek * 7 + athleticsDays * 6 + intensityLoad - recoveryDays * 11;
+  const avgLoad = Math.max(25, Math.min(98, Math.round(rawLoad)));
+
+  const levelBonus = (academy.academyLevel ?? 1) * 1.5;
+  const overloadPenalty = avgLoad > 82 ? (avgLoad - 82) * 0.85 : 0;
+  const rawAttendance = 91 + levelBonus + recoveryDays * 1.6 - overloadPenalty + (club && club.tier <= 2 ? 1.5 : 0);
+  const avgAttendance = Math.max(68, Math.min(99, Math.round(rawAttendance)));
+
+  const growthFactor = Math.max(
+    0.55,
+    Math.min(
+      1.65,
+      0.7 +
+        (sched.sessionsPerWeek - 3) * 0.14 +
+        (sched.intensity === 'Intensiv' ? 0.18 : sched.intensity === 'Standard' ? 0.08 : 0) +
+        ((academy.academyLevel ?? 1) - 1) * 0.1 -
+        (avgLoad > 85 ? 0.25 : 0)
+    )
+  );
+
+  const coachNote =
+    avgLoad > 85
+      ? 'Belastung zu hoch: Anwesenheit sinkt, mehr „Schule & Erholung“ oder geringere Intensität empfohlen.'
+      : recoveryDays >= 2
+        ? 'Ausgewogene Schul- & Erholungsbalance: hohe Trainingsbeteiligung, moderates Entwicklungstempo.'
+        : sched.sessionsPerWeek >= 5 && sched.intensity !== 'Dosiert'
+          ? 'Anspruchsvoller Wochenplan: starke Entwicklungsimpulse bei erhöhtem Belastungsrisiko.'
+          : 'Stabiler Akademiewochenplan mit verlässlicher Beteiligung.';
+
+  return { avgLoad, avgAttendance, growthFactor, coachNote };
+}
+
+export function updateYouthSchedule(
+  state: GameState,
+  patch: Partial<YouthTrainingSchedule>
+): GameState {
+  const clubId = state.manager.currentClubId;
+  const club = clubId ? state.clubs[clubId] : undefined;
+  const nextSchedule: YouthTrainingSchedule = {
+    ...(state.youthAcademy.schedule ?? createDefaultYouthSchedule()),
+    ...patch,
+  };
+  const nextAcademyBase: YouthAcademyState = { ...state.youthAcademy, schedule: nextSchedule };
+  const impact = evaluateYouthScheduleImpact(nextAcademyBase, club);
+  return {
+    ...state,
+    youthAcademy: {
+      ...nextAcademyBase,
+      avgLoad: impact.avgLoad,
+      avgAttendance: impact.avgAttendance,
+      lastCoachNote: impact.coachNote,
+    },
+  };
+}
 
 const YOUTH_FIRST = ['Noah', 'Ben', 'Leon', 'Elias', 'Lukas', 'Jonas', 'Felix', 'Mika', 'Emil', 'Paul', 'Theo', 'Liam', 'Jannik', 'Kilian', 'Tariq', 'Kenji'];
 const YOUTH_LAST = ['Bauer', 'Klein', 'Wolf', 'Neumann', 'Schulz', 'Krämer', 'Hartmann', 'Vogel', 'Berger', 'Seidel', 'Franke', 'Köhler', 'Sommer', 'Lindner', 'Brandt', 'Winkler'];
@@ -152,6 +244,10 @@ export function generateYouthProspectsForSeason(
       strengthTag: PROSPECT_STRENGTHS[Math.floor(nextRand(s) * PROSPECT_STRENGTHS.length)],
       weaknessTag: PROSPECT_WEAKNESSES[Math.floor(nextRand(s) * PROSPECT_WEAKNESSES.length)],
       form: 62 + Math.floor(nextRand(s) * 20),
+      weeklyLoad: 58,
+      attendanceRate: 93,
+      developmentProgress: Math.floor(nextRand(s) * 35),
+      lastGrowthDelta: 0,
     });
   }
   return prospects;
@@ -177,6 +273,10 @@ export function createInitialYouthAcademy(
     cohortProfile: generateCohortProfile(club, seasonStartYear, jugendSkill, isGoldenGeneration),
     academyLevel: club.tier === 1 ? 4 : club.tier === 2 ? 3 : club.tier === 3 ? 2 : 1,
     weeklyFunding: club.tier === 1 ? 45000 : club.tier === 2 ? 18000 : club.tier === 3 ? 8000 : 3000,
+    schedule: createDefaultYouthSchedule(),
+    avgAttendance: 93,
+    avgLoad: 64,
+    lastCoachNote: 'Stabiler Akademiewochenplan mit verlässlicher Beteiligung.',
     prospects: generateYouthProspectsForSeason(
       club,
       seasonStartYear,
@@ -819,16 +919,43 @@ export function advanceWeeklyYouthAndReserve(state: GameState): GameState {
     }
   }
 
-  // 2. U17 / U19 ranks & growth
+  // 2. U16 / U17 / U19 ranks, training load, attendance & weekly development progress
   const youth = state.youthAcademy;
+  const userClub = state.clubs[userClubId];
+  const impact = evaluateYouthScheduleImpact(youth, userClub);
+  const youthCoachBonus = userClub
+    ? userClub.staffIds
+        .map((id) => state.staff[id])
+        .filter((s) => s && (s.role === 'Jugendcoach' || s.role === 'Jugendleiter'))
+        .reduce((best, s) => Math.max(best, s.attributes?.jugend ?? s.skill), 50)
+    : 50;
+  const coachMult = 0.8 + (youthCoachBonus - 45) * 0.008;
   const u17Shift = nextRand(seed) < 0.35 ? -1 : nextRand(seed) < 0.65 ? 1 : 0;
   const u19Shift = nextRand(seed) < 0.35 ? -1 : nextRand(seed) < 0.65 ? 1 : 0;
   const nextProspects = youth.prospects.map((pr) => {
-    const grow = pr.overall < pr.potential - 4 && nextRand(seed) < (youth.isGoldenGeneration ? 0.14 : 0.07) ? 1 : 0;
+    const tierMult =
+      pr.developmentTier === 'Elite-Förderung' ? 1.35 : pr.developmentTier === 'Förderkader' ? 1.15 : 0.9;
+    const goldenMult = youth.isGoldenGeneration ? 1.25 : 1.0;
+    const weeklyLoad = Math.max(25, Math.min(99, Math.round(impact.avgLoad + (nextRand(seed) - 0.5) * 10)));
+    const attendanceRate = Math.max(65, Math.min(100, Math.round(impact.avgAttendance + (nextRand(seed) - 0.45) * 6)));
+    const progressGain = Math.round(12 * impact.growthFactor * tierMult * goldenMult * coachMult * (attendanceRate / 92));
+    const totalProgress = (pr.developmentProgress ?? 0) + progressGain;
+    let ovrGain = 0;
+    let nextProgress = totalProgress;
+    if (totalProgress >= 100 && pr.overall < pr.potential - 2) {
+      ovrGain = 1;
+      nextProgress = totalProgress - 100;
+    } else if (totalProgress >= 100) {
+      nextProgress = 100;
+    }
     return {
       ...pr,
-      overall: pr.overall + grow,
+      overall: pr.overall + ovrGain,
       form: Math.max(48, Math.min(92, pr.form + Math.round((nextRand(seed) - 0.45) * 4))),
+      weeklyLoad,
+      attendanceRate,
+      developmentProgress: nextProgress,
+      lastGrowthDelta: ovrGain,
     };
   });
   const cupStages = ['Gruppenphase', 'Achtelfinale', 'Viertelfinale', 'Halbfinale', 'Finale', 'Pokalsieger'];
@@ -840,6 +967,10 @@ export function advanceWeeklyYouthAndReserve(state: GameState): GameState {
     reserveTeam,
     youthAcademy: {
       ...youth,
+      schedule: youth.schedule ?? createDefaultYouthSchedule(),
+      avgLoad: impact.avgLoad,
+      avgAttendance: impact.avgAttendance,
+      lastCoachNote: impact.coachNote,
       u17Rank: Math.max(1, Math.min(18, youth.u17Rank + u17Shift)),
       u19Rank: Math.max(1, Math.min(18, youth.u19Rank + u19Shift)),
       youthCupStage: cupStages[cupIdx],

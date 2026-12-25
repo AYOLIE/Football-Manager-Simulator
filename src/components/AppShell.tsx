@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -28,6 +28,7 @@ import {
   X,
 } from 'lucide-react';
 import type { NavigationTab } from '../types';
+import type { UpdaterState } from '../types/electron';
 import { useGame } from '../store/gameStore';
 import { openImportFile } from '../store/storage';
 import {
@@ -91,6 +92,29 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const [importOpen, setImportOpen] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [showErrorLog, setShowErrorLog] = useState(false);
+  const [updaterState, setUpdaterState] = useState<UpdaterState>({
+    status: 'idle',
+    currentVersion: '0.5.2',
+    availableVersion: null,
+    progressPercent: 0,
+    message: 'Offline-Betrieb aktiv. Bei Internetverbindung kann auf neue Releases geprüft werden.',
+  });
+
+  useEffect(() => {
+    const api = typeof window !== 'undefined' ? window.electronAPI : undefined;
+    if (!api?.getUpdateStatus) return;
+    let active = true;
+    void api.getUpdateStatus().then((st) => {
+      if (active && st) setUpdaterState(st);
+    });
+    const unsubscribe = api.onUpdateStatus?.((st) => {
+      if (active && st) setUpdaterState(st);
+    });
+    return () => {
+      active = false;
+      unsubscribe?.();
+    };
+  }, []);
 
   if (!gameState) return null;
 
@@ -131,10 +155,10 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const summerBreakActive = Boolean(gameState.summerBreak?.active);
 
   return (
-    <div className="h-screen flex bg-[#0b0d10] text-zinc-100 overflow-hidden">
+    <div className="h-screen flex bg-[#111317] text-[#e6e9ef] overflow-hidden">
       {/* Sidebar */}
-      <aside className="w-60 shrink-0 bg-[#12151a] border-r border-zinc-800/90 flex flex-col">
-        <div className="px-4 py-3.5 border-b border-zinc-800/90 flex items-center gap-2.5">
+      <aside className="w-60 shrink-0 bg-[#171a20] border-r border-[#2b303b] flex flex-col">
+        <div className="px-4 py-3.5 border-b border-[#2b303b] flex items-center gap-2.5">
           <AppLogo size="sm" />
           <div className="min-w-0">
             <div className="text-[13px] font-semibold text-zinc-100 leading-tight truncate">
@@ -213,7 +237,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           </button>
 
           <div className="flex items-center justify-between text-[11px] text-zinc-500 pt-0.5">
-            <span>{lastSavedAt ? `Gespeichert ${lastSavedAt}` : 'v0.4.1'}</span>
+            <span>{lastSavedAt ? `Gespeichert ${lastSavedAt}` : 'v0.5.2'}</span>
             <button
               onClick={() => setAboutOpen(true)}
               className="hover:text-zinc-300 inline-flex items-center gap-1"
@@ -226,7 +250,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="h-14 shrink-0 bg-[#12151a] border-b border-zinc-800 px-4 flex items-center justify-between gap-3">
+        <header className="h-14 shrink-0 bg-[#171a20] border-b border-[#2b303b] px-4 flex items-center justify-between gap-3">
           {/* Kompakter Top-Bar-Fan-Ticker (schlicht, ohne Pill-/Glow-Effekte) */}
           <div className="flex items-center gap-3 text-xs min-w-0">
             <div className="shrink-0">
@@ -592,6 +616,22 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 )}
               </div>
 
+              {/* Software-Update & App-Info */}
+              <div className="pt-2 border-t border-[#2b303b]">
+                <button
+                  onClick={() => {
+                    setSaveMenuOpen(false);
+                    setAboutOpen(true);
+                  }}
+                  className="w-full py-2 px-3 rounded-[2px] border border-[#2b303b] bg-[#111317] hover:bg-[#1e222a] text-zinc-200 font-medium flex items-center justify-between"
+                >
+                  <span className="flex items-center gap-2">
+                    <Info className="w-4 h-4 text-zinc-400" /> Software-Update & App-Info (v0.5.2)
+                  </span>
+                  <span className="font-mono text-[10px] text-zinc-500">→</span>
+                </button>
+              </div>
+
               {/* Engine-Guards & Fehler-Log */}
               <div className="pt-2 border-t border-zinc-800 text-[11px]">
                 <button
@@ -628,7 +668,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                   <h3 className="text-base font-semibold text-zinc-100">
                     Football Manager Simulator
                   </h3>
-                  <p className="text-xs text-zinc-500">Version 0.5.0 • Desktop (Windows)</p>
+                  <p className="text-xs text-zinc-500">Version 0.5.2 • Desktop (Windows / macOS / Linux)</p>
                 </div>
               </div>
               <button
@@ -644,9 +684,67 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               U16/U17/U19-Akademie, eigener U23, Sponsoren, Merchandising, dynamischen
               Pressekonferenzen (105+ Fragen), Chat-Postfach, Bosman-Regel, Rekorden und Ewiger Tabelle.
             </p>
-            <div className="text-[11px] text-zinc-400 bg-[#0b0d10] border border-zinc-800 rounded-sm p-3">
+            <div className="text-[11px] text-zinc-400 bg-[#111317] border border-[#2b303b] rounded-[2px] p-3">
               Eigene Vereinswappen können in <code>public/badges/</code> abgelegt und über{' '}
               <strong>Save & Daten → Import</strong> zugeordnet werden.
+            </div>
+
+            {/* Software-Updates (offline- & dev-sicher) */}
+            <div className="text-[11px] bg-[#111317] border border-[#2b303b] rounded-[2px] p-3 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-zinc-200">Software-Update</span>
+                <span className="font-mono text-[10px] text-zinc-400">
+                  v{updaterState.currentVersion || '0.5.2'}
+                </span>
+              </div>
+              <div className="text-zinc-400">
+                {updaterState.message}
+              </div>
+              {updaterState.status === 'downloading' && (
+                <div className="h-1 w-full bg-[#242832] overflow-hidden">
+                  <div
+                    className="h-full bg-[#5b667a]"
+                    style={{ width: `${Math.min(100, updaterState.progressPercent ?? 0)}%` }}
+                  />
+                </div>
+              )}
+              <div className="flex flex-wrap gap-2">
+                {typeof window !== 'undefined' && window.electronAPI?.checkForUpdates ? (
+                  <>
+                    <button
+                      onClick={async () => {
+                        const res = await window.electronAPI?.checkForUpdates?.();
+                        if (res) setUpdaterState(res);
+                      }}
+                      disabled={updaterState.status === 'checking' || updaterState.status === 'downloading'}
+                      className="px-2.5 py-1 rounded-[2px] border border-[#3d4452] bg-[#1e222a] hover:bg-[#2a313c] disabled:opacity-40 text-zinc-100"
+                    >
+                      Nach Updates suchen
+                    </button>
+                    {updaterState.status === 'available' && (
+                      <button
+                        onClick={async () => {
+                          const res = await window.electronAPI?.downloadUpdate?.();
+                          if (res) setUpdaterState(res);
+                        }}
+                        className="px-2.5 py-1 rounded-[2px] border border-[#3d6b52] bg-[#1e3528] hover:bg-[#274634] text-zinc-100"
+                      >
+                        Update laden
+                      </button>
+                    )}
+                    {updaterState.status === 'downloaded' && (
+                      <button
+                        onClick={() => void window.electronAPI?.installUpdate?.()}
+                        className="px-2.5 py-1 rounded-[2px] border border-[#4c5567] bg-[#2a313c] hover:bg-[#353d4b] text-white font-semibold"
+                      >
+                        Neu starten & installieren
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <span className="text-[10px] text-zinc-500">Nur in der installierten Desktop-App verfügbar.</span>
+                )}
+              </div>
             </div>
             <div className="flex justify-end">
               <button

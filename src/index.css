@@ -9,30 +9,38 @@
     height: 100%;
     margin: 0;
     padding: 0;
-    background-color: #0b0d10;
-    color: #f4f4f5;
+    background-color: #111317;
+    color: #e6e9ef;
     font-family: 'Segoe UI', Inter, -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial,
       sans-serif;
+    font-variant-numeric: tabular-nums;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    border-radius: 2px;
   }
 
   select option {
-    background-color: #12151a;
-    color: #f4f4f5;
+    background-color: #171a20;
+    color: #e6e9ef;
   }
 }
 
-/* Subtle dark scrollbars */
+/* Muted desktop scrollbars */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 ::-webkit-scrollbar-track {
-  background: #12151a;
+  background: #14171d;
 }
 ::-webkit-scrollbar-thumb {
-  background: #27272a;
-  border-radius: 4px;
+  background: #2b303b;
+  border-radius: 0px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #3f3f46;
+  background: #3d4452;
 }

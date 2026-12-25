@@ -27,12 +27,14 @@ import {
 import { CountryFlag, PositionPill, formatEuro } from '../components/Shared';
 import { SubstitutionCompareModal } from '../components/SubstitutionCompareModal';
 import { SeveranceCalculatorModal } from '../components/SeveranceCalculatorModal';
+import { TacticalPitchMap } from '../components/TacticalPitchMap';
 
 export const SquadPage: React.FC = () => {
   const { gameState, updateState, showToast } = useGame();
   const [subTab, setSubTab] = useState<'kader' | 'kabine'>('kader');
   const [sortBy, setSortBy] = useState<'overall' | 'age' | 'value' | 'freshness' | 'position'>('overall');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [pitchSlotId, setPitchSlotId] = useState<string | null>(null);
   const [pokerPlayerId, setPokerPlayerId] = useState<string | null>(null);
   const [extSalary, setExtSalary] = useState(50000);
   const [extYears, setExtYears] = useState(3);
@@ -641,15 +643,15 @@ export const SquadPage: React.FC = () => {
         </div>
       ) : (
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-          <section className="xl:col-span-8 bg-[#12151a] border border-zinc-800 rounded overflow-hidden flex flex-col">
-            <div className="p-4 flex flex-wrap items-center justify-between gap-2">
+          <section className="xl:col-span-8 bg-[#171a20] border border-[#2b303b] rounded-[2px] overflow-hidden flex flex-col">
+            <div className="p-3.5 flex flex-wrap items-center justify-between gap-2 border-b border-[#2b303b]">
               <div className="text-sm font-semibold text-zinc-100">{club.name}</div>
               <div className="flex flex-wrap gap-1 text-xs">
                 {([['overall', 'OVR'], ['position', 'Pos'], ['age', 'Alter'], ['freshness', 'Energie'], ['value', 'Marktwert']] as const).map(([key, label]) => (
                   <button
                     key={key}
                     onClick={() => setSortBy(key)}
-                    className={`px-2 py-1 rounded border font-medium text-[11px] ${sortBy === key ? 'bg-zinc-100 text-zinc-950 border-zinc-100' : 'bg-[#0b0d10] text-zinc-400 border-zinc-800'}`}
+                    className={`px-2 py-1 rounded-[2px] border font-medium text-[11px] ${sortBy === key ? 'bg-[#2a313c] text-white border-[#4c5567]' : 'bg-[#111317] text-zinc-400 border-[#2b303b]'}`}
                   >
                     {label}
                   </button>
@@ -661,9 +663,31 @@ export const SquadPage: React.FC = () => {
             {renderGroup('Restlicher Kader', 'Nicht im Spieltagskader', reserve, 'reserve')}
           </section>
 
+          <aside className="xl:col-span-4 space-y-4">
+            <div className="bg-[#171a20] border border-[#2b303b] rounded-[2px] p-3 space-y-2">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-semibold text-zinc-200">Spielfeld-Aufstellung ({club.tactics.formation})</span>
+                <span className="text-zinc-500">
+                  {pitchSlotId ? 'Jetzt Bank/Kader-Wechsel wählen' : 'Spieler klicken'}
+                </span>
+              </div>
+              <TacticalPitchMap
+                compact
+                formation={club.tactics.formation}
+                lineupBySlot={club.tactics.lineup}
+                players={gameState.players}
+                selectedSlotId={pitchSlotId}
+                captainId={club.tactics.captainId}
+                onSelectSlot={(slotId, p) => {
+                  setPitchSlotId(pitchSlotId === slotId ? null : slotId);
+                  if (p) setSelectedId(p.id);
+                }}
+              />
+            </div>
+
           {selected && card && (
-            <aside className="xl:col-span-4 space-y-4">
-              <div className="bg-[#12151a] border border-zinc-800 rounded p-5">
+            <>
+              <div className="bg-[#171a20] border border-[#2b303b] rounded-[2px] p-4">
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <div className="text-4xl font-semibold text-zinc-100 leading-none">{card.overall.label}</div>
@@ -812,8 +836,9 @@ export const SquadPage: React.FC = () => {
                   <Trash2 className="w-3 h-3" /> Vertrag auflösen (Abfindungs-Rechner)
                 </button>
               </div>
-            </aside>
+            </>
           )}
+          </aside>
         </div>
       )}
 

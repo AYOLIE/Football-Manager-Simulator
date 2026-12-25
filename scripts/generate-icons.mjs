@@ -190,89 +190,90 @@ function main() {
   const cropW = Math.max(1, maxX - minX + 1);
   const cropH = Math.max(1, maxY - minY + 1);
 
-  // Center onto 256x256 canvas with comfortable padding
-  const targetSize = 256;
-  const maxDraw = 216;
-  const scale = Math.min(maxDraw / cropW, maxDraw / cropH);
-  const drawW = Math.round(cropW * scale);
-  const drawH = Math.round(cropH * scale);
-  const dstX0 = Math.floor((targetSize - drawW) / 2);
-  const dstY0 = Math.floor((targetSize - drawH) / 2);
+  function renderCentered(targetSize, maxDraw) {
+    const scale = Math.min(maxDraw / cropW, maxDraw / cropH);
+    const drawW = Math.round(cropW * scale);
+    const drawH = Math.round(cropH * scale);
+    const dstX0 = Math.floor((targetSize - drawW) / 2);
+    const dstY0 = Math.floor((targetSize - drawH) / 2);
+    const out = Buffer.alloc(targetSize * targetSize * 4);
 
-  const out = Buffer.alloc(targetSize * targetSize * 4);
+    for (let dy = 0; dy < drawH; dy++) {
+      const sy = minY + (dy / Math.max(1, drawH - 1)) * (cropH - 1);
+      const y0 = Math.floor(sy);
+      const y1 = Math.min(height - 1, y0 + 1);
+      const fy = sy - y0;
 
-  // Bilinear scaling from cropped source
-  for (let dy = 0; dy < drawH; dy++) {
-    const sy = minY + (dy / Math.max(1, drawH - 1)) * (cropH - 1);
-    const y0 = Math.floor(sy);
-    const y1 = Math.min(height - 1, y0 + 1);
-    const fy = sy - y0;
+      for (let dx = 0; dx < drawW; dx++) {
+        const sx = minX + (dx / Math.max(1, drawW - 1)) * (cropW - 1);
+        const x0 = Math.floor(sx);
+        const x1 = Math.min(width - 1, x0 + 1);
+        const fx = sx - x0;
 
-    for (let dx = 0; dx < drawW; dx++) {
-      const sx = minX + (dx / Math.max(1, drawW - 1)) * (cropW - 1);
-      const x0 = Math.floor(sx);
-      const x1 = Math.min(width - 1, x0 + 1);
-      const fx = sx - x0;
+        const i00 = (y0 * width + x0) * 4;
+        const i10 = (y0 * width + x1) * 4;
+        const i01 = (y1 * width + x0) * 4;
+        const i11 = (y1 * width + x1) * 4;
 
-      const i00 = (y0 * width + x0) * 4;
-      const i10 = (y0 * width + x1) * 4;
-      const i01 = (y1 * width + x0) * 4;
-      const i11 = (y1 * width + x1) * 4;
+        const w00 = (1 - fx) * (1 - fy);
+        const w10 = fx * (1 - fy);
+        const w01 = (1 - fx) * fy;
+        const w11 = fx * fy;
 
-      const w00 = (1 - fx) * (1 - fy);
-      const w10 = fx * (1 - fy);
-      const w01 = (1 - fx) * fy;
-      const w11 = fx * fy;
+        const a00 = rgba[i00 + 3];
+        const a10 = rgba[i10 + 3];
+        const a01 = rgba[i01 + 3];
+        const a11 = rgba[i11 + 3];
+        const a = a00 * w00 + a10 * w10 + a01 * w01 + a11 * w11;
 
-      const a00 = rgba[i00 + 3];
-      const a10 = rgba[i10 + 3];
-      const a01 = rgba[i01 + 3];
-      const a11 = rgba[i11 + 3];
-      const a = a00 * w00 + a10 * w10 + a01 * w01 + a11 * w11;
-
-      const outIdx = ((dstY0 + dy) * targetSize + (dstX0 + dx)) * 4;
-      if (a > 0.5) {
-        const r =
-          (rgba[i00] * a00 * w00 +
-            rgba[i10] * a10 * w10 +
-            rgba[i01] * a01 * w01 +
-            rgba[i11] * a11 * w11) /
-          a;
-        const g =
-          (rgba[i00 + 1] * a00 * w00 +
-            rgba[i10 + 1] * a10 * w10 +
-            rgba[i01 + 1] * a01 * w01 +
-            rgba[i11 + 1] * a11 * w11) /
-          a;
-        const b =
-          (rgba[i00 + 2] * a00 * w00 +
-            rgba[i10 + 2] * a10 * w10 +
-            rgba[i01 + 2] * a01 * w01 +
-            rgba[i11 + 2] * a11 * w11) /
-          a;
-        out[outIdx] = Math.min(255, Math.round(r));
-        out[outIdx + 1] = Math.min(255, Math.round(g));
-        out[outIdx + 2] = Math.min(255, Math.round(b));
-        out[outIdx + 3] = Math.min(255, Math.round(a));
+        const outIdx = ((dstY0 + dy) * targetSize + (dstX0 + dx)) * 4;
+        if (a > 0.5) {
+          const r =
+            (rgba[i00] * a00 * w00 +
+              rgba[i10] * a10 * w10 +
+              rgba[i01] * a01 * w01 +
+              rgba[i11] * a11 * w11) /
+            a;
+          const g =
+            (rgba[i00 + 1] * a00 * w00 +
+              rgba[i10 + 1] * a10 * w10 +
+              rgba[i01 + 1] * a01 * w01 +
+              rgba[i11 + 1] * a11 * w11) /
+            a;
+          const b =
+            (rgba[i00 + 2] * a00 * w00 +
+              rgba[i10 + 2] * a10 * w10 +
+              rgba[i01 + 2] * a01 * w01 +
+              rgba[i11 + 2] * a11 * w11) /
+            a;
+          out[outIdx] = Math.min(255, Math.round(r));
+          out[outIdx + 1] = Math.min(255, Math.round(g));
+          out[outIdx + 2] = Math.min(255, Math.round(b));
+          out[outIdx + 3] = Math.min(255, Math.round(a));
+        }
       }
     }
+    return out;
   }
 
-  const pngBuf = encodePngRgba(targetSize, targetSize, out);
-  const icoBuf = wrapPngAsIco(pngBuf, targetSize);
+  const out256 = renderCentered(256, 216);
+  const out512 = renderCentered(512, 432);
+  const png256 = encodePngRgba(256, 256, out256);
+  const png512 = encodePngRgba(512, 512, out512);
+  const icoBuf = wrapPngAsIco(png256, 256);
 
   const publicDir = path.join(ROOT, 'public');
   const buildDir = path.join(ROOT, 'build');
   fs.mkdirSync(publicDir, { recursive: true });
   fs.mkdirSync(buildDir, { recursive: true });
 
-  fs.writeFileSync(path.join(publicDir, 'logo.png'), pngBuf);
-  fs.writeFileSync(path.join(buildDir, 'icon.png'), pngBuf);
+  fs.writeFileSync(path.join(publicDir, 'logo.png'), png256);
+  fs.writeFileSync(path.join(buildDir, 'icon.png'), png512);
   fs.writeFileSync(path.join(buildDir, 'icon.ico'), icoBuf);
   fs.writeFileSync(path.join(publicDir, 'favicon.ico'), icoBuf);
 
   console.log(
-    `Generated icons from ${width}x${height} (cropped ${cropW}x${cropH}) -> 256x256 PNG (${pngBuf.length} B) & ICO (${icoBuf.length} B)`
+    `Generated icons from ${width}x${height} (cropped ${cropW}x${cropH}) -> 512x512 build/icon.png (${png512.length} B), 256x256 logo/ico (${icoBuf.length} B)`
   );
 }
 

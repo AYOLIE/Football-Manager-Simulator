@@ -85,7 +85,9 @@ export function getMaxCoSponsorsForClub(club: Club): number {
 export function generateSponsorOffers(
   club: Club,
   seasonStartYear: number,
-  trophyCount: number
+  trophyCount: number,
+  currentMatchday = 1,
+  maxCount?: number
 ): SponsorDeal[] {
   const tierFactor = club.tier === 1 ? 14 : club.tier === 2 ? 4.5 : club.tier === 3 ? 1.4 : 0.45;
   const trophyBonusMult = 1 + Math.min(0.8, trophyCount * 0.12);
@@ -97,7 +99,7 @@ export function generateSponsorOffers(
     club.reputation + 2 >= 75 ? 'INTERNATIONAL' : club.reputation + 2 >= 55 ? 'NATIONAL' : 'REGIONAL';
   const topPool = pool.filter((b) => b.brandTier === maxUnlockedTier);
   const pickFrom = (arr: ReadonlyArray<SponsorBrandEntry>, idx: number) =>
-    arr[(idx + club.name.length + seasonStartYear) % arr.length];
+    arr[(idx + club.name.length + seasonStartYear + Math.floor(currentMatchday / 3)) % arr.length];
 
   const main1 = pickFrom(topPool.length >= 2 ? topPool : pool, 0);
   const main2 = pickFrom(topPool.length >= 2 ? topPool : pool, 1);
@@ -111,10 +113,11 @@ export function generateSponsorOffers(
   const co2Ask = Math.round((baseMain * 0.38) / 5000) * 5000;
   const co3Ask = Math.round((baseMain * 0.28) / 5000) * 5000;
   const kit1Ask = Math.round((baseMain * 0.44) / 5000) * 5000;
+  const expiresMatchday = currentMatchday + 5;
 
-  return [
+  const full: SponsorDeal[] = [
     {
-      id: `sp-main-${seasonStartYear}-1`,
+      id: `sp-main-${seasonStartYear}-md${currentMatchday}-1`,
       name: main1.name,
       industry: main1.industry,
       brandTier: main1.brandTier,
@@ -131,9 +134,10 @@ export function generateSponsorOffers(
       europeBonus: club.tier <= 2 ? Math.round(baseMain * 0.3) : 0,
       durationYears: 2,
       contractUntilSeason: seasonStartYear + 2,
+      expiresMatchday,
     },
     {
-      id: `sp-main-${seasonStartYear}-2`,
+      id: `sp-main-${seasonStartYear}-md${currentMatchday}-2`,
       name: main2.name,
       industry: main2.industry,
       brandTier: main2.brandTier,
@@ -150,9 +154,10 @@ export function generateSponsorOffers(
       europeBonus: club.tier <= 2 ? Math.round(baseMain * 0.35) : 0,
       durationYears: 3,
       contractUntilSeason: seasonStartYear + 3,
+      expiresMatchday: expiresMatchday + 1,
     },
     {
-      id: `sp-co-${seasonStartYear}-1`,
+      id: `sp-co-${seasonStartYear}-md${currentMatchday}-1`,
       name: co1.name,
       industry: co1.industry,
       brandTier: co1.brandTier,
@@ -168,9 +173,10 @@ export function generateSponsorOffers(
       relegationPenaltyPercent: 20,
       durationYears: 1,
       contractUntilSeason: seasonStartYear + 1,
+      expiresMatchday,
     },
     {
-      id: `sp-co-${seasonStartYear}-2`,
+      id: `sp-co-${seasonStartYear}-md${currentMatchday}-2`,
       name: co2.name,
       industry: co2.industry,
       brandTier: co2.brandTier,
@@ -186,9 +192,10 @@ export function generateSponsorOffers(
       relegationPenaltyPercent: 20,
       durationYears: 2,
       contractUntilSeason: seasonStartYear + 2,
+      expiresMatchday: expiresMatchday + 1,
     },
     {
-      id: `sp-co-${seasonStartYear}-3`,
+      id: `sp-co-${seasonStartYear}-md${currentMatchday}-3`,
       name: co3.name,
       industry: co3.industry,
       brandTier: co3.brandTier,
@@ -204,9 +211,10 @@ export function generateSponsorOffers(
       relegationPenaltyPercent: 15,
       durationYears: 3,
       contractUntilSeason: seasonStartYear + 3,
+      expiresMatchday: expiresMatchday + 2,
     },
     {
-      id: `sp-kit-${seasonStartYear}-1`,
+      id: `sp-kit-${seasonStartYear}-md${currentMatchday}-1`,
       name: kit1.name,
       industry: kit1.industry,
       brandTier: kit1.brandTier,
@@ -222,8 +230,17 @@ export function generateSponsorOffers(
       relegationPenaltyPercent: 20,
       durationYears: 2,
       contractUntilSeason: seasonStartYear + 2,
+      expiresMatchday: expiresMatchday + 2,
     },
   ];
+
+  // Scarce offer list gated by league tier / reputation (keeping highest unlocked tier at index 0)
+  const targetCount = maxCount ?? (club.tier >= 3 ? 2 : 3);
+  if (targetCount >= full.length) return full;
+  const picks: SponsorDeal[] = [full[0]];
+  if (targetCount >= 2) picks.push(full[2 + ((currentMatchday + club.name.length) % 3)]);
+  if (targetCount >= 3) picks.push(full[(currentMatchday % 2 === 0) ? 1 : 5]);
+  return picks.slice(0, targetCount);
 }
 
 export function negotiateSponsorOffer(
@@ -415,52 +432,247 @@ export function triggerSponsorExitClauses(
 }
 
 export function createInitialSponsors(club: Club, seasonStartYear: number): SponsorState {
-  const offers = generateSponsorOffers(club, seasonStartYear, 0);
-  const main = offers[0];
-  const co1 = offers[2];
-  const kit = offers[5];
+  const full = generateSponsorOffers(club, seasonStartYear, 0, 1, 6);
+  const main = full[0];
+  const co1 = full[2];
+  const initialOffers = club.tier <= 2 ? [full[1], full[3]] : [full[3]];
   return {
     shirt: main,
     stadium: co1,
-    kit,
+    kit: null,
     mainSponsor: main,
-    coSponsors: [co1, kit],
+    coSponsors: [co1],
     maxCoSponsors: getMaxCoSponsorsForClub(club),
-    availableOffers: [offers[1], offers[3], offers[4]],
+    availableOffers: initialOffers.map((o) => ({ ...o, expiresMatchday: 6 })),
   };
 }
 
-export function generateInvestorOffers(club: Club): InvestorOffer[] {
+export interface InvestorPoolTemplate {
+  id: string;
+  name: string;
+  kind: InvestorOffer['kind'];
+  scaleFactor: number;
+  durationSeasons: number;
+  revenueSharePercent: number;
+  transferSaleCutPercent: number;
+  minReputation: number;
+  boardUltimatumFloor: number;
+  targetObjective: SeasonObjective;
+  conditionLabel: string;
+}
+
+export const INVESTOR_POOL: ReadonlyArray<InvestorPoolTemplate> = [
+  {
+    id: 'inv-local',
+    name: 'Regionaler Förderkreis',
+    kind: 'Regionaler Mäzen',
+    scaleFactor: 0.65,
+    durationSeasons: 3,
+    revenueSharePercent: 0,
+    transferSaleCutPercent: 0,
+    minReputation: 0,
+    boardUltimatumFloor: 24,
+    targetObjective: 'Gesichertes Mittelfeld',
+    conditionLabel: 'Geduldiger Kurs, 3 Saisons Laufzeit, keine Umsatzbeteiligung.',
+  },
+  {
+    id: 'inv-heinz',
+    name: 'Unternehmerfamilie Kern',
+    kind: 'Regionaler Mäzen',
+    scaleFactor: 0.85,
+    durationSeasons: 2,
+    revenueSharePercent: 0,
+    transferSaleCutPercent: 5,
+    minReputation: 0,
+    boardUltimatumFloor: 26,
+    targetObjective: 'Oberes Drittel',
+    conditionLabel: '2 Saisons Laufzeit, 5 % Anteil an Transfererlösen, Ziel „Oberes Drittel“.',
+  },
+  {
+    id: 'inv-brauerei',
+    name: 'Kurpfalz Brau-Beteiligung',
+    kind: 'Regionaler Mäzen',
+    scaleFactor: 0.72,
+    durationSeasons: 3,
+    revenueSharePercent: 3,
+    transferSaleCutPercent: 0,
+    minReputation: 25,
+    boardUltimatumFloor: 25,
+    targetObjective: 'Oberes Drittel',
+    conditionLabel: '3 % Anteil an wöchentlichen Sponsor-/Merch-Erlösen (3 Saisons).',
+  },
+  {
+    id: 'inv-stiftung',
+    name: 'Sportstiftung Süd-West',
+    kind: 'Regionaler Mäzen',
+    scaleFactor: 0.55,
+    durationSeasons: 4,
+    revenueSharePercent: 0,
+    transferSaleCutPercent: 0,
+    minReputation: 0,
+    boardUltimatumFloor: 22,
+    targetObjective: 'Klassenerhalt',
+    conditionLabel: 'Sehr ruhig (4 Saisons), Fokus auf schuldenfreie Stabilität.',
+  },
+  {
+    id: 'inv-mittelstand',
+    name: 'Mittelstands-Konsortium Nord',
+    kind: 'Strategischer Partner',
+    scaleFactor: 1.15,
+    durationSeasons: 2,
+    revenueSharePercent: 4,
+    transferSaleCutPercent: 0,
+    minReputation: 35,
+    boardUltimatumFloor: 28,
+    targetObjective: 'Oberes Drittel',
+    conditionLabel: '4 % Umsatzanteil, erhöhtes Vertrauensminimum (28 %), 2 Saisons.',
+  },
+  {
+    id: 'inv-partner',
+    name: 'Vektor Sport-Holding',
+    kind: 'Strategischer Partner',
+    scaleFactor: 1.4,
+    durationSeasons: 3,
+    revenueSharePercent: 5,
+    transferSaleCutPercent: 8,
+    minReputation: 30,
+    boardUltimatumFloor: 30,
+    targetObjective: 'Aufstieg',
+    conditionLabel: '5 % Umsatzanteil, 8 % Transferbeteiligung, Ziel „Aufstieg“.',
+  },
+  {
+    id: 'inv-logistik',
+    name: 'Rheinhafen Kapitalpartner',
+    kind: 'Strategischer Partner',
+    scaleFactor: 1.3,
+    durationSeasons: 3,
+    revenueSharePercent: 4,
+    transferSaleCutPercent: 5,
+    minReputation: 42,
+    boardUltimatumFloor: 29,
+    targetObjective: 'Oberes Drittel',
+    conditionLabel: '3 Saisons, 4 % Umsatzanteil & 5 % Transferbeteiligung.',
+  },
+  {
+    id: 'inv-medien',
+    name: 'Nordlicht Medien-Gruppe',
+    kind: 'Strategischer Partner',
+    scaleFactor: 1.55,
+    durationSeasons: 2,
+    revenueSharePercent: 6,
+    transferSaleCutPercent: 0,
+    minReputation: 50,
+    boardUltimatumFloor: 31,
+    targetObjective: 'Aufstieg',
+    conditionLabel: '2 Saisons, 6 % Umsatzanteil, klares Aufstiegs-/Top-Ziel.',
+  },
+  {
+    id: 'inv-immobilien',
+    name: 'Alpenblick Immobilien AG',
+    kind: 'Strategischer Partner',
+    scaleFactor: 1.65,
+    durationSeasons: 3,
+    revenueSharePercent: 5,
+    transferSaleCutPercent: 10,
+    minReputation: 55,
+    boardUltimatumFloor: 32,
+    targetObjective: 'Aufstieg',
+    conditionLabel: '3 Saisons, 5 % Umsatzanteil & 10 % Weiterverkaufsanteil.',
+  },
+  {
+    id: 'inv-roi',
+    name: 'Meridian Kapital',
+    kind: 'Rendite-Investor',
+    scaleFactor: 2.35,
+    durationSeasons: 2,
+    revenueSharePercent: 8,
+    transferSaleCutPercent: 15,
+    minReputation: 0,
+    boardUltimatumFloor: 35,
+    targetObjective: 'Aufstieg',
+    conditionLabel: 'Streng: Ultimatum ab 35 % Vertrauen, 8 % Umsatz & 15 % Transferanteil.',
+  },
+  {
+    id: 'inv-kestrel',
+    name: 'Kestrel Equity Partners',
+    kind: 'Rendite-Investor',
+    scaleFactor: 2.6,
+    durationSeasons: 2,
+    revenueSharePercent: 10,
+    transferSaleCutPercent: 12,
+    minReputation: 52,
+    boardUltimatumFloor: 36,
+    targetObjective: 'Aufstieg',
+    conditionLabel: 'Renditefokus: 10 % Umsatzanteil, 12 % Transferanteil, Ultimatum ab 36 %.',
+  },
+  {
+    id: 'inv-helvetia',
+    name: 'Helvetia Sports Fund',
+    kind: 'Rendite-Investor',
+    scaleFactor: 2.1,
+    durationSeasons: 3,
+    revenueSharePercent: 7,
+    transferSaleCutPercent: 10,
+    minReputation: 45,
+    boardUltimatumFloor: 34,
+    targetObjective: 'Oberes Drittel',
+    conditionLabel: '3 Saisons, 7 % Umsatzanteil, 10 % Transferanteil, Ultimatum ab 34 %.',
+  },
+  {
+    id: 'inv-atlas',
+    name: 'Atlas Global Ventures',
+    kind: 'Rendite-Investor',
+    scaleFactor: 2.9,
+    durationSeasons: 2,
+    revenueSharePercent: 9,
+    transferSaleCutPercent: 18,
+    minReputation: 68,
+    boardUltimatumFloor: 38,
+    targetObjective: 'Aufstieg',
+    conditionLabel: 'Hohes Kapital, aber streng: 9 % Umsatz & 18 % Transferanteil.',
+  },
+  {
+    id: 'inv-donau',
+    name: 'Donau Beteiligungs GmbH',
+    kind: 'Regionaler Mäzen',
+    scaleFactor: 0.95,
+    durationSeasons: 3,
+    revenueSharePercent: 2,
+    transferSaleCutPercent: 0,
+    minReputation: 28,
+    boardUltimatumFloor: 25,
+    targetObjective: 'Gesichertes Mittelfeld',
+    conditionLabel: 'Verlässlicher Partner (3 Saisons), 2 % Umsatzanteil, geringe Auflagen.',
+  },
+];
+
+export function generateInvestorOffers(club: Club, seedOffset = 0): InvestorOffer[] {
   const scale = club.tier === 1 ? 15 : club.tier === 2 ? 4 : club.tier === 3 ? 1.5 : 0.6;
-  return [
-    {
-      id: 'inv-local',
-      name: 'Regionaler Mäzen',
-      kind: 'Regionaler Mäzen',
-      cashInjection: Math.round((600000 * scale) / 10000) * 10000,
-      conditionLabel: 'Ruhiger Kurs, verlangt mindestens „Oberes Drittel“.',
-      targetObjective: 'Oberes Drittel',
-      boardUltimatumFloor: 25,
-    },
-    {
-      id: 'inv-partner',
-      name: 'Vektor Sport-Holding',
-      kind: 'Strategischer Partner',
-      cashInjection: Math.round((1400000 * scale) / 10000) * 10000,
-      conditionLabel: 'Erhöhtes Vertrauen-Minimum (30%) & Ziel „Aufstieg“.',
-      targetObjective: 'Aufstieg',
-      boardUltimatumFloor: 30,
-    },
-    {
-      id: 'inv-roi',
-      name: 'Meridian Kapital',
-      kind: 'Rendite-Investor',
-      cashInjection: Math.round((2400000 * scale) / 10000) * 10000,
-      conditionLabel: 'Strenge Auflage: Ultimatum schon ab 35% Vorstandsvertrauen.',
-      targetObjective: 'Aufstieg',
-      boardUltimatumFloor: 35,
-    },
-  ];
+  const eligible = INVESTOR_POOL.filter((i) => i.minReputation <= club.reputation + 4);
+  const pool = eligible.length >= 3 ? eligible : INVESTOR_POOL;
+  const count = club.tier <= 2 ? 3 : 2;
+  const seedBase = Math.abs(club.name.length * 7 + club.tier * 13 + seedOffset);
+  const chosen: InvestorPoolTemplate[] = [];
+
+  for (let i = 0; i < pool.length && chosen.length < count; i++) {
+    const candidate = pool[(seedBase + i * 3) % pool.length];
+    if (!chosen.some((c) => c.id === candidate.id)) {
+      chosen.push(candidate);
+    }
+  }
+  return chosen.map((tpl) => ({
+    id: tpl.id,
+    name: tpl.name,
+    kind: tpl.kind,
+    cashInjection: Math.max(50000, Math.round((1000000 * tpl.scaleFactor * scale) / 10000) * 10000),
+    conditionLabel: tpl.conditionLabel,
+    targetObjective: tpl.targetObjective,
+    boardUltimatumFloor: tpl.boardUltimatumFloor,
+    durationSeasons: tpl.durationSeasons,
+    revenueSharePercent: tpl.revenueSharePercent,
+    transferSaleCutPercent: tpl.transferSaleCutPercent,
+    minReputation: tpl.minReputation,
+  }));
 }
 
 export function createInitialTaxLedger(club: Club): TaxLedgerState {
@@ -1242,6 +1454,12 @@ export function acceptInvestorOffer(
           conditionLabel: offer.conditionLabel,
           boardUltimatumFloor: offer.boardUltimatumFloor,
           joinedSeason: formatSeasonLabel(state.seasonStartYear),
+          durationSeasons: offer.durationSeasons,
+          revenueSharePercent: offer.revenueSharePercent,
+          transferSaleCutPercent: offer.transferSaleCutPercent,
+          expiresAtSeasonStartYear: offer.durationSeasons
+            ? state.seasonStartYear + offer.durationSeasons
+            : undefined,
         },
       },
       logbook: [
@@ -1330,7 +1548,10 @@ export function evaluateWeeklyFinancesAndDebt(state: GameState): GameState {
     lastWeeklyTaxAndLevy: weeklyCorporateTax,
   };
 
-  const netWeeklyInflow = weeklySponsorIncome + weeklyMerchRevenue - weeklyCorporateTax;
+  const grossWeeklyInflow = weeklySponsorIncome + weeklyMerchRevenue;
+  const investorShareRate = Math.max(0, state.finances.activeInvestor?.revenueSharePercent ?? 0) / 100;
+  const investorShare = grossWeeklyInflow > 0 ? Math.round(grossWeeklyInflow * investorShareRate) : 0;
+  const netWeeklyInflow = grossWeeklyInflow - investorShare - weeklyCorporateTax;
   const updatedBudget = club.transferBudget + netWeeklyInflow;
 
   const debt = updatedBudget < 0 ? Math.abs(updatedBudget) : Math.max(0, state.finances.debt - netWeeklyInflow);
@@ -1404,12 +1625,52 @@ export function evaluateWeeklyFinancesAndDebt(state: GameState): GameState {
     },
     logbook,
   };
+  const rotated = rotateSponsorAndInvestorOffersWeekly(intermediate);
   return {
-    ...intermediate,
+    ...rotated,
     finances: {
-      ...intermediate.finances,
-      licensingAudit: evaluateLicensingAudit(intermediate),
+      ...rotated.finances,
+      licensingAudit: evaluateLicensingAudit(rotated),
     },
+  };
+}
+
+export function rotateSponsorAndInvestorOffersWeekly(state: GameState): GameState {
+  const clubId = state.manager.currentClubId;
+  if (!clubId) return state;
+  const club = state.clubs[clubId];
+  if (!club) return state;
+
+  const md = state.currentMatchday;
+  const maxOpen = club.tier <= 2 ? 3 : 2;
+  let nextOffers = (state.sponsors.availableOffers ?? []).filter(
+    (o) => o.expiresMatchday === undefined || o.expiresMatchday >= md
+  );
+  // Rotate in 0–1 scarce new offer every 3 matchdays (or when empty every 2 matchdays)
+  const shouldRotateIn =
+    nextOffers.length < maxOpen && (md % 3 === 0 || (nextOffers.length === 0 && md % 2 === 0));
+  if (shouldRotateIn) {
+    const candidates = generateSponsorOffers(club, state.seasonStartYear, state.trophies?.length ?? 0, md, 6);
+    const fresh = candidates.find(
+      (c) =>
+        !nextOffers.some((o) => o.name === c.name) &&
+        state.sponsors.mainSponsor?.name !== c.name &&
+        !(state.sponsors.coSponsors ?? []).some((co) => co.name === c.name)
+    );
+    if (fresh) {
+      nextOffers = [...nextOffers, { ...fresh, expiresMatchday: md + 5 }];
+    }
+  }
+
+  let nextInvestors = state.finances.availableInvestors;
+  if (md > 1 && md % 6 === 0 && !state.finances.activeInvestor) {
+    nextInvestors = generateInvestorOffers(club, md + state.seasonStartYear);
+  }
+
+  return {
+    ...state,
+    sponsors: { ...state.sponsors, availableOffers: nextOffers },
+    finances: { ...state.finances, availableInvestors: nextInvestors },
   };
 }
 

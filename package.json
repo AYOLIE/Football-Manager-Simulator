@@ -1,8 +1,8 @@
 {
   "name": "football-manager-simulator",
-  "version": "0.5.0",
+  "version": "0.5.2",
   "private": true,
-  "description": "Football Manager Simulator – Windows-Desktop-App mit Fokus auf Deutschland",
+  "description": "Football Manager Simulator – Desktop-App mit Fokus auf Deutschland (Windows, macOS, Linux)",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
@@ -10,12 +10,16 @@
     "dev:electron": "wait-on http://localhost:5173 && electron . --dev",
     "dev": "concurrently -k \"npm:dev:vite\" \"npm:dev:electron\"",
     "build": "tsc --noEmit && vite build",
-    "electron:build": "npm run build && electron-builder --win --x64 --publish never",
+    "electron:build": "npm run electron:build:win",
+    "electron:build:win": "npm run build && electron-builder --win --x64 --publish never",
+    "electron:build:mac": "npm run build && electron-builder --mac --publish never",
+    "electron:build:linux": "npm run build && electron-builder --linux --publish never",
     "electron:pack": "npm run build && electron-builder --dir",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "lucide-react": "^0.468.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
@@ -40,6 +44,14 @@
   "build": {
     "appId": "com.footballmanagersimulator.desktop",
     "productName": "Football Manager Simulator",
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "AYOLIE",
+        "repo": "Football-Manager-Simulator",
+        "releaseType": "release"
+      }
+    ],
     "directories": {
       "output": "release"
     },
@@ -47,10 +59,12 @@
       "dist/**/*",
       "electron/**/*",
       "build/icon.ico",
+      "build/icon.png",
       "package.json"
     ],
     "win": {
       "icon": "build/icon.ico",
+      "artifactName": "Football-Manager-Simulator-${version}-win-${arch}.${ext}",
       "target": [
         {
           "target": "nsis",
@@ -62,9 +76,56 @@
     },
     "nsis": {
       "oneClick": false,
+      "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "createStartMenuShortcut": true
+      "createStartMenuShortcut": true,
+      "shortcutName": "Football Manager Simulator",
+      "uninstallDisplayName": "Football Manager Simulator ${version}",
+      "deleteAppDataOnUninstall": false
+    },
+    "mac": {
+      "icon": "build/icon.png",
+      "category": "public.app-category.sports-games",
+      "identity": null,
+      "artifactName": "Football-Manager-Simulator-${version}-mac-${arch}.${ext}",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ]
+    },
+    "linux": {
+      "icon": "build/icon.png",
+      "category": "Game",
+      "maintainer": "Football Manager Simulator <noreply@github.com>",
+      "synopsis": "Fussball-Manager Desktop-Simulation mit Fokus auf Deutschland",
+      "artifactName": "Football-Manager-Simulator-${version}-linux-${arch}.${ext}",
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
     }
   }
 }

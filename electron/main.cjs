@@ -2,6 +2,139 @@ const { app, BrowserWindow, ipcMain, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
+let autoUpdater = null;
+try {
+  ({ autoUpdater } = require('electron-updater'));
+} catch {
+  autoUpdater = null;
+}
+
+const isDev = process.argv.includes('--dev');
+let mainWindow = null;
+
+let updaterState = {
+  status: !app.isPackaged || isDev ? 'dev' : 'idle',
+  currentVersion: app.getVersion(),
+  availableVersion: null,
+  progressPercent: 0,
+  message:
+    !app.isPackaged || isDev
+      ? 'Entwicklungs-/lokaler Modus (Auto-Update nur in installierter Version aktiv).'
+      : 'Bereit für Update-Prüfung.',
+};
+
+function broadcastUpdaterState(patch) {
+  updaterState = {
+    ...updaterState,
+    ...patch,
+    currentVersion: app.getVersion(),
+  };
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try {
+      mainWindow.webContents.send('updater:status', updaterState);
+    } catch {
+      // Ignore send errors while window is closing
+    }
+  }
+  return updaterState;
+}
+
+function setupAutoUpdater() {
+  if (!autoUpdater || !app.isPackaged || isDev) return;
+
+  try {
+    autoUpdater.autoDownload = false;
+    autoUpdater.autoInstallOnAppQuit = true;
+    autoUpdater.logger = null;
+
+    autoUpdater.on('checking-for-update', () => {
+      broadcastUpdaterState({
+        status: 'checking',
+        progressPercent: 0,
+        message: 'Suche nach neuer Version auf GitHub…',
+      });
+    });
+
+    autoUpdater.on('update-available', (info) => {
+      broadcastUpdaterState({
+        status: 'available',
+        availableVersion: info && info.version ? info.version : null,
+        progressPercent: 0,
+        message: `Version ${info && info.version ? info.version : 'neu'} verfügbar.`,
+      });
+    });
+
+    autoUpdater.on('update-not-available', () => {
+      broadcastUpdaterState({
+        status: 'not-available',
+        availableVersion: null,
+        progressPercent: 0,
+        message: `Installierte Version ${app.getVersion()} ist aktuell.`,
+      });
+    });
+
+    autoUpdater.on('download-progress', (progress) => {
+      const pct = progress && typeof progress.percent === 'number'
+        ? Math.max(0, Math.min(100, Math.round(progress.percent)))
+        : 0;
+      broadcastUpdaterState({
+        status: 'downloading',
+        progressPercent: pct,
+        message: `Update wird geladen (${pct}%)…`,
+      });
+    });
+
+    autoUpdater.on('update-downloaded', (info) => {
+      broadcastUpdaterState({
+        status: 'downloaded',
+        availableVersion: info && info.version ? info.version : updaterState.availableVersion,
+        progressPercent: 100,
+        message: 'Update geladen. Neustart zur Installation bereit.',
+      });
+    });
+
+    autoUpdater.on('error', () => {
+      // Offline / DNS / missing release / unsigned macOS errors are handled silently
+      broadcastUpdaterState({
+        status: 'offline',
+        progressPercent: 0,
+        message: 'Update-Dienst derzeit nicht erreichbar (Offline-Modus aktiv).',
+      });
+    });
+  } catch {
+    broadcastUpdaterState({
+      status: 'offline',
+      progressPercent: 0,
+      message: 'Auto-Update lokal nicht verfügbar (Offline-Modus aktiv).',
+    });
+  }
+}
+
+async function runUpdateCheck() {
+  if (!autoUpdater || !app.isPackaged || isDev) {
+    return broadcastUpdaterState({
+      status: 'dev',
+      progressPercent: 0,
+      message: 'Entwicklungs-/lokaler Modus (Auto-Update nur in installierter Version aktiv).',
+    });
+  }
+  try {
+    broadcastUpdaterState({
+      status: 'checking',
+      progressPercent: 0,
+      message: 'Suche nach neuer Version auf GitHub…',
+    });
+    await autoUpdater.checkForUpdates();
+  } catch {
+    broadcastUpdaterState({
+      status: 'offline',
+      progressPercent: 0,
+      message: 'Update-Dienst derzeit nicht erreichbar (Offline-Modus aktiv).',
+    });
+  }
+  return updaterState;
+}
+
 function getSavesDir() {
   const dir = path.join(app.getPath('userData'), 'saves');
   if (!fs.existsSync(dir)) {
@@ -35,14 +168,19 @@ function extractMetadata(parsed, fallbackId) {
 }
 
 function createWindow() {
-  const win = new BrowserWindow({
+  const iconFile =
+    process.platform === 'win32'
+      ? path.join(__dirname, '../build/icon.ico')
+      : path.join(__dirname, '../build/icon.png');
+
+  mainWindow = new BrowserWindow({
     width: 1440,
     height: 900,
     minWidth: 1180,
     minHeight: 740,
-    backgroundColor: '#0b0d10',
+    backgroundColor: '#111317',
     title: 'Football Manager Simulator',
-    icon: path.join(__dirname, '../build/icon.ico'),
+    icon: iconFile,
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -52,13 +190,16 @@ function createWindow() {
     },
   });
 
-  const isDev = process.argv.includes('--dev');
   if (isDev) {
-    win.loadURL('http://localhost:5173');
-    win.webContents.openDevTools({ mode: 'detach' });
+    mainWindow.loadURL('http://localhost:5173');
+    mainWindow.webContents.openDevTools({ mode: 'detach' });
   } else {
-    win.loadFile(path.join(__dirname, '../dist/index.html'));
+    mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
   }
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
 }
 
 ipcMain.handle('save:list', async () => {
@@ -144,8 +285,50 @@ ipcMain.handle('save:importDialog', async () => {
   };
 });
 
+ipcMain.handle('updater:getStatus', async () => updaterState);
+ipcMain.handle('updater:check', async () => runUpdateCheck());
+ipcMain.handle('updater:download', async () => {
+  if (!autoUpdater || !app.isPackaged || isDev || updaterState.status !== 'available') {
+    return updaterState;
+  }
+  try {
+    broadcastUpdaterState({
+      status: 'downloading',
+      progressPercent: 0,
+      message: 'Download gestartet…',
+    });
+    await autoUpdater.downloadUpdate();
+  } catch {
+    broadcastUpdaterState({
+      status: 'offline',
+      progressPercent: 0,
+      message: 'Download fehlgeschlagen (Offline oder keine Signatur).',
+    });
+  }
+  return updaterState;
+});
+ipcMain.handle('updater:install', async () => {
+  if (autoUpdater && app.isPackaged && !isDev && updaterState.status === 'downloaded') {
+    try {
+      autoUpdater.quitAndInstall(false, true);
+    } catch {
+      // Ignore quietly
+    }
+  }
+  return { ok: true };
+});
+
 app.whenReady().then(() => {
+  setupAutoUpdater();
   createWindow();
+
+  // Single silent background check after startup (packaged builds only)
+  if (app.isPackaged && !isDev) {
+    setTimeout(() => {
+      void runUpdateCheck();
+    }, 6000);
+  }
+
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
