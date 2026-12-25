@@ -116,9 +116,9 @@ export const SubstitutionCompareModal: React.FC<SubstitutionCompareModalProps> =
 
   return (
     <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
-      <div className="bg-[#12151a] border border-zinc-700 rounded max-w-4xl w-full p-5 space-y-4 text-xs">
+      <div className="bg-[#171a20] border border-[#3d4452] rounded-[2px] max-w-4xl w-full p-5 space-y-4 text-xs">
         {/* Kopfzeile */}
-        <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
+        <div className="flex items-center justify-between border-b border-[#2b303b] pb-3">
           <div>
             <h3 className="text-sm font-semibold text-zinc-100">{title}</h3>
             <p className="text-[11px] text-zinc-500">
@@ -130,9 +130,9 @@ export const SubstitutionCompareModal: React.FC<SubstitutionCompareModalProps> =
         </div>
 
         {/* 3-Spalten-Split-Sheet */}
-        <div className="grid grid-cols-1 md:grid-cols-12 border border-zinc-800 rounded overflow-hidden">
+        <div className="grid grid-cols-1 md:grid-cols-12 border border-[#2b303b] rounded-[2px] overflow-hidden">
           {/* Kopfzeile: Links Raus | Mitte Vergleich | Rechts Rein */}
-          <div className="md:col-span-4 bg-[#0b0d10] p-3.5 border-b md:border-r border-zinc-800 space-y-1">
+          <div className="md:col-span-4 bg-[#111317] p-3.5 border-b md:border-r border-[#2b303b] space-y-1">
             <div className="text-[10px] uppercase tracking-wider text-rose-400 font-semibold">
               Raus
             </div>

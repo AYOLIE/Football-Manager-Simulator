@@ -10,6 +10,7 @@ import {
   convertRetiringPlayerToStaff,
   evaluateCaptainCompatibility,
   exerciseLoanBuyOption,
+  FORMATIONS,
   freezeLongTermInjuredContract,
   getDisplayedPlayerCard,
   getQualitativePotentialHint,
@@ -152,6 +153,23 @@ export const SquadPage: React.FC = () => {
 
   const moveToStartelf = (playerId: string) => {
     const nextLineup = { ...club.tactics.lineup };
+    const formationSlots = FORMATIONS[club.tactics.formation] ?? [];
+    if (pitchSlotId && pitchSlotId in nextLineup) {
+      const displaced = nextLineup[pitchSlotId];
+      const slotPos = formationSlots.find((s) => s.slotId === pitchSlotId)?.requiredPosition;
+      if (displaced && displaced !== playerId) {
+        setPendingSwap({
+          outPlayerId: displaced,
+          inPlayerId: playerId,
+          replaceSlot: pitchSlotId,
+          targetPosition: slotPos ?? gameState.players[displaced]?.primaryPosition ?? 'ZM',
+        });
+        return;
+      }
+      commitStartelfSwap(playerId, pitchSlotId);
+      setPitchSlotId(null);
+      return;
+    }
     const emptyKey = Object.keys(nextLineup).find((k) => !nextLineup[k]);
     if (emptyKey) {
       updateState((prev) => {
@@ -977,6 +995,7 @@ export const SquadPage: React.FC = () => {
         onConfirm={() => {
           if (pendingSwap) {
             commitStartelfSwap(pendingSwap.inPlayerId, pendingSwap.replaceSlot);
+            setPitchSlotId(null);
             showToast('Aufstellung aktualisiert.', 'info');
           }
           setPendingSwap(null);

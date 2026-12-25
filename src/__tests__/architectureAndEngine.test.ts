@@ -59,6 +59,7 @@ import {
   generateWeatherForFixture,
   getAvailablePartnerClubs,
   getDisplayedPlayerCard,
+  getLiveMatchTeamLineupSnapshot,
   getMaxCoSponsorsForClub,
   getRegionalTalentReportCost,
   getRoleSpecificStats,
@@ -2004,5 +2005,51 @@ describe('World-Generator, Seeds & Spiellogik', () => {
     expect(wf).toContain('macos-latest');
     expect(wf).toContain('ubuntu-latest');
     expect(wf).toContain('softprops/action-gh-release@v2');
+
+    // 7) Live match real-time stats, condition drain, lineup snapshot & AI opponent live subs
+    const userLeague = world.leagues[club.leagueId];
+    const liveFx = userLeague.fixtures.find(
+      (f) => f.matchday === 1 && (f.homeClubId === startClubId || f.awayClubId === startClubId)
+    )!;
+    const isUserHome = liveFx.homeClubId === startClubId;
+    const oppId = isUserHome ? liveFx.awayClubId : liveFx.homeClubId;
+    let liveSess = createLiveMatchSession(world, liveFx, userLeague.name);
+    const startUserStarter = (isUserHome ? liveSess.activeHomeLineup : liveSess.activeAwayLineup)[1];
+    const initialUserEnergy = liveSess.livePlayerEnergy?.[startUserStarter] ?? 86;
+    const initialUserLineup = [...(isUserHome ? liveSess.activeHomeLineup : liveSess.activeAwayLineup)];
+
+    // Step 85 minutes with AI subs enabled (never auto-subbing the user)
+    for (let m = 0; m < 85; m++) {
+      liveSess = stepLiveMatchMinute(world, liveSess, { autoSim: false, enableAiSubs: true });
+      liveSess = { ...liveSess, halftimeTalkPending: false };
+    }
+    expect(liveSess.homeShots).toBeGreaterThanOrEqual(liveSess.homeShotsOnTarget ?? 0);
+    expect(liveSess.awayShots).toBeGreaterThanOrEqual(liveSess.awayShotsOnTarget ?? 0);
+    expect((liveSess.homeFouls ?? 0) + (liveSess.awayFouls ?? 0)).toBeGreaterThan(0);
+    expect((liveSess.homeCorners ?? 0) + (liveSess.awayCorners ?? 0)).toBeGreaterThan(0);
+    expect((liveSess.homeXg ?? 0) + (liveSess.awayXg ?? 0)).toBeGreaterThan(0);
+    expect(liveSess.livePlayerEnergy?.[startUserStarter] ?? 100).toBeLessThan(initialUserEnergy);
+    // User lineup untouched by AI auto-subs
+    expect(isUserHome ? liveSess.activeHomeLineup : liveSess.activeAwayLineup).toEqual(initialUserLineup);
+    // AI opponent made at least 1 substitution automatically
+    expect((liveSess.substitutions ?? []).some((s) => s.clubId === oppId)).toBe(true);
+
+    // User manual substitution reflected in snapshot
+    const userBenchCandidate = getLiveMatchTeamLineupSnapshot(world, liveSess, startClubId).bench[0];
+    expect(userBenchCandidate).toBeDefined();
+    const afterUserSub = applyLiveIntervention(liveSess, startClubId, 'SUBSTITUTE', world.players, {
+      outPlayerId: startUserStarter,
+      inPlayerId: userBenchCandidate.id,
+    });
+    const userSnap = getLiveMatchTeamLineupSnapshot(world, afterUserSub, startClubId);
+    const totalActive =
+      userSnap.groups.TOR.length +
+      userSnap.groups.ABWEHR.length +
+      userSnap.groups.MITTELFELD.length +
+      userSnap.groups.STURM.length;
+    expect(totalActive).toBe(11);
+    expect(userSnap.subbedOut.some((s) => s.player.id === startUserStarter)).toBe(true);
+    expect(userSnap.playerStatus[userBenchCandidate.id]?.subInMinute).toBe(afterUserSub.minute);
+    expect(userSnap.playerStatus[startUserStarter]?.subOutMinute).toBe(afterUserSub.minute);
   });
 });

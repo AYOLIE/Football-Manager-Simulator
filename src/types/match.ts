@@ -1,6 +1,6 @@
 import type { MatchWeatherInfo, RefereeProfile } from './features';
 
-export type MatchSpeed = '1x' | '2x' | '5x' | 'Sofort';
+export type MatchSpeed = 'Pause' | 'Langsam' | 'Normal' | 'Schnell' | 'Max';
 
 export type MatchEventType =
   | 'KICKOFF'
@@ -67,7 +67,26 @@ export interface LiveMatchSession {
   awayScore: number;
   homeShots: number;
   awayShots: number;
+  homeShotsOnTarget?: number;
+  awayShotsOnTarget?: number;
+  homeFouls?: number;
+  awayFouls?: number;
+  homeCorners?: number;
+  awayCorners?: number;
+  homeYellowCards?: number;
+  awayYellowCards?: number;
+  homeRedCards?: number;
+  awayRedCards?: number;
+  homeXg?: number;
+  awayXg?: number;
   homePossession: number;
+  livePlayerEnergy?: Record<string, number>;
+  substitutions?: Array<{
+    minute: number;
+    clubId: string;
+    outPlayerId: string;
+    inPlayerId: string;
+  }>;
   events: MatchEvent[];
   modifiers: LiveMatchModifier;
   activeHomeLineup: string[];

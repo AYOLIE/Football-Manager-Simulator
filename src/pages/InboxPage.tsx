@@ -121,7 +121,7 @@ export const InboxPage: React.FC = () => {
 
       {/* 2-Column Chat Inbox */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <section className="lg:col-span-5 bg-[#12151a] border border-zinc-800 rounded p-2 space-y-1 max-h-[520px] overflow-y-auto">
+        <section className="lg:col-span-5 bg-[#171a20] border border-[#2b303b] rounded-[2px] p-2 space-y-1 max-h-[520px] overflow-y-auto">
           {messages.length === 0 ? (
             <div className="p-6 text-center text-xs text-zinc-500">Keine Nachrichten in dieser Kategorie.</div>
           ) : (
@@ -134,8 +134,8 @@ export const InboxPage: React.FC = () => {
                     setSelectedId(m.id);
                     if (!m.read) updateState((prev) => markInboxMessageRead(prev, m.id), false);
                   }}
-                  className={`w-full text-left p-3 rounded-sm border transition space-y-1 ${
-                    active ? 'bg-zinc-800/80 border-zinc-600' : 'bg-transparent border-transparent hover:bg-zinc-900'
+                  className={`w-full text-left p-3 rounded-[2px] border transition space-y-1 ${
+                    active ? 'bg-[#2a313c] border-[#4c5567]' : 'bg-transparent border-transparent hover:bg-[#1e222a]'
                   }`}
                 >
                   <div className="flex items-center justify-between text-[10px]">
@@ -152,7 +152,7 @@ export const InboxPage: React.FC = () => {
           )}
         </section>
 
-        <section className="lg:col-span-7 bg-[#12151a] border border-zinc-800 rounded p-5 space-y-4">
+        <section className="lg:col-span-7 bg-[#171a20] border border-[#2b303b] rounded-[2px] p-5 space-y-4">
           {activeMsg ? (
             <>
               <div className="border-b border-zinc-800 pb-3 space-y-1">

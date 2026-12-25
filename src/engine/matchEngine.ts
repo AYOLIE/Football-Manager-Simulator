@@ -284,6 +284,14 @@ export function createLiveMatchSession(
   const referee = pickRefereeForFixture(fixture.id);
   const activeHomeLineup = getStartingLineupForTeam(state, fixture.homeClubId);
   const activeAwayLineup = getStartingLineupForTeam(state, fixture.awayClubId);
+  const homeClub = state.clubs[fixture.homeClubId];
+  const awayClub = state.clubs[fixture.awayClubId];
+  const livePlayerEnergy: Record<string, number> = {};
+  for (const id of [...(homeClub?.rosterIds ?? []), ...activeHomeLineup, ...(awayClub?.rosterIds ?? []), ...activeAwayLineup]) {
+    if (livePlayerEnergy[id] === undefined) {
+      livePlayerEnergy[id] = state.players[id]?.freshness ?? 86;
+    }
+  }
 
   return {
     fixtureId: fixture.id,
@@ -297,7 +305,21 @@ export function createLiveMatchSession(
     awayScore: 0,
     homeShots: 0,
     awayShots: 0,
+    homeShotsOnTarget: 0,
+    awayShotsOnTarget: 0,
+    homeFouls: 0,
+    awayFouls: 0,
+    homeCorners: 0,
+    awayCorners: 0,
+    homeYellowCards: 0,
+    awayYellowCards: 0,
+    homeRedCards: 0,
+    awayRedCards: 0,
+    homeXg: 0,
+    awayXg: 0,
     homePossession: 50,
+    livePlayerEnergy,
+    substitutions: [],
     events: [
       {
         id: `${fixture.id}-kickoff`,
@@ -341,7 +363,7 @@ export function createLiveMatchSession(
 export function stepLiveMatchMinute(
   state: GameState,
   session: LiveMatchSession,
-  options?: { maxMinute?: number; isNeutralVenue?: boolean; autoSim?: boolean }
+  options?: { maxMinute?: number; isNeutralVenue?: boolean; autoSim?: boolean; enableAiSubs?: boolean }
 ): LiveMatchSession {
   const effectivePlannedEnd =
     options?.maxMinute ??
@@ -482,6 +504,21 @@ export function stepLiveMatchMinute(
   const extraTimeDamp = minute > 90 ? 0.6 : 1.0;
 
   let { homeScore, awayScore, homeShots, awayShots } = session;
+  let homeShotsOnTarget = session.homeShotsOnTarget ?? 0;
+  let awayShotsOnTarget = session.awayShotsOnTarget ?? 0;
+  let homeFouls = session.homeFouls ?? 0;
+  let awayFouls = session.awayFouls ?? 0;
+  let homeCorners = session.homeCorners ?? 0;
+  let awayCorners = session.awayCorners ?? 0;
+  let homeYellowCards = session.homeYellowCards ?? 0;
+  let awayYellowCards = session.awayYellowCards ?? 0;
+  let homeRedCards = session.homeRedCards ?? 0;
+  let awayRedCards = session.awayRedCards ?? 0;
+  let homeXg = session.homeXg ?? 0;
+  let awayXg = session.awayXg ?? 0;
+  const modifiers = { ...session.modifiers };
+  const substitutions = [...(session.substitutions ?? [])];
+  const livePlayerEnergy: Record<string, number> = { ...(session.livePlayerEnergy ?? {}) };
   const events: MatchEvent[] = [...session.events];
   const sentOffPlayerIds = [...session.sentOffPlayerIds];
   const yellowCardedPlayerIds = [...session.yellowCardedPlayerIds];
@@ -491,6 +528,20 @@ export function stepLiveMatchMinute(
   let firstHalfStoppageMinutes = session.firstHalfStoppageMinutes;
   let secondHalfStoppageMinutes = session.secondHalfStoppageMinutes;
   let halftimeTalkPending = session.halftimeTalkPending ?? false;
+
+  // Live player condition drain per minute
+  const homeDrain = hMode === 'ALL_OUT_ATTACK' ? 0.21 : hMode === 'PARK_THE_BUS' || hMode === 'TIME_WASTING' ? 0.1 : 0.14;
+  const awayDrain = aMode === 'ALL_OUT_ATTACK' ? 0.21 : aMode === 'PARK_THE_BUS' || aMode === 'TIME_WASTING' ? 0.1 : 0.14;
+  for (const pid of activeHomeLineup) {
+    if (sentOffPlayerIds.includes(pid)) continue;
+    const base = livePlayerEnergy[pid] ?? state.players[pid]?.freshness ?? 86;
+    livePlayerEnergy[pid] = Math.max(18, Math.round((base - homeDrain) * 10) / 10);
+  }
+  for (const pid of activeAwayLineup) {
+    if (sentOffPlayerIds.includes(pid)) continue;
+    const base = livePlayerEnergy[pid] ?? state.players[pid]?.freshness ?? 86;
+    livePlayerEnergy[pid] = Math.max(18, Math.round((base - awayDrain) * 10) / 10);
+  }
 
   // Possession responds strongly to midfield & overall quality gap
   const possDiff = (homeMid - awayMid) * 0.65 + (homeOvr - awayOvr) * 0.35;
@@ -602,6 +653,8 @@ export function stepLiveMatchMinute(
 
       const isOwnGoal = splitmix32(minSeed + 17) < 0.025;
       if (isOwnGoal) {
+        if (isHomeAction) homeXg += 0.07;
+        else awayXg += 0.07;
         const unluckyDef = pickPlayer(state.players, defLineup, ['IV', 'LV', 'RV', 'ZDM'], r4);
         events.push({
           id: `${session.fixtureId}-og-${minute}-${events.length}`,
@@ -612,6 +665,14 @@ export function stepLiveMatchMinute(
           text: `EIGENTOR! ${unluckyDef ? `${unluckyDef.firstName} ${unluckyDef.lastName} (${defDisplay.shortName})` : defDisplay.shortName} fälscht unglücklich ins eigene Netz ab – ${homeScore}:${awayScore}!`,
         });
       } else {
+        const goalXg = clamp(0.2 + goalProb * 0.75 + splitmix32(minSeed + 31) * 0.18, 0.15, 0.65);
+        if (isHomeAction) {
+          homeShotsOnTarget++;
+          homeXg += goalXg;
+        } else {
+          awayShotsOnTarget++;
+          awayXg += goalXg;
+        }
         events.push({
           id: `${session.fixtureId}-g-${minute}-${events.length}`,
           minute,
@@ -623,8 +684,17 @@ export function stepLiveMatchMinute(
         });
       }
     } else if (r3 < goalProb + 0.11) {
-      if (isHomeAction) homeShots++;
-      else awayShots++;
+      const woodXg = 0.14 + splitmix32(minSeed + 31) * 0.1;
+      const woodCorner = splitmix32(minSeed + 32) < 0.35;
+      if (isHomeAction) {
+        homeShots++;
+        homeXg += woodXg;
+        if (woodCorner) homeCorners++;
+      } else {
+        awayShots++;
+        awayXg += woodXg;
+        if (woodCorner) awayCorners++;
+      }
       const shooter = pickPlayer(state.players, attLineup, ['ST', 'ZOM', 'LF', 'RF'], r4);
       const part = r5 < 0.5 ? 'den Pfosten' : 'die Latte';
       events.push({
@@ -648,8 +718,17 @@ export function stepLiveMatchMinute(
     } else if (r3 < goalProb + 0.24 + 0.16 * refMod.cardMultiplier * cardTalkMult) {
       const fouler = pickPlayer(state.players, defLineup, ['IV', 'ZDM', 'LV', 'RV', 'ZM'], r4);
       if (fouler) {
+        if (defId === session.homeClubId) {
+          homeFouls++;
+          homeYellowCards++;
+        } else {
+          awayFouls++;
+          awayYellowCards++;
+        }
         if (yellowCardedPlayerIds.includes(fouler.id)) {
           sentOffPlayerIds.push(fouler.id);
+          if (defId === session.homeClubId) homeRedCards++;
+          else awayRedCards++;
           events.push({
             id: `${session.fixtureId}-yr-${minute}-${events.length}`,
             minute,
@@ -674,6 +753,13 @@ export function stepLiveMatchMinute(
       const fouler = pickPlayer(state.players, defLineup, ['IV', 'ZDM'], r4);
       if (fouler && !sentOffPlayerIds.includes(fouler.id)) {
         sentOffPlayerIds.push(fouler.id);
+        if (defId === session.homeClubId) {
+          homeFouls++;
+          homeRedCards++;
+        } else {
+          awayFouls++;
+          awayRedCards++;
+        }
         events.push({
           id: `${session.fixtureId}-r-${minute}-${events.length}`,
           minute,
@@ -699,8 +785,19 @@ export function stepLiveMatchMinute(
         });
       }
     } else {
-      if (isHomeAction) homeShots++;
-      else awayShots++;
+      const savedXg = 0.08 + splitmix32(minSeed + 31) * 0.12;
+      const savedCorner = splitmix32(minSeed + 32) < 0.45;
+      if (isHomeAction) {
+        homeShots++;
+        homeShotsOnTarget++;
+        homeXg += savedXg;
+        if (savedCorner) homeCorners++;
+      } else {
+        awayShots++;
+        awayShotsOnTarget++;
+        awayXg += savedXg;
+        if (savedCorner) awayCorners++;
+      }
       const shooter = pickPlayer(state.players, attLineup, ['ST', 'ZOM', 'LM', 'RM'], r4);
       events.push({
         id: `${session.fixtureId}-sh-${minute}-${events.length}`,
@@ -708,6 +805,108 @@ export function stepLiveMatchMinute(
         type: 'INTERVENTION',
         clubId: attId,
         text: `Starke Parade! ${shooter ? `${shooter.firstName} ${shooter.lastName}` : attDisplay.shortName} scheitert am Torwart.`,
+      });
+    }
+  }
+
+  // Ambient live stats (uses disjoint splitmix32 seeds +41..46 so r1..r5 outcomes never change)
+  const rAmb1 = splitmix32(minSeed + 41);
+  const rAmb2 = splitmix32(minSeed + 42);
+  const rAmb3 = splitmix32(minSeed + 43);
+  const ambHomeShare = clamp(0.5 + (homeMid - awayMid) * 0.015, 0.22, 0.78);
+  if (rAmb1 < 0.16 * tempoFactor * extraTimeDamp) {
+    if (splitmix32(minSeed + 44) > ambHomeShare) homeFouls++;
+    else awayFouls++;
+  }
+  if (rAmb2 < 0.085 * tempoFactor * extraTimeDamp) {
+    if (splitmix32(minSeed + 45) < ambHomeShare) homeCorners++;
+    else awayCorners++;
+  }
+  if (!(r1 < eventProb) && rAmb3 < 0.09 * tempoFactor * extraTimeDamp) {
+    if (splitmix32(minSeed + 46) < ambHomeShare) {
+      homeShots++;
+      homeXg += 0.04;
+    } else {
+      awayShots++;
+      awayXg += 0.04;
+    }
+  }
+  homeXg = Math.round(homeXg * 100) / 100;
+  awayXg = Math.round(awayXg * 100) / 100;
+
+  // Automatic AI opponent live substitutions (never auto-subs for the human manager)
+  if (!options?.autoSim || options?.enableAiSubs) {
+    const posGroup = (pos: PlayerPosition) => {
+      if (pos === 'TW') return 'TW';
+      if (pos === 'LV' || pos === 'IV' || pos === 'RV') return 'DEF';
+      if (pos === 'ZDM' || pos === 'ZM' || pos === 'ZOM' || pos === 'LM' || pos === 'RM') return 'MID';
+      return 'ATT';
+    };
+    const sides: Array<{ clubId: string; isHomeSide: boolean; lineup: string[] }> = [
+      { clubId: session.homeClubId, isHomeSide: true, lineup: activeHomeLineup },
+      { clubId: session.awayClubId, isHomeSide: false, lineup: activeAwayLineup },
+    ];
+    for (const side of sides) {
+      if (side.clubId === state.manager.currentClubId) continue;
+      const club = state.clubs[side.clubId];
+      if (!club) continue;
+      const usedCount = side.isHomeSide ? modifiers.homeSubsUsed : modifiers.awaySubsUsed;
+      if (usedCount >= 5) continue;
+      const injuredOnPitch = side.lineup.find(
+        (id) => !sentOffPlayerIds.includes(id) && injuredPlayerIds.includes(id)
+      );
+      const scheduledSub = minute === 60 || minute === 71 || minute === 81;
+      if (!scheduledSub && !(minute >= 25 && injuredOnPitch)) continue;
+
+      let outId: string | undefined = injuredOnPitch;
+      if (!outId && minute >= 58) {
+        const eligibleOut = side.lineup.filter(
+          (id) => !sentOffPlayerIds.includes(id) && state.players[id]?.primaryPosition !== 'TW'
+        );
+        eligibleOut.sort((a, b) => (livePlayerEnergy[a] ?? 80) - (livePlayerEnergy[b] ?? 80));
+        outId = eligibleOut[0];
+      }
+      if (!outId) continue;
+      const outPlayer = state.players[outId];
+      if (!outPlayer) continue;
+      const outGroup = posGroup(outPlayer.primaryPosition);
+      const benchPool = (club.tactics.bench.length > 0 ? club.tactics.bench : club.rosterIds).filter(
+        (id) =>
+          !side.lineup.includes(id) &&
+          !sentOffPlayerIds.includes(id) &&
+          !injuredPlayerIds.includes(id) &&
+          !substitutions.some((s) => s.outPlayerId === id) &&
+          (state.players[id]?.injuryDaysRemaining ?? 0) === 0 &&
+          (state.players[id]?.suspensionMatches ?? 0) === 0
+      );
+      const candidatePool =
+        outGroup === 'TW'
+          ? benchPool.filter((id) => state.players[id]?.primaryPosition === 'TW')
+          : benchPool.filter((id) => state.players[id]?.primaryPosition !== 'TW');
+      const exactMatch = candidatePool.find((id) => state.players[id]?.primaryPosition === outPlayer.primaryPosition);
+      const groupMatch = candidatePool.find((id) => {
+        const p = state.players[id];
+        return p && posGroup(p.primaryPosition) === outGroup;
+      });
+      const inId = exactMatch ?? groupMatch ?? candidatePool[0];
+      if (!inId) continue;
+      const inPlayer = state.players[inId];
+      if (!inPlayer) continue;
+      const idx = side.lineup.indexOf(outId);
+      if (idx === -1) continue;
+      side.lineup[idx] = inId;
+      if (side.isHomeSide) modifiers.homeSubsUsed++;
+      else modifiers.awaySubsUsed++;
+      substitutions.push({ minute, clubId: side.clubId, outPlayerId: outId, inPlayerId: inId });
+      livePlayerEnergy[inId] = inPlayer.freshness ?? 88;
+      events.push({
+        id: `${session.fixtureId}-aisub-${minute}-${events.length}`,
+        minute,
+        type: 'SUBSTITUTION',
+        clubId: side.clubId,
+        primaryPlayerId: inId,
+        secondaryPlayerId: outId,
+        text: `Wechsel (${club.shortName}): ${inPlayer.firstName} ${inPlayer.lastName} kommt für ${outPlayer.firstName} ${outPlayer.lastName}.`,
       });
     }
   }
@@ -735,7 +934,22 @@ export function stepLiveMatchMinute(
     awayScore,
     homeShots,
     awayShots,
+    homeShotsOnTarget,
+    awayShotsOnTarget,
+    homeFouls,
+    awayFouls,
+    homeCorners,
+    awayCorners,
+    homeYellowCards,
+    awayYellowCards,
+    homeRedCards,
+    awayRedCards,
+    homeXg,
+    awayXg,
     homePossession,
+    livePlayerEnergy,
+    substitutions,
+    modifiers,
     events,
     activeHomeLineup,
     activeAwayLineup,
@@ -847,15 +1061,24 @@ export function applyLiveIntervention(
   const isHome = clubId === session.homeClubId;
   const modifiers = { ...session.modifiers };
   const events = [...session.events];
+  const substitutions = [...(session.substitutions ?? [])];
+  const livePlayerEnergy: Record<string, number> = { ...(session.livePlayerEnergy ?? {}) };
   let activeHomeLineup = [...session.activeHomeLineup];
   let activeAwayLineup = [...session.activeAwayLineup];
 
-  const addLog = (text: string, type: MatchEvent['type'] = 'INTERVENTION') => {
+  const addLog = (
+    text: string,
+    type: MatchEvent['type'] = 'INTERVENTION',
+    primaryPlayerId?: string,
+    secondaryPlayerId?: string
+  ) => {
     events.push({
       id: `${session.fixtureId}-int-${session.minute}-${events.length}`,
       minute: session.minute,
       type,
       clubId,
+      primaryPlayerId,
+      secondaryPlayerId,
       text,
     });
   };
@@ -917,9 +1140,20 @@ export function applyLiveIntervention(
             : session.minute === 45
               ? ' (Halbzeitwechsel – ohne Slot-Verbrauch)'
               : '';
+        substitutions.push({
+          minute: session.minute,
+          clubId,
+          outPlayerId: payload.outPlayerId,
+          inPlayerId: payload.inPlayerId,
+        });
+        if (livePlayerEnergy[payload.inPlayerId] === undefined) {
+          livePlayerEnergy[payload.inPlayerId] = inP?.freshness ?? 88;
+        }
         addLog(
           `Wechsel: ${inP ? `${inP.firstName} ${inP.lastName}` : 'Einwechselspieler'} kommt für ${outP ? `${outP.firstName} ${outP.lastName}` : 'Spieler'}.${extraTag}`,
-          'SUBSTITUTION'
+          'SUBSTITUTION',
+          payload.inPlayerId,
+          payload.outPlayerId
         );
       }
     }
@@ -928,10 +1162,157 @@ export function applyLiveIntervention(
   return {
     ...session,
     modifiers,
+    substitutions,
+    livePlayerEnergy,
     events,
     activeHomeLineup,
     activeAwayLineup,
   };
+}
+
+export interface LiveLineupPlayerStatus {
+  yellowCards: number;
+  isSentOff: boolean;
+  isInjured: boolean;
+  goals: number;
+  ownGoals: number;
+  assists: number;
+  subInMinute?: number;
+  subOutMinute?: number;
+  condition: number;
+}
+
+export interface LiveTeamLineupSnapshot {
+  clubId: string;
+  groups: {
+    TOR: Player[];
+    ABWEHR: Player[];
+    MITTELFELD: Player[];
+    STURM: Player[];
+  };
+  bench: Player[];
+  subbedOut: Array<{
+    player: Player;
+    minute: number;
+    replacedByName: string;
+  }>;
+  playerStatus: Record<string, LiveLineupPlayerStatus>;
+}
+
+/**
+ * Liefert eine dauerhaft aktuelle Live-Aufstellungs-Ansicht eines Teams
+ * (Startelf gruppiert nach Tor/Abwehr/Mittelfeld/Sturm, Bank, Ausgewechselte + Karten/Verletzungen/Kondition).
+ */
+export function getLiveMatchTeamLineupSnapshot(
+  state: GameState,
+  session: LiveMatchSession,
+  teamId: string
+): LiveTeamLineupSnapshot {
+  const isHome = teamId === session.homeClubId;
+  const activeIds = isHome ? session.activeHomeLineup : session.activeAwayLineup;
+  const club = state.clubs[teamId];
+  const subs = (session.substitutions ?? []).filter((s) => s.clubId === teamId);
+  const subbedOutIds = new Set(subs.map((s) => s.outPlayerId));
+  const activeSet = new Set(activeIds);
+
+  const playerStatus: Record<string, LiveLineupPlayerStatus> = {};
+  const ensureStatus = (pid: string): LiveLineupPlayerStatus => {
+    if (!playerStatus[pid]) {
+      playerStatus[pid] = {
+        yellowCards: 0,
+        isSentOff: session.sentOffPlayerIds.includes(pid),
+        isInjured: Boolean(session.injuredPlayerIds?.includes(pid)),
+        goals: 0,
+        ownGoals: 0,
+        assists: 0,
+        condition: Math.round(session.livePlayerEnergy?.[pid] ?? state.players[pid]?.freshness ?? 85),
+      };
+    }
+    return playerStatus[pid];
+  };
+
+  for (const id of activeIds) ensureStatus(id);
+  for (const s of subs) {
+    ensureStatus(s.outPlayerId).subOutMinute = s.minute;
+    ensureStatus(s.inPlayerId).subInMinute = s.minute;
+  }
+
+  for (const ev of session.events) {
+    if (ev.type === 'YELLOW_CARD' && ev.primaryPlayerId) {
+      ensureStatus(ev.primaryPlayerId).yellowCards += 1;
+    } else if (ev.type === 'YELLOW_RED_CARD' && ev.primaryPlayerId) {
+      const st = ensureStatus(ev.primaryPlayerId);
+      st.yellowCards = Math.max(st.yellowCards, 2);
+      st.isSentOff = true;
+    } else if (ev.type === 'RED_CARD' && ev.primaryPlayerId) {
+      ensureStatus(ev.primaryPlayerId).isSentOff = true;
+    } else if (ev.type === 'INJURY' && ev.primaryPlayerId) {
+      ensureStatus(ev.primaryPlayerId).isInjured = true;
+    } else if (ev.type === 'GOAL') {
+      if (ev.primaryPlayerId) ensureStatus(ev.primaryPlayerId).goals += 1;
+      if (ev.secondaryPlayerId) ensureStatus(ev.secondaryPlayerId).assists += 1;
+    } else if (ev.type === 'OWN_GOAL' && ev.primaryPlayerId) {
+      ensureStatus(ev.primaryPlayerId).ownGoals += 1;
+    }
+  }
+
+  const groups: LiveTeamLineupSnapshot['groups'] = {
+    TOR: [],
+    ABWEHR: [],
+    MITTELFELD: [],
+    STURM: [],
+  };
+
+  for (const pid of activeIds) {
+    const p = state.players[pid];
+    if (!p) continue;
+    ensureStatus(pid);
+    if (p.primaryPosition === 'TW') groups.TOR.push(p);
+    else if (p.primaryPosition === 'LV' || p.primaryPosition === 'IV' || p.primaryPosition === 'RV') {
+      groups.ABWEHR.push(p);
+    } else if (
+      p.primaryPosition === 'ZDM' ||
+      p.primaryPosition === 'ZM' ||
+      p.primaryPosition === 'ZOM' ||
+      p.primaryPosition === 'LM' ||
+      p.primaryPosition === 'RM'
+    ) {
+      groups.MITTELFELD.push(p);
+    } else {
+      groups.STURM.push(p);
+    }
+  }
+
+  const benchPoolIds = club
+    ? club.tactics.bench.length > 0
+      ? club.tactics.bench
+      : club.rosterIds
+    : [];
+  const bench: Player[] = [];
+  for (const pid of benchPoolIds) {
+    if (activeSet.has(pid) || subbedOutIds.has(pid)) continue;
+    const p = state.players[pid];
+    if (!p) continue;
+    if ((p.injuryDaysRemaining ?? 0) > 0 || (p.suspensionMatches ?? 0) > 0) continue;
+    ensureStatus(pid);
+    bench.push(p);
+    if (bench.length >= 7) break;
+  }
+
+  const subbedOut = subs
+    .map((s) => {
+      const outP = state.players[s.outPlayerId];
+      const inP = state.players[s.inPlayerId];
+      if (!outP) return null;
+      return {
+        player: outP,
+        minute: s.minute,
+        replacedByName: inP ? inP.lastName : 'Wechselspieler',
+      };
+    })
+    .filter((entry): entry is { player: Player; minute: number; replacedByName: string } => Boolean(entry));
+
+  return { clubId: teamId, groups, bench, subbedOut, playerStatus };
 }
 
 export function simulateFixtureInstant(

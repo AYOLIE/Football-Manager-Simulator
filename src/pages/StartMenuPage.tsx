@@ -68,14 +68,14 @@ export const StartMenuPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#0b0d10] text-zinc-100 flex flex-col">
+    <div className="min-h-screen bg-[#111317] text-[#e6e9ef] flex flex-col">
       {/* Header */}
-      <header className="bg-[#12151a] border-b border-zinc-800 px-8 py-4 flex flex-wrap items-center justify-between gap-4">
+      <header className="bg-[#171a20] border-b border-[#2b303b] px-8 py-4 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3.5">
           <AppLogo size="lg" />
           <div>
             <h1 className="text-lg font-semibold tracking-tight text-zinc-100">
-              Football Manager Simulator
+              Football Manager Simulator <span className="text-xs font-mono font-normal text-zinc-500">v0.5.2</span>
             </h1>
             <p className="text-xs text-zinc-400">
               1. Bundesliga bis 5 Regionalligen • DFB-Pokal • Europapokal • Nationalmannschaften
@@ -272,7 +272,7 @@ export const StartMenuPage: React.FC = () => {
               <button
                 onClick={handleStart}
                 disabled={isGenerating}
-                className="w-full py-2.5 rounded-sm bg-emerald-700 hover:bg-emerald-600 disabled:opacity-50 text-white font-semibold text-sm flex items-center justify-center gap-2 transition"
+                className="w-full py-2.5 rounded-[2px] border border-[#3d6b52] bg-[#1e3528] hover:bg-[#274634] disabled:opacity-50 text-zinc-100 font-semibold text-sm flex items-center justify-center gap-2 transition"
               >
                 <Play className="w-4 h-4 fill-current" />
                 {isGenerating
@@ -323,10 +323,10 @@ export const StartMenuPage: React.FC = () => {
                   <button
                     key={club.id}
                     onClick={() => setSelectedClubId(club.id)}
-                    className={`text-left p-3 rounded-sm border transition flex items-center gap-2.5 ${
+                    className={`text-left p-3 rounded-[2px] border transition flex items-center gap-2.5 ${
                       active
-                        ? 'bg-zinc-800/80 border-zinc-400'
-                        : 'bg-[#0b0d10] border-zinc-800 hover:border-zinc-700'
+                        ? 'bg-[#2a313c] border-[#4c5567]'
+                        : 'bg-[#111317] border-[#2b303b] hover:border-[#3d4452]'
                     }`}
                   >
                     <ClubBadge
