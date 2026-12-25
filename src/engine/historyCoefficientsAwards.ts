@@ -1,5 +1,6 @@
 import type {
   AllTimeClubRow,
+  AllTimeSplitStats,
   Club,
   ClubHistoryRecords,
   Fixture,
@@ -11,6 +12,22 @@ import type {
   SeasonAwardSummary,
   UefaCountryCoefficient,
 } from '../types';
+
+function emptySplit(): AllTimeSplitStats {
+  return { played: 0, won: 0, drawn: 0, lost: 0, goalsFor: 0, goalsAgainst: 0, points: 0 };
+}
+
+function bumpSplit(s: AllTimeSplitStats, gf: number, ga: number): AllTimeSplitStats {
+  return {
+    played: s.played + 1,
+    won: s.won + (gf > ga ? 1 : 0),
+    drawn: s.drawn + (gf === ga ? 1 : 0),
+    lost: s.lost + (gf < ga ? 1 : 0),
+    goalsFor: s.goalsFor + gf,
+    goalsAgainst: s.goalsAgainst + ga,
+    points: s.points + (gf > ga ? 3 : gf === ga ? 1 : 0),
+  };
+}
 
 export function createInitialAllTimeTable(clubs: Record<string, Club>): AllTimeClubRow[] {
   return Object.values(clubs)
@@ -27,16 +44,27 @@ export function createInitialAllTimeTable(clubs: Record<string, Club>): AllTimeC
       goalsAgainst: 0,
       points: 0,
       titles: 0,
+      home: emptySplit(),
+      away: emptySplit(),
+      bySeason: {},
     }));
 }
 
 export function updateAllTimeTableFromFixtures(
   table: AllTimeClubRow[],
   fixtures: Fixture[],
-  clubs: Record<string, Club>
+  clubs: Record<string, Club>,
+  seasonLabel?: string
 ): AllTimeClubRow[] {
   const map = new Map<string, AllTimeClubRow>();
-  for (const row of table) map.set(row.clubId, { ...row });
+  for (const row of table) {
+    map.set(row.clubId, {
+      ...row,
+      home: row.home ? { ...row.home } : emptySplit(),
+      away: row.away ? { ...row.away } : emptySplit(),
+      bySeason: row.bySeason ? { ...row.bySeason } : {},
+    });
+  }
 
   for (const f of fixtures) {
     if (!f.played || f.homeScore === null || f.awayScore === null) continue;
@@ -44,7 +72,7 @@ export function updateAllTimeTableFromFixtures(
     const aClub = clubs[f.awayClubId];
     if (!hClub || !aClub || (hClub.countryCode !== 'DE' && aClub.countryCode !== 'DE')) continue;
 
-    const apply = (cid: string, gf: number, ga: number) => {
+    const apply = (cid: string, gf: number, ga: number, isHome: boolean) => {
       const c = clubs[cid];
       if (!c || c.countryCode !== 'DE') return;
       const cur = map.get(cid) ?? {
@@ -59,6 +87,9 @@ export function updateAllTimeTableFromFixtures(
         goalsAgainst: 0,
         points: 0,
         titles: 0,
+        home: emptySplit(),
+        away: emptySplit(),
+        bySeason: {},
       };
       cur.played += 1;
       cur.goalsFor += gf;
@@ -72,11 +103,23 @@ export function updateAllTimeTableFromFixtures(
       } else {
         cur.lost += 1;
       }
+      if (isHome) cur.home = bumpSplit(cur.home ?? emptySplit(), gf, ga);
+      else cur.away = bumpSplit(cur.away ?? emptySplit(), gf, ga);
+
+      if (seasonLabel) {
+        const sMap = { ...(cur.bySeason ?? {}) };
+        const sEntry = sMap[seasonLabel] ?? { home: emptySplit(), away: emptySplit() };
+        sMap[seasonLabel] = {
+          home: isHome ? bumpSplit(sEntry.home, gf, ga) : sEntry.home,
+          away: !isHome ? bumpSplit(sEntry.away, gf, ga) : sEntry.away,
+        };
+        cur.bySeason = sMap;
+      }
       map.set(cid, cur);
     };
 
-    apply(f.homeClubId, f.homeScore, f.awayScore);
-    apply(f.awayClubId, f.awayScore, f.homeScore);
+    apply(f.homeClubId, f.homeScore, f.awayScore, true);
+    apply(f.awayClubId, f.awayScore, f.homeScore, false);
   }
 
   return Array.from(map.values()).sort(
@@ -95,6 +138,10 @@ export function createInitialClubRecords(): ClubHistoryRecords {
     topScorerAllTime: null,
     longestUnbeaten: 0,
     currentUnbeaten: 0,
+    longestWinStreak: 0,
+    currentWinStreak: 0,
+    recordAttendance: null,
+    managerMatchesCount: 0,
     recordSigning: null,
     recordSale: null,
   };
@@ -141,7 +188,13 @@ export function recordMatchForRivalryAndRecords(
   opponentClubId: string,
   myGoals: number,
   oppGoals: number,
-  isKnockoutCup = false
+  isKnockoutCup = false,
+  context?: {
+    isHome?: boolean;
+    competitionName?: string;
+    matchday?: number;
+    attendance?: number;
+  }
 ): GameState {
   const userClubId = state.manager.currentClubId;
   if (!userClubId || !state.clubs[opponentClubId]) return state;
@@ -189,16 +242,53 @@ export function recordMatchForRivalryAndRecords(
   } else {
     records.currentUnbeaten = 0;
   }
+  if (diff > 0) {
+    records.currentWinStreak = (records.currentWinStreak ?? 0) + 1;
+    records.longestWinStreak = Math.max(records.longestWinStreak ?? 0, records.currentWinStreak);
+  } else {
+    records.currentWinStreak = 0;
+  }
 
+  const season = formatSeasonLabel(state.seasonStartYear);
+  const venue = context?.isHome === undefined ? undefined : context.isHome ? 'Heim' : 'Auswärts';
+  const competitionName = context?.competitionName ?? (isKnockoutCup ? 'Pokal' : 'Liga');
   const parseDiff = (sc: string) => {
     const [a, b] = sc.split(':').map(Number);
     return (a || 0) - (b || 0);
   };
   if (diff > 0 && (!records.biggestWin || diff > parseDiff(records.biggestWin.score))) {
-    records.biggestWin = { score, opponentName: opp.name, date: state.currentDate };
+    records.biggestWin = {
+      score,
+      opponentName: opp.name,
+      date: state.currentDate,
+      competitionName,
+      season,
+      matchday: context?.matchday ?? state.currentMatchday,
+      venue,
+    };
   }
   if (diff < 0 && (!records.biggestLoss || diff < parseDiff(records.biggestLoss.score))) {
-    records.biggestLoss = { score, opponentName: opp.name, date: state.currentDate };
+    records.biggestLoss = {
+      score,
+      opponentName: opp.name,
+      date: state.currentDate,
+      competitionName,
+      season,
+      matchday: context?.matchday ?? state.currentMatchday,
+      venue,
+    };
+  }
+  if (
+    context?.isHome &&
+    context.attendance &&
+    (!records.recordAttendance || context.attendance > records.recordAttendance.attendance)
+  ) {
+    records.recordAttendance = {
+      attendance: context.attendance,
+      opponentName: opp.name,
+      date: state.currentDate,
+      competitionName,
+    };
   }
 
   return { ...state, rivalries, clubRecords: records };

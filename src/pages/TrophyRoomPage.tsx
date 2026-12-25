@@ -57,7 +57,7 @@ export const TrophyRoomPage: React.FC = () => {
             ['history', 'Rivalitäten & Rekorde'],
             ['awards', 'Awards & Hall of Fame'],
           ] as const).map(([k, lbl]) => (
-            <button key={k} onClick={() => setSubTab(k)} className={`px-3 py-1.5 rounded-lg border font-medium ${subTab === k ? 'bg-zinc-100 text-zinc-950 border-zinc-100' : 'bg-[#12151a] text-zinc-400 border-zinc-800'}`}>
+            <button key={k} onClick={() => setSubTab(k)} className={`px-3 py-1.5 rounded-sm border font-medium ${subTab === k ? 'bg-zinc-100 text-zinc-950 border-zinc-100' : 'bg-[#12151a] text-zinc-400 border-zinc-800'}`}>
               {lbl}
             </button>
           ))}
@@ -69,7 +69,7 @@ export const TrophyRoomPage: React.FC = () => {
           <section className="space-y-3">
             <h3 className="text-xs font-semibold text-zinc-300">Gewonnene Titel & Jahres-Plaketten</h3>
             {trophies.length === 0 ? (
-              <div className="bg-[#12151a] border border-dashed border-zinc-700 rounded-xl p-8 text-center text-xs text-zinc-500">
+              <div className="bg-[#12151a] border border-dashed border-zinc-700 rounded p-8 text-center text-xs text-zinc-500">
                 Noch keine Titel gewonnen. Gewonnene Meisterschaften & Pokale können hier umbenannt und mit Jahres-Plaketten versehen werden.
               </div>
             ) : (
@@ -79,9 +79,9 @@ export const TrophyRoomPage: React.FC = () => {
                   const Icon = vis.Icon;
                   const isEditing = editingId === trophy.id;
                   return (
-                    <div key={trophy.id} className="bg-[#12151a] border border-zinc-800 rounded-xl p-5 flex flex-col justify-between gap-4">
+                    <div key={trophy.id} className="bg-[#12151a] border border-zinc-800 rounded p-5 flex flex-col justify-between gap-4">
                       <div className="flex items-start justify-between">
-                        <div className={`w-11 h-11 rounded-lg border flex items-center justify-center ${vis.iconCls}`}>
+                        <div className={`w-11 h-11 rounded-sm border flex items-center justify-center ${vis.iconCls}`}>
                           <Icon className="w-5 h-5" />
                         </div>
                         <span className="text-[11px] px-2 py-0.5 rounded bg-[#0b0d10] border border-zinc-800 text-zinc-400">{trophy.season}</span>
@@ -125,8 +125,8 @@ export const TrophyRoomPage: React.FC = () => {
                 const Icon = vis.Icon;
                 const wins = wonCountByComp(item.competitionId);
                 return (
-                  <div key={item.competitionId} className={`rounded-xl border p-3.5 flex items-center gap-3 ${wins > 0 ? 'bg-[#12151a] border-zinc-600' : 'bg-[#0b0d10] border-zinc-800 opacity-75'}`}>
-                    <div className={`w-9 h-9 rounded-lg border flex items-center justify-center shrink-0 ${wins > 0 ? vis.iconCls : 'bg-zinc-900 border-zinc-800 text-zinc-500'}`}>
+                  <div key={item.competitionId} className={`rounded border p-3.5 flex items-center gap-3 ${wins > 0 ? 'bg-[#12151a] border-zinc-600' : 'bg-[#0b0d10] border-zinc-800 opacity-75'}`}>
+                    <div className={`w-9 h-9 rounded-sm border flex items-center justify-center shrink-0 ${wins > 0 ? vis.iconCls : 'bg-zinc-900 border-zinc-800 text-zinc-500'}`}>
                       <Icon className="w-4 h-4" />
                     </div>
                     <div className="min-w-0 flex-1">
@@ -144,14 +144,14 @@ export const TrophyRoomPage: React.FC = () => {
 
       {subTab === 'history' && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="bg-[#12151a] border border-zinc-800 rounded-xl p-4 space-y-3 text-xs">
+          <div className="bg-[#12151a] border border-zinc-800 rounded p-4 space-y-3 text-xs">
             <h3 className="text-sm font-semibold text-zinc-100 flex items-center gap-1.5"><Flame className="w-4 h-4 text-rose-400" /> Dynamische Rivalitäten</h3>
             {rivalries.length === 0 ? (
               <div className="text-zinc-500">Noch keine ausgeprägten Rivalitäten gespeichert.</div>
             ) : (
               <div className="space-y-2">
                 {rivalries.map((r) => (
-                  <div key={r.opponentClubId} className="rounded-lg bg-[#0b0d10] border border-zinc-800 p-3 space-y-1">
+                  <div key={r.opponentClubId} className="rounded-sm bg-[#0b0d10] border border-zinc-800 p-3 space-y-1">
                     <div className="flex justify-between font-semibold text-zinc-100">
                       <span>{gameState.clubs[r.opponentClubId]?.name ?? r.opponentClubId} ({r.label})</span>
                       <span className="text-rose-400">{r.intensity}/100</span>
@@ -164,7 +164,7 @@ export const TrophyRoomPage: React.FC = () => {
             )}
           </div>
 
-          <div className="bg-[#12151a] border border-zinc-800 rounded-xl p-4 space-y-2.5 text-xs">
+          <div className="bg-[#12151a] border border-zinc-800 rounded p-4 space-y-2.5 text-xs">
             <h3 className="text-sm font-semibold text-zinc-100">Vereinsrekorde</h3>
             <div className="flex justify-between py-2 border-b border-zinc-800"><span className="text-zinc-500">Höchster Sieg</span><span className="text-zinc-100">{records?.biggestWin ? `${records.biggestWin.score} vs ${records.biggestWin.opponentName}` : '–'}</span></div>
             <div className="flex justify-between py-2 border-b border-zinc-800"><span className="text-zinc-500">Höchste Niederlage</span><span className="text-zinc-100">{records?.biggestLoss ? `${records.biggestLoss.score} vs ${records.biggestLoss.opponentName}` : '–'}</span></div>
@@ -176,13 +176,13 @@ export const TrophyRoomPage: React.FC = () => {
 
       {subTab === 'awards' && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="bg-[#12151a] border border-zinc-800 rounded-xl p-4 space-y-3 text-xs">
+          <div className="bg-[#12151a] border border-zinc-800 rounded p-4 space-y-3 text-xs">
             <h3 className="text-sm font-semibold text-zinc-100">Saison-Rückblick & Awards</h3>
             {awards.length === 0 ? (
               <div className="text-zinc-500">Wird automatisch am Ende jeder Saison erzeugt (Elf des Jahres, Trainer des Jahres, Top-/Flop-Transfer).</div>
             ) : (
               awards.map((aw) => (
-                <div key={aw.season} className="rounded-lg bg-[#0b0d10] border border-zinc-800 p-3 space-y-1">
+                <div key={aw.season} className="rounded-sm bg-[#0b0d10] border border-zinc-800 p-3 space-y-1">
                   <div className="font-semibold text-zinc-100">Saison {aw.season}</div>
                   <div className="text-zinc-300">Trainer des Jahres: {aw.coachOfTheYear.name} ({aw.coachOfTheYear.clubName})</div>
                   <div className="text-emerald-400">Topspieler: {aw.topTransfer.playerName} – {aw.topTransfer.note}</div>
@@ -192,13 +192,13 @@ export const TrophyRoomPage: React.FC = () => {
             )}
           </div>
 
-          <div className="bg-[#12151a] border border-zinc-800 rounded-xl p-4 space-y-3 text-xs">
+          <div className="bg-[#12151a] border border-zinc-800 rounded p-4 space-y-3 text-xs">
             <h3 className="text-sm font-semibold text-zinc-100">Hall of Fame</h3>
             {hof.length === 0 ? (
               <div className="text-zinc-500">Noch keine Einträge. Nach dem ersten Saisonwechsel füllt sich die Ruhmeshalle automatisch.</div>
             ) : (
               hof.map((h) => (
-                <div key={h.id} className="rounded-lg bg-[#0b0d10] border border-zinc-800 p-3">
+                <div key={h.id} className="rounded-sm bg-[#0b0d10] border border-zinc-800 p-3">
                   <div className="font-semibold text-zinc-100">{h.title}</div>
                   <div className="text-zinc-400">{h.subtitle}</div>
                 </div>

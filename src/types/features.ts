@@ -97,11 +97,36 @@ export interface RivalryEntry {
 }
 
 export interface ClubHistoryRecords {
-  biggestWin: { score: string; opponentName: string; date: string } | null;
-  biggestLoss: { score: string; opponentName: string; date: string } | null;
+  biggestWin: {
+    score: string;
+    opponentName: string;
+    date: string;
+    competitionName?: string;
+    season?: string;
+    matchday?: number;
+    venue?: 'Heim' | 'Auswärts';
+  } | null;
+  biggestLoss: {
+    score: string;
+    opponentName: string;
+    date: string;
+    competitionName?: string;
+    season?: string;
+    matchday?: number;
+    venue?: 'Heim' | 'Auswärts';
+  } | null;
   topScorerAllTime: { playerName: string; goals: number; season: string } | null;
   longestUnbeaten: number;
   currentUnbeaten: number;
+  longestWinStreak?: number;
+  currentWinStreak?: number;
+  recordAttendance?: {
+    attendance: number;
+    opponentName: string;
+    date: string;
+    competitionName?: string;
+  } | null;
+  managerMatchesCount?: number;
   recordSigning: { playerName: string; fee: number; date: string } | null;
   recordSale: { playerName: string; fee: number; date: string } | null;
 }
@@ -162,6 +187,29 @@ export interface ActiveInvestor {
   joinedSeason: string;
 }
 
+export type LicensingStatus = 'LIZENZ_SICHER' | 'AUFLAGEN' | 'GEFAEHRDET';
+
+export interface TaxLedgerState {
+  corporateTaxRate: number;
+  associationTicketLevyRate: number;
+  solidarityTransferRate: number;
+  paidCorporateTaxSeason: number;
+  paidTicketLeviesSeason: number;
+  paidSolidarityLeviesSeason: number;
+  lastWeeklyTaxAndLevy: number;
+}
+
+export interface LicensingAuditReport {
+  status: LicensingStatus;
+  liquidityBuffer: number;
+  wageToRevenueRatio: number;
+  estimatedAnnualRevenue: number;
+  annualWageLoad: number;
+  debtCeiling: number;
+  conditions: string[];
+  lastAuditDate: string;
+}
+
 export interface ClubFinanceState {
   debt: number;
   insolvencyRisk: 'NIEDRIG' | 'ERHÖHT' | 'AKUT';
@@ -169,7 +217,16 @@ export interface ClubFinanceState {
   pointsDeductedThisSeason: number;
   activeInvestor: ActiveInvestor | null;
   availableInvestors: InvestorOffer[];
+  taxLedger?: TaxLedgerState;
+  licensingAudit?: LicensingAuditReport;
 }
+
+export type SponsorBrandTier = 'REGIONAL' | 'NATIONAL' | 'INTERNATIONAL';
+export type SponsorExitClauseType =
+  | 'KEINE'
+  | 'ABSTIEG_SOFORT_ENDE'
+  | 'SKANDAL_KUENDIGUNG'
+  | 'ZIEL_VERFEHLT';
 
 export interface SponsorDeal {
   id: string;
@@ -177,6 +234,12 @@ export interface SponsorDeal {
   category: 'TRIKOT' | 'STADION' | 'AUSRUESTER';
   tierType?: 'HAUPTSPONSOR' | 'CO_SPONSOR';
   industry?: string;
+  brandTier?: SponsorBrandTier;
+  minReputation?: number;
+  exitClause?: SponsorExitClauseType;
+  negotiationPatience?: number;
+  baseAskAmount?: number;
+  lastCounterNote?: string;
   annualAmount: number;
   titleBonus: number;
   durationYears?: 1 | 2 | 3;
@@ -432,6 +495,16 @@ export interface ScoutingRegionIntel {
   }>;
 }
 
+export interface AllTimeSplitStats {
+  played: number;
+  won: number;
+  drawn: number;
+  lost: number;
+  goalsFor: number;
+  goalsAgainst: number;
+  points: number;
+}
+
 export interface AllTimeClubRow {
   clubId: string;
   leagueTierSnapshot: number;
@@ -444,9 +517,17 @@ export interface AllTimeClubRow {
   goalsAgainst: number;
   points: number;
   titles: number;
+  home?: AllTimeSplitStats;
+  away?: AllTimeSplitStats;
+  bySeason?: Record<string, { home: AllTimeSplitStats; away: AllTimeSplitStats }>;
 }
 
-export type InboxSenderType = 'VORSTAND' | 'PRESSE' | 'KAPITAEN_SPIELER' | 'BERATER';
+export type InboxSenderType =
+  | 'VORSTAND'
+  | 'PRESSE'
+  | 'KAPITAEN_SPIELER'
+  | 'BERATER'
+  | 'DISZIPLIN_SKANDAL';
 
 export interface InboxReplyOption {
   id: string;
@@ -467,13 +548,173 @@ export interface InboxMessage {
   agentOfferType?: 'FREE_AGENT' | 'UNHAPPY_STAR' | 'LOAN';
   agentAgenda?: 'PROVISION_MAXIMIEREN' | 'SPIELZEIT_GARANTIE' | 'SCHAUFENSTER_KLAUSEL' | 'LETZTER_GROSSVERTRAG';
   agentAgendaLabel?: string;
+  disciplineCaseId?: string;
+  disciplineSeverity?: DisciplineCase['severity'];
+  mediaEventId?: string;
+  isImportantStop?: boolean;
+  outcomeSummary?: string;
   options?: InboxReplyOption[];
+}
+
+export interface SummerBreakState {
+  active: boolean;
+  previousSeason: string;
+  newSeason: string;
+  summaryLines: string[];
+  userPreviousLeagueId?: string;
+  userNewLeagueId?: string;
+  userNewLeagueName?: string;
+  userFinalRank?: number | null;
+  userPromoted?: boolean;
+  userRelegated?: boolean;
+  kickoffDate: string;
 }
 
 export interface WishlistProfile {
   desiredPositions: PlayerPosition[];
   maxAge: number;
   focus: 'Soforthilfe' | 'Talente' | 'Ablösefrei';
+}
+
+export type MerchSeasonPhase =
+  | 'SAISONSTART_SOMMER'
+  | 'HERBST_SPIELBETRIEB'
+  | 'WEIHNACHTSGESCHAEFT'
+  | 'REGULAER_FRUEHJAHR'
+  | 'SAISONFINALE';
+
+export type MerchPriceTier = 'Fair' | 'Teuer' | 'Überzogen';
+
+export interface JerseyDesignConfig {
+  collar: 'RUNDHALS' | 'V_KRAGEN' | 'POLO';
+  pattern: 'UNI' | 'LAENGSSTREIFEN' | 'QUERSTREIFEN' | 'SCHAERPE' | 'HALBIERT';
+  primaryColor: string;
+  secondaryColor: string;
+  numberColor: string;
+  numberStyle: 'KLASSISCH' | 'BLOCK' | 'KOMPAKT';
+  previewNumber: number;
+  sponsorPlacement: 'BRUST_MITTE' | 'BRUST_HOCH' | 'KOMPAKT_LINKS' | 'KEIN_AUFDRUCK';
+  sleevePatch: boolean;
+  customizedSeason?: number;
+}
+
+export interface SeveranceBreakdown {
+  targetType: 'PLAYER' | 'STAFF';
+  targetId: string;
+  name: string;
+  roleLabel: string;
+  annualSalary: number;
+  remainingYears: number;
+  baseFactor: number;
+  clauseAdjustmentFactor: number;
+  clauseNote: string;
+  baseSeverance: number;
+  clauseAdjustmentEuro: number;
+  adminFeeEuro: number;
+  totalSeverance: number;
+  annualSalarySaved: number;
+  netFirstYearEffect: number;
+  budgetBefore: number;
+  budgetAfter: number;
+  canTerminate: boolean;
+  blockerReason?: string;
+}
+
+export interface FanFactionState {
+  id: 'ULTRAS_KURVE' | 'FANCLUBS_FAMILIEN' | 'MITGLIEDERRAT';
+  name: string;
+  mood: number;
+  priorityLabel: string;
+  statusNote: string;
+}
+
+export interface MemberElectionOption {
+  id: string;
+  label: string;
+  description: string;
+}
+
+export interface MemberElectionMotion {
+  id: string;
+  season: string;
+  matchdayIssued: number;
+  kind: 'SATZUNG_50_PLUS_1' | 'TICKETPREIS_DECKEL' | 'JUGEND_QUOTE' | 'PRAESIDIUMS_ENTLASTUNG';
+  title: string;
+  description: string;
+  options: MemberElectionOption[];
+  resolved: boolean;
+  chosenOptionId?: string;
+  outcomeHeadline?: string;
+}
+
+export interface ClubGovernanceState {
+  factions: FanFactionState[];
+  strict50Plus1Enforced: boolean;
+  ticketPriceCap: number | null;
+  youthPromotionPledge: boolean;
+  ultrasBoycottActive: boolean;
+  activeElection: MemberElectionMotion | null;
+  electionHistory: Array<{ id: string; season: string; title: string; outcomeHeadline: string }>;
+}
+
+export interface OpponentBriefing {
+  opponentId: string;
+  opponentName: string;
+  formation: string;
+  style: string;
+  tableRank: number | null;
+  points: number | null;
+  recentFormLabel: string;
+  keyPlayerName: string;
+  keyPlayerInfo: string;
+  strengthHint: string;
+  vulnerabilityHint: string;
+  tacticalTip: string;
+}
+
+export type FriendlyOpponentTier =
+  | 'REGIONAL_TEST'
+  | 'GLEICHWERTIG'
+  | 'TOP_GAST'
+  | 'SOMMER_CUP';
+
+export interface PreseasonEventLog {
+  id: string;
+  season: string;
+  date: string;
+  kind: 'TESTSPIEL' | 'SOMMER_TURNIER' | 'EROEFFNUNGSFEST';
+  headline: string;
+  detail: string;
+  netBudgetDelta: number;
+}
+
+export interface PreseasonEventsState {
+  friendliesPlayedThisWindow: number;
+  lastWindowKey?: string;
+  summerCupPlayedSeason?: number;
+  openingFestivalSeason?: number;
+  history: PreseasonEventLog[];
+}
+
+export interface MediaColumnEntry {
+  id: string;
+  date: string;
+  matchday: number;
+  outletName: string;
+  tone: 'LOB' | 'KRITISCH' | 'ANALYSE' | 'KAMPAGNE';
+  headline: string;
+  body: string;
+}
+
+export interface HistoricalMilestoneEntry {
+  id: string;
+  date: string;
+  season: string;
+  category: 'DEBUET_JUNG' | 'JUBILAEUM_SPIELE' | 'TOR_MEILENSTEIN' | 'MANAGER_JUBILAEUM';
+  title: string;
+  description: string;
+  playerId?: string;
+  clubId: string;
 }
 
 export interface MatchPkContext {

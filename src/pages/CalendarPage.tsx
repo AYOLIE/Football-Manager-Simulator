@@ -1,7 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, FastForward } from 'lucide-react';
 import { useGame } from '../store/gameStore';
-import { executeFullSeasonTransition } from '../engine';
+import {
+  getPreseasonEventWindowStatus,
+  hostSeasonOpeningFestival,
+  isUserSeasonComplete,
+  playPreseasonFriendly,
+} from '../engine';
 import { ClubBadge } from '../components/Shared';
 import { CupBackgroundTicker } from '../components/CupBackgroundTicker';
 
@@ -24,7 +29,7 @@ interface DayEvent {
 }
 
 export const CalendarPage: React.FC = () => {
-  const { gameState, updateState, startMatchdayLive, showToast } = useGame();
+  const { gameState, updateState, showToast, startMatchdayLive, completeSeasonAndStartNext, skipSummerBreak } = useGame();
   const [viewYear, setViewYear] = useState(2026);
   const [viewMonth, setViewMonth] = useState(7);
 
@@ -49,7 +54,9 @@ export const CalendarPage: React.FC = () => {
     [league.fixtures, club.id]
   );
 
-  const allLeagueDone = myFixtures.length > 0 && myFixtures.every((f) => f.played);
+  const allLeagueDone = isUserSeasonComplete(gameState);
+  const summerBreakActive = Boolean(gameState.summerBreak?.active);
+  const prepWin = getPreseasonEventWindowStatus(gameState);
 
   const eventsByDate = useMemo(() => {
     const map: Record<string, DayEvent[]> = {};
@@ -183,9 +190,7 @@ export const CalendarPage: React.FC = () => {
   };
 
   const handleSeasonTransition = () => {
-    const res = executeFullSeasonTransition(gameState);
-    updateState(() => res.nextState, false);
-    showToast('Saisonwechsel mit Saison-Archiv, Auf-/Abstieg, Bosman-Wechseln & neuen Turnieren abgeschlossen.', 'success');
+    void completeSeasonAndStartNext();
   };
 
   const getEventStyle = (ev: DayEvent) => {
@@ -213,27 +218,58 @@ export const CalendarPage: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
-          <button onClick={jumpToCurrent} className="px-2.5 py-1.5 rounded-lg border border-zinc-800 bg-[#12151a] hover:bg-zinc-800 text-[11px] text-zinc-300">
+          <button onClick={jumpToCurrent} className="px-2.5 py-1.5 rounded-sm border border-zinc-800 bg-[#12151a] hover:bg-zinc-800 text-[11px] text-zinc-300">
             Aktueller Monat
           </button>
-          <button onClick={() => shiftMonth(-1)} className="p-1.5 rounded-lg border border-zinc-800 bg-[#12151a] hover:bg-zinc-800 text-zinc-300">
+          <button onClick={() => shiftMonth(-1)} className="p-1.5 rounded-sm border border-zinc-800 bg-[#12151a] hover:bg-zinc-800 text-zinc-300">
             <ChevronLeft className="w-4 h-4" />
           </button>
           <div className="min-w-[130px] text-center text-xs font-semibold text-zinc-100">
             {MONTH_NAMES[viewMonth]} {viewYear}
           </div>
-          <button onClick={() => shiftMonth(1)} className="p-1.5 rounded-lg border border-zinc-800 bg-[#12151a] hover:bg-zinc-800 text-zinc-300">
+          <button onClick={() => shiftMonth(1)} className="p-1.5 rounded-sm border border-zinc-800 bg-[#12151a] hover:bg-zinc-800 text-zinc-300">
             <ChevronRight className="w-4 h-4" />
           </button>
           {allLeagueDone && (
-            <button onClick={handleSeasonTransition} className="ml-2 px-3.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold flex items-center gap-1.5">
-              <FastForward className="w-3.5 h-3.5" /> Saisonwechsel
+            <button onClick={handleSeasonTransition} className="ml-2 px-3.5 py-1.5 rounded border border-amber-700 bg-amber-900 hover:bg-amber-800 text-amber-100 text-xs font-semibold flex items-center gap-1.5">
+              <FastForward className="w-3.5 h-3.5" /> Saison abschließen & nächste Saison starten
+            </button>
+          )}
+          {summerBreakActive && (
+            <button onClick={() => void skipSummerBreak()} className="ml-2 px-3.5 py-1.5 rounded border border-zinc-600 bg-zinc-200 hover:bg-white text-zinc-950 text-xs font-semibold flex items-center gap-1.5">
+              <FastForward className="w-3.5 h-3.5" /> Sommerpause überspringen
             </button>
           )}
         </div>
       </div>
 
-      <div className="bg-[#12151a] border border-zinc-800 rounded-xl overflow-hidden">
+      {allLeagueDone && (
+        <div className="bg-[#12151a] border border-amber-800 rounded p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div>
+            <div className="font-semibold text-amber-200">Alle Ligaspiele dieser Saison sind abgeschlossen.</div>
+            <div className="text-zinc-400">Archivieren, Auf-/Abstieg inkl. Relegation durchführen und in die Sommerpause starten.</div>
+          </div>
+          <button onClick={handleSeasonTransition} className="px-4 py-2 rounded border border-amber-700 bg-amber-900 hover:bg-amber-800 text-amber-100 font-semibold">
+            Saison abschließen & nächste Saison starten
+          </button>
+        </div>
+      )}
+
+      {summerBreakActive && gameState.summerBreak && (
+        <div className="bg-[#12151a] border border-zinc-600 rounded p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div>
+            <div className="font-semibold text-zinc-100">Sommerpause {gameState.summerBreak.newSeason}</div>
+            <div className="text-zinc-400">
+              Neue Liga: <strong className="text-zinc-200">{gameState.summerBreak.userNewLeagueName}</strong> • Saisonstart am {gameState.summerBreak.kickoffDate}
+            </div>
+          </div>
+          <button onClick={() => void skipSummerBreak()} className="px-4 py-2 rounded border border-zinc-500 bg-zinc-200 hover:bg-white text-zinc-950 font-semibold">
+            Sommerpause überspringen
+          </button>
+        </div>
+      )}
+
+      <div className="bg-[#12151a] border border-zinc-800 rounded overflow-hidden">
         <div className="grid grid-cols-7 bg-[#0b0d10] border-b border-zinc-800">
           {WEEKDAYS.map((wd) => (
             <div key={wd} className="py-2 text-center text-[11px] font-semibold text-zinc-500">
@@ -252,7 +288,7 @@ export const CalendarPage: React.FC = () => {
                 className={`min-h-[96px] p-1.5 flex flex-col gap-1 ${
                   cell.iso
                     ? isToday
-                      ? 'bg-zinc-900/90 ring-1 ring-inset ring-zinc-400'
+                      ? 'bg-zinc-900/90 border border-zinc-400'
                       : 'bg-[#12151a]'
                     : 'bg-[#0b0d10]/70'
                 }`}
@@ -312,6 +348,77 @@ export const CalendarPage: React.FC = () => {
       {(gameState.recentCupResults ?? []).some((c) => !c.dismissed) && (
         <CupBackgroundTicker compact />
       )}
+
+      {/* Vorbereitung: Testspiele, Sommer-Cup & Saison-Eröffnungsfest */}
+      <div className="bg-[#12151a] border border-zinc-800 rounded p-4 space-y-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-zinc-100">Vorbereitung & Vereins-Events</h3>
+            <p className="text-[11px] text-zinc-500">
+              Testspiele (Match-Rost senken & Eingespieltheit steigern), 4er-Sommer-Cup und Saison-Eröffnungsfest.
+            </p>
+          </div>
+          <span className={`text-[11px] ${prepWin.windowKey ? 'text-emerald-400' : 'text-zinc-500'}`}>
+            {prepWin.windowLabel} ({prepWin.friendliesPlayed}/{prepWin.maxFriendlies} Testspiele)
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-5 gap-2">
+          {([
+            ['REGIONAL_TEST', 'Test: Regionalteam'],
+            ['GLEICHWERTIG', 'Test: Gleichwertig'],
+            ['TOP_GAST', 'Test: Top-Gast'],
+          ] as const).map(([tier, label]) => (
+            <button
+              key={tier}
+              disabled={!prepWin.canPlayFriendly}
+              onClick={() => {
+                const res = playPreseasonFriendly(gameState, tier);
+                if (res.error) return showToast(res.error, 'error');
+                updateState(() => res.state, false);
+                showToast(res.headline ?? 'Testspiel absolviert.', 'success');
+              }}
+              className="px-3 py-2 rounded-sm border border-zinc-700 bg-[#0b0d10] hover:bg-zinc-800 disabled:opacity-40 text-zinc-200 font-medium"
+            >
+              {label}
+            </button>
+          ))}
+          <button
+            disabled={!prepWin.canHostSummerEvents || prepWin.summerCupDone}
+            onClick={() => {
+              const res = playPreseasonFriendly(gameState, 'SOMMER_CUP');
+              if (res.error) return showToast(res.error, 'error');
+              updateState(() => res.state, false);
+              showToast(res.headline ?? 'Sommer-Cup abgeschlossen.', 'success');
+            }}
+            className="px-3 py-2 rounded-sm border border-zinc-700 bg-[#0b0d10] hover:bg-zinc-800 disabled:opacity-40 text-zinc-200 font-medium"
+          >
+            {prepWin.summerCupDone ? 'Sommer-Cup erledigt' : '4er-Sommer-Cup'}
+          </button>
+          <button
+            disabled={!prepWin.canHostSummerEvents || prepWin.openingFestivalDone}
+            onClick={() => {
+              const res = hostSeasonOpeningFestival(gameState);
+              if (res.error) return showToast(res.error, 'error');
+              updateState(() => res.state, false);
+              showToast(res.headline ?? 'Eröffnungsfest gefeiert.', 'success');
+            }}
+            className="px-3 py-2 rounded-sm border border-emerald-800 bg-emerald-950/30 hover:bg-emerald-900/50 disabled:opacity-40 text-emerald-200 font-medium"
+          >
+            {prepWin.openingFestivalDone ? 'Eröffnungsfest erledigt' : 'Eröffnungsfest'}
+          </button>
+        </div>
+
+        {(gameState.preseasonEvents?.history ?? []).length > 0 && (
+          <div className="space-y-1 pt-1 border-t border-zinc-800">
+            {gameState.preseasonEvents!.history.slice(0, 4).map((h) => (
+              <div key={h.id} className="text-[11px] text-zinc-400 flex flex-wrap justify-between gap-2">
+                <span><strong className="text-zinc-200">{h.headline}</strong> ({h.season}) — {h.detail}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 };

@@ -2,6 +2,7 @@ import {
   STAFF_ROLE_STAT_LABELS,
   type GameState,
   type Player,
+  type SeveranceBreakdown,
   type StaffMember,
   type StaffRole,
   type StaffSubAttributes,
@@ -251,7 +252,57 @@ export function convertRetiringPlayerToStaff(
 
 export function calculateStaffSeverance(staff: StaffMember, seasonStartYear: number): number {
   const remainingYears = Math.max(1, staff.contractUntil - seasonStartYear);
-  return Math.round(remainingYears * staff.salary * 0.5 / 500) * 500;
+  return Math.round((remainingYears * staff.salary * 0.5) / 500) * 500;
+}
+
+export function calculateDetailedStaffSeverance(
+  state: GameState,
+  staffId: string
+): SeveranceBreakdown | null {
+  const clubId = state.manager.currentClubId;
+  if (!clubId) return null;
+  const club = state.clubs[clubId];
+  const member = state.staff[staffId];
+  if (!club || !member || member.clubId !== clubId) return null;
+
+  const remainingYears = Math.max(1, member.contractUntil - state.seasonStartYear);
+  const isExecutive = member.role === 'Trainer' || member.role === 'Sportdirektor';
+  const baseFactor = 0.45;
+  const clauseAdjustmentFactor = isExecutive ? 0.05 : -0.05;
+  const baseSeverance = Math.round((remainingYears * member.salary * baseFactor) / 500) * 500;
+  const clauseAdjustmentEuro = Math.round((remainingYears * member.salary * clauseAdjustmentFactor) / 500) * 500;
+  const subtotal = Math.max(2500, baseSeverance + clauseAdjustmentEuro);
+  const adminFeeEuro = Math.round((subtotal * 0.02) / 100) * 100;
+  const totalSeverance = subtotal + adminFeeEuro;
+  const budgetBefore = club.transferBudget;
+  const budgetAfter = budgetBefore - totalSeverance;
+
+  return {
+    targetType: 'STAFF',
+    targetId: member.id,
+    name: `${member.firstName} ${member.lastName}`,
+    roleLabel: member.role,
+    annualSalary: member.salary,
+    remainingYears,
+    baseFactor,
+    clauseAdjustmentFactor,
+    clauseNote: isExecutive
+      ? 'Leitungsfunktion (Trainer / Sportdirektor, +5%)'
+      : 'Fachstab-Standardkondition (-5%)',
+    baseSeverance,
+    clauseAdjustmentEuro,
+    adminFeeEuro,
+    totalSeverance,
+    annualSalarySaved: member.salary,
+    netFirstYearEffect: member.salary - totalSeverance,
+    budgetBefore,
+    budgetAfter,
+    canTerminate: budgetBefore >= totalSeverance,
+    blockerReason:
+      budgetBefore < totalSeverance
+        ? `Budget reicht für die Abfindung nicht aus (${totalSeverance.toLocaleString('de-DE')} € benötigt).`
+        : undefined,
+  };
 }
 
 export function terminateStaffWithSeverance(
@@ -264,7 +315,8 @@ export function terminateStaffWithSeverance(
   const member = state.staff[staffId];
   if (!member || member.clubId !== clubId) return { state, error: 'Mitarbeiter nicht im eigenen Staff.' };
 
-  const severance = calculateStaffSeverance(member, state.seasonStartYear);
+  const detailed = calculateDetailedStaffSeverance(state, staffId);
+  const severance = detailed?.totalSeverance ?? calculateStaffSeverance(member, state.seasonStartYear);
   return {
     severance,
     state: {

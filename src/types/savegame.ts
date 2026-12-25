@@ -17,6 +17,7 @@ import type {
   AllTimeClubRow,
   AttendanceFanState,
   ClubFinanceState,
+  ClubGovernanceState,
   ClubHistoryRecords,
   ClubPartnership,
   CupRoundSummary,
@@ -24,10 +25,14 @@ import type {
   DressingRoomState,
   EngineErrorLogEntry,
   HallOfFameEntry,
+  HistoricalMilestoneEntry,
   InboxMessage,
+  JerseyDesignConfig,
   MatchPkContext,
+  MediaColumnEntry,
   MediaScandalEvent,
   MerchandisingState,
+  PreseasonEventsState,
   ProactiveCareerOffer,
   ReserveTeamState,
   RivalryEntry,
@@ -35,6 +40,7 @@ import type {
   SeasonArchiveSnapshot,
   SeasonAwardSummary,
   SponsorState,
+  SummerBreakState,
   TrainingCampState,
   TransferRumor,
   UefaCountryCoefficient,
@@ -112,6 +118,12 @@ export interface GameState {
   recentPressQuestionIds?: string[];
   seasonArchive?: SeasonArchiveSnapshot[];
   engineErrorLog?: EngineErrorLogEntry[];
+  summerBreak?: SummerBreakState | null;
+  jerseyDesign?: JerseyDesignConfig;
+  governance?: ClubGovernanceState;
+  preseasonEvents?: PreseasonEventsState;
+  mediaColumns?: MediaColumnEntry[];
+  milestones?: HistoricalMilestoneEntry[];
 }
 
 export type NavigationTab =

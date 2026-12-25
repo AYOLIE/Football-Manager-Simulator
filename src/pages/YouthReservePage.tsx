@@ -25,6 +25,7 @@ export const YouthReservePage: React.FC = () => {
   const { gameState, updateState, showToast } = useGame();
   const [tab, setTab] = useState<'u23' | 'academy' | 'farm'>('u23');
   const [loanChoice, setLoanChoice] = useState<Record<string, string>>({});
+  const [feeOffers, setFeeOffers] = useState<Record<string, number>>({});
 
   if (!gameState || !gameState.manager.currentClubId) return null;
   const club = gameState.clubs[gameState.manager.currentClubId];
@@ -58,7 +59,7 @@ export const YouthReservePage: React.FC = () => {
             <button
               key={k}
               onClick={() => setTab(k)}
-              className={`px-3 py-1.5 rounded-lg border font-medium ${tab === k ? 'bg-zinc-100 text-zinc-950 border-zinc-100' : 'bg-[#12151a] text-zinc-400 border-zinc-800'}`}
+              className={`px-3 py-1.5 rounded-sm border font-medium ${tab === k ? 'bg-zinc-100 text-zinc-950 border-zinc-100' : 'bg-[#12151a] text-zinc-400 border-zinc-800'}`}
             >
               {lbl}
             </button>
@@ -69,7 +70,7 @@ export const YouthReservePage: React.FC = () => {
       {tab === 'u23' && (
         <div className="space-y-4">
           {!u23.unlocked ? (
-            <div className="bg-[#12151a] border border-zinc-800 rounded-xl p-6 space-y-3">
+            <div className="bg-[#12151a] border border-zinc-800 rounded p-6 space-y-3">
               <h3 className="text-sm font-semibold text-zinc-100">Zweite Mannschaft / U23 einrichten</h3>
               <p className="text-xs text-zinc-400">
                 Ab der 2. Bundesliga automatisch aktiv. In tieferen Ligen kannst du eine eigene Förderrunde für 120.000 € beantragen, um Talente Spielpraxis sammeln zu lassen.
@@ -81,7 +82,7 @@ export const YouthReservePage: React.FC = () => {
                   updateState(() => res.state, false);
                   showToast('Eigene U23-Förderrunde aktiviert.', 'success');
                 }}
-                className="px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold"
+                className="px-4 py-2 rounded-sm bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold"
               >
                 U23-Betrieb starten (120.000 €)
               </button>
@@ -89,19 +90,19 @@ export const YouthReservePage: React.FC = () => {
           ) : (
             <>
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                <div className="bg-[#12151a] border border-zinc-800 rounded-xl p-3.5">
+                <div className="bg-[#12151a] border border-zinc-800 rounded p-3.5">
                   <div className="text-[11px] text-zinc-500">Spiele / Punkte</div>
                   <div className="text-lg font-semibold text-zinc-100">{u23.played} / {u23.points}</div>
                 </div>
-                <div className="bg-[#12151a] border border-zinc-800 rounded-xl p-3.5">
+                <div className="bg-[#12151a] border border-zinc-800 rounded p-3.5">
                   <div className="text-[11px] text-zinc-500">Tore</div>
                   <div className="text-lg font-semibold text-zinc-100">{u23.goalsFor}:{u23.goalsAgainst}</div>
                 </div>
-                <div className="bg-[#12151a] border border-zinc-800 rounded-xl p-3.5">
+                <div className="bg-[#12151a] border border-zinc-800 rounded p-3.5">
                   <div className="text-[11px] text-zinc-500">Letztes Spiel</div>
                   <div className="text-sm font-semibold text-zinc-200 mt-1">{u23.lastResult ?? '–'}</div>
                 </div>
-                <div className="bg-[#12151a] border border-zinc-800 rounded-xl p-3.5">
+                <div className="bg-[#12151a] border border-zinc-800 rounded p-3.5">
                   <div className="text-[11px] text-zinc-500 mb-1">Fokus</div>
                   <select
                     value={u23.focus}
@@ -115,7 +116,7 @@ export const YouthReservePage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="bg-[#12151a] border border-zinc-800 rounded-xl overflow-hidden">
+              <div className="bg-[#12151a] border border-zinc-800 rounded overflow-hidden">
                 <div className="px-4 py-2.5 border-b border-zinc-800 text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
                   <Users className="w-3.5 h-3.5 text-zinc-400" /> U23-Kader ({u23Players.length})
                 </div>
@@ -157,18 +158,18 @@ export const YouthReservePage: React.FC = () => {
       {tab === 'academy' && (
         <div className="space-y-4">
           {academy.isGoldenGeneration && (
-            <div className="rounded-xl border border-amber-700/80 bg-amber-950/40 p-3.5 text-xs text-amber-200 flex items-center gap-2 font-medium">
+            <div className="rounded border border-amber-700/80 bg-amber-950/40 p-3.5 text-xs text-amber-200 flex items-center gap-2 font-medium">
               <Sparkles className="w-4 h-4 text-amber-400" />
               Goldene Generation ({academy.goldenGenSeason}): Dieser Jahrgang enthält außergewöhnliche Nachwuchstalente!
             </div>
           )}
 
           <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
-            <div className="bg-[#12151a] border border-zinc-800 rounded-xl p-3.5">
+            <div className="bg-[#12151a] border border-zinc-800 rounded p-3.5">
               <div className="text-zinc-500">U17- / U19-Tabellenplatz</div>
               <div className="text-lg font-semibold text-zinc-100 mt-0.5">U17: {academy.u17Rank}. • U19: {academy.u19Rank}.</div>
             </div>
-            <div className="bg-[#12151a] border border-zinc-800 rounded-xl p-3.5 flex items-center justify-between gap-2">
+            <div className="bg-[#12151a] border border-zinc-800 rounded p-3.5 flex items-center justify-between gap-2">
               <div>
                 <div className="text-zinc-500">Akademie-Stufe</div>
                 <div className="text-lg font-semibold text-emerald-400">Stufe {academy.academyLevel ?? 1} / 5</div>
@@ -185,11 +186,11 @@ export const YouthReservePage: React.FC = () => {
                 Ausbauen
               </button>
             </div>
-            <div className="bg-[#12151a] border border-zinc-800 rounded-xl p-3.5">
+            <div className="bg-[#12151a] border border-zinc-800 rounded p-3.5">
               <div className="text-zinc-500">Jugendpokal</div>
               <div className="text-sm font-semibold text-zinc-100 mt-1">{academy.youthCupStage}</div>
             </div>
-            <div className="bg-[#12151a] border border-zinc-800 rounded-xl p-3.5">
+            <div className="bg-[#12151a] border border-zinc-800 rounded p-3.5">
               <div className="text-zinc-500 mb-1">Scouting-Fokus</div>
               <select
                 value={academy.scoutingFocus}
@@ -235,7 +236,7 @@ export const YouthReservePage: React.FC = () => {
             </div>
           </div>
 
-          <div className="bg-[#12151a] border border-zinc-800 rounded-xl overflow-hidden">
+          <div className="bg-[#12151a] border border-zinc-800 rounded overflow-hidden">
             <table className="w-full text-xs">
               <thead className="bg-[#0b0d10] text-zinc-500 uppercase text-[10px] border-b border-zinc-800">
                 <tr>
@@ -331,7 +332,7 @@ export const YouthReservePage: React.FC = () => {
               <Handshake className="w-4 h-4 text-zinc-400" /> Aktive Kooperationen ({partners.length} / 3)
             </h3>
             {partners.length === 0 ? (
-              <div className="bg-[#12151a] border border-zinc-800 rounded-xl p-5 text-xs text-zinc-500">
+              <div className="bg-[#12151a] border border-zinc-800 rounded p-5 text-xs text-zinc-500">
                 Noch keine Partnervereine. Schließe unten eine Farmteam- oder Auslands-Kooperation ab.
               </div>
             ) : (
@@ -340,7 +341,7 @@ export const YouthReservePage: React.FC = () => {
                   const pc = gameState.clubs[pt.partnerClubId];
                   if (!pc) return null;
                   return (
-                    <div key={pt.id} className="bg-[#12151a] border border-zinc-800 rounded-xl p-4 space-y-3">
+                    <div key={pt.id} className="bg-[#12151a] border border-zinc-800 rounded p-4 space-y-3">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2.5">
                           <ClubBadge shortName={pc.shortName} primaryColor={pc.primaryColor} secondaryColor={pc.secondaryColor} badgeUrl={pc.badgeUrl} size="sm" />
@@ -412,37 +413,70 @@ export const YouthReservePage: React.FC = () => {
             )}
           </div>
 
-          <div className="bg-[#12151a] border border-zinc-800 rounded-xl p-4 space-y-3">
+          <div className="bg-[#12151a] border border-zinc-800 rounded p-4 space-y-3">
             <h3 className="text-xs font-semibold text-zinc-200">Verfügbare Partnervereine</h3>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
               {candidates.map((c) => {
-                const ev = inspectPartnershipEligibility(gameState, c.id);
+                const baseEv = inspectPartnershipEligibility(gameState, c.id);
+                const draftFee = feeOffers[c.id] ?? baseEv.requiredFee;
+                const ev = inspectPartnershipEligibility(gameState, c.id, draftFee);
                 return (
-                  <div key={c.id} className="rounded-lg bg-[#0b0d10] border border-zinc-800 p-3 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <ClubBadge shortName={c.shortName} primaryColor={c.primaryColor} secondaryColor={c.secondaryColor} badgeUrl={c.badgeUrl} size="sm" />
-                      <div className="min-w-0">
-                        <div className="text-xs font-medium text-zinc-100 truncate">{c.name}</div>
-                        <div className="text-[10px] text-zinc-500 flex items-center gap-1">
-                          <CountryFlag code={c.countryCode} size="xs" /> {formatEuro(ev.requiredFee)}/J. •{' '}
-                          <span className={ev.status === 'ZUSAGE_MOEGLICH' ? 'text-emerald-400' : 'text-rose-400'}>
-                            {ev.status === 'ZUSAGE_MOEGLICH' ? 'Möglich' : 'Abgelehnt'}
-                          </span>
+                  <div key={c.id} className="rounded-sm bg-[#0b0d10] border border-zinc-800 p-3 space-y-2 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <ClubBadge shortName={c.shortName} primaryColor={c.primaryColor} secondaryColor={c.secondaryColor} badgeUrl={c.badgeUrl} size="sm" />
+                        <div className="min-w-0">
+                          <div className="font-medium text-zinc-100 truncate">{c.name}</div>
+                          <div className="text-[10px] text-zinc-500 flex items-center gap-1">
+                            <CountryFlag code={c.countryCode} size="xs" /> Liga {c.tier} • Rep {c.reputation}
+                          </div>
                         </div>
                       </div>
+                      <span className={`text-[10px] px-1.5 py-0.5 rounded-sm border shrink-0 ${
+                        ev.status === 'ZUSAGE_MOEGLICH'
+                          ? 'border-emerald-900 text-emerald-400 bg-emerald-950/30'
+                          : ev.status === 'VERHANDLUNG_NOETIG'
+                            ? 'border-amber-900 text-amber-300 bg-amber-950/30'
+                            : 'border-rose-900 text-rose-400 bg-rose-950/30'
+                      }`}>
+                        {ev.status === 'ZUSAGE_MOEGLICH' ? 'Möglich' : ev.status === 'VERHANDLUNG_NOETIG' ? 'Verhandeln' : 'Gesperrt'}
+                      </span>
                     </div>
-                    <button
-                      onClick={() => {
-                        const res = establishPartnership(gameState, c.id);
-                        if (res.error) return showToast(res.error, 'error');
-                        updateState(() => res.state, false);
-                        showToast(`Kooperation mit ${c.name} geschlossen.`, 'success');
-                      }}
-                      title={ev.reason}
-                      className="px-2 py-1 rounded bg-zinc-800 hover:bg-emerald-700 text-[10px] text-zinc-100 shrink-0"
-                    >
-                      Anfragen
-                    </button>
+
+                    <div className="flex flex-wrap gap-1 text-[9px]">
+                      <span className={`px-1.5 py-0.5 rounded-sm border ${baseEv.checks.reputationOk ? 'border-emerald-900 text-emerald-300' : 'border-rose-900 text-rose-300'}`}>
+                        Rep {baseEv.checks.reputationOk ? '✓' : '✗'}
+                      </span>
+                      <span className={`px-1.5 py-0.5 rounded-sm border ${baseEv.checks.leagueDistanceOk ? 'border-emerald-900 text-emerald-300' : 'border-rose-900 text-rose-300'}`}>
+                        Liga-Abstand ({baseEv.leagueDistance >= 0 ? `+${baseEv.leagueDistance}` : baseEv.leagueDistance}) {baseEv.checks.leagueDistanceOk ? '✓' : '✗'}
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded-sm border border-zinc-800 text-zinc-400">
+                        ab {formatEuro(baseEv.minNegotiableFee)}/J.
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        step={2500}
+                        value={draftFee}
+                        onChange={(e) => setFeeOffers((prev) => ({ ...prev, [c.id]: Math.max(0, Number(e.target.value)) }))}
+                        className="w-full px-2 py-1 rounded-sm bg-[#12151a] border border-zinc-700 text-[11px] font-mono text-zinc-100"
+                        title="Jahresgebühr-Angebot (€)"
+                      />
+                      <button
+                        onClick={() => {
+                          const res = establishPartnership(gameState, c.id, draftFee);
+                          if (res.error) return showToast(res.error, 'error');
+                          updateState(() => res.state, false);
+                          showToast(`Kooperation mit ${c.name} (${formatEuro(draftFee)}/J.) geschlossen.`, 'success');
+                        }}
+                        title={ev.reason}
+                        className="px-2.5 py-1 rounded-sm bg-zinc-800 hover:bg-emerald-700 text-[10px] text-zinc-100 shrink-0"
+                      >
+                        Anfragen
+                      </button>
+                    </div>
                   </div>
                 );
               })}

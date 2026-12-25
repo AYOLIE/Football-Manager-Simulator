@@ -36,6 +36,7 @@ export interface MatchEvent {
 }
 
 export type LiveMatchMode = 'NORMAL' | 'TIME_WASTING' | 'ALL_OUT_ATTACK' | 'PARK_THE_BUS';
+export type HalftimeTalkType = 'AUFBAUEN' | 'WACHRUETTELN' | 'RUHE_BEWAHREN';
 
 export interface LiveMatchModifier {
   homeMode: LiveMatchMode;
@@ -50,6 +51,8 @@ export interface LiveMatchModifier {
   awayLastSubMinute?: number;
   homeInjuryExceptionUsed?: boolean;
   awayInjuryExceptionUsed?: boolean;
+  homeHalftimeTalk?: HalftimeTalkType;
+  awayHalftimeTalk?: HalftimeTalkType;
 }
 
 export interface LiveMatchSession {
@@ -75,4 +78,10 @@ export interface LiveMatchSession {
   weather?: MatchWeatherInfo;
   referee?: RefereeProfile;
   introConfirmed?: boolean;
+  firstHalfStoppageMinutes?: number;
+  secondHalfStoppageMinutes?: number;
+  inExtraTime?: boolean;
+  halftimeTalkPending?: boolean;
+  homeNerveRating?: number;
+  awayNerveRating?: number;
 }

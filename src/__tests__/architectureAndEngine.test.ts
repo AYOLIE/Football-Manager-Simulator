@@ -28,6 +28,7 @@ import {
   AVAILABLE_TRAINING_CAMPS,
   bookTrainingCamp,
   buildBenchSubstitutionMatrix,
+  buildMatchdaySkipTimeline,
   buildSeasonArchiveSnapshot,
   buildSeasonAwards,
   calculateScoutingCost,
@@ -69,6 +70,7 @@ import {
   inspectSubstitutionQuota,
   isBosmanEligible,
   isDeadlineDayMatchday,
+  isUserSeasonComplete,
   issuePlayerContractUltimatum,
   launchMerchDropOrCampaign,
   movePlayerToReserve,
@@ -97,10 +99,41 @@ import {
   setYouthTrainingFocus,
   signSponsorDeal,
   simulateFixtureInstant,
+  skipSummerBreakToPreseason,
   STANDARD_TROPHIES_CATALOG,
   stepLiveMatchMinute,
   submitAgentContractOffer,
   submitClubOffer,
+  syncIncidentMessagesToInbox,
+  advanceClubFormationFamiliarity,
+  applyHalftimeTalk,
+  buildJerseySvgString,
+  buildOpponentPreMatchBriefing,
+  buildTieredSeasonObjectives,
+  calculateDetailedPlayerSeverance,
+  calculateDetailedStaffSeverance,
+  calculateTeamNerveRating,
+  createDefaultJerseyDesign,
+  evaluateLicensingAudit,
+  evaluateMerchPriceTier,
+  evaluateTieredObjectivesProgress,
+  evaluateWeeklyGovernanceAndUltras,
+  formatMatchMinuteLabel,
+  generateSponsorOffers,
+  getCurrentMerchSeasonality,
+  getFormationFamiliarity,
+  getPreseasonEventWindowStatus,
+  hostSeasonOpeningFestival,
+  maybeGenerateMediaColumn,
+  negotiateSponsorOffer,
+  parseJerseyDesignJson,
+  playPreseasonFriendly,
+  recordPostMatchMilestones,
+  serializeJerseyDesignJson,
+  triggerSponsorExitClauses,
+  updateAllTimeTableFromFixtures,
+  updateDynamicMarketValues,
+  voteInMemberElection,
   terminatePlayerWithSeverance,
   terminateStaffWithSeverance,
   toggleMerchItem,
@@ -459,7 +492,8 @@ describe('World-Generator, Seeds & Spiellogik', () => {
 
     const finished = simulateFixtureInstant(world, fixture, 'Regionalliga West');
     expect(finished.isFinished).toBe(true);
-    expect(finished.minute).toBe(90);
+    expect(finished.minute).toBeGreaterThanOrEqual(90);
+    expect(finished.minute).toBeLessThanOrEqual(95);
     expect(finished.events.some((e) => e.type === 'FULLTIME')).toBe(true);
   });
 
@@ -767,10 +801,10 @@ describe('World-Generator, Seeds & Spiellogik', () => {
     expect(world.currentDate).toBe(md1Date);
   });
 
-  it('v0.4.1: Version 0.4.1, 105+ PK-Fragen (je >= 5 Optionen), alle 8 Sonder-Trigger & Opt-In', () => {
+  it('v0.5.0: Version 0.5.0, 105+ PK-Fragen (je >= 5 Optionen), alle 8 Sonder-Trigger & Opt-In', () => {
     const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf-8'));
-    expect(pkg.version).toBe('0.4.1');
-    expect(world.version).toBe('0.4.1');
+    expect(pkg.version).toBe('0.5.0');
+    expect(world.version).toBe('0.5.0');
 
     expect(PRESS_QUESTIONS_POOL.length).toBeGreaterThanOrEqual(100);
     const ids = new Set(PRESS_QUESTIONS_POOL.map((q) => q.id));
@@ -1488,5 +1522,393 @@ describe('World-Generator, Seeds & Spiellogik', () => {
     expect(withBuddy.error).toBeUndefined();
     expect(withBuddy.state.players[newcomerId].languageBuddyAssigned).toBe(true);
     expect(withBuddy.state.players[newcomerId].acclimationWeeksRemaining!).toBeLessThan(6);
+  });
+
+  it('Zwischen-Fix: Platz 1 steigt garantiert auf (inkl. alle 5 Regionalligen), Sommerpause, Disziplin-Postfach & Skip-Stopp', () => {
+    // 1) Force a low-reputation club (41) to finish 1st in Regionalliga Nord & test 1st in West, 3. Liga, 2. BL
+    const nordLeague = world.leagues['de-rl-nord'];
+    const lowRepNordClub = nordLeague.clubIds
+      .map((id) => world.clubs[id])
+      .sort((a, b) => a.reputation - b.reputation)[0];
+    const westChampId = world.leagues['de-rl-west'].clubIds[0];
+    const l3ChampId = world.leagues['de-l3'].clubIds[0];
+    const bl2ChampId = world.leagues['de-bl2'].clubIds[0];
+
+    const riggedLeagues = { ...world.leagues };
+    for (const lid of Object.keys(riggedLeagues)) {
+      const lg = riggedLeagues[lid];
+      const topId =
+        lid === 'de-rl-nord'
+          ? lowRepNordClub.id
+          : lid === 'de-rl-west'
+            ? westChampId
+            : lid === 'de-l3'
+              ? l3ChampId
+              : lid === 'de-bl2'
+                ? bl2ChampId
+                : lg.clubIds[0];
+      riggedLeagues[lid] = {
+        ...lg,
+        fixtures: lg.fixtures.map((f) => ({
+          ...f,
+          played: true,
+          homeScore: f.homeClubId === topId ? 2 : f.awayClubId === topId ? 0 : 1,
+          awayScore: f.awayClubId === topId ? 2 : f.homeClubId === topId ? 0 : 1,
+        })),
+      };
+    }
+
+    const endState: GameState = { ...world, leagues: riggedLeagues };
+    expect(isUserSeasonComplete(endState)).toBe(true);
+
+    const agedPlayerId = world.clubs[startClubId].rosterIds[0];
+    const startAge = world.players[agedPlayerId].age;
+
+    const { nextState: afterTransition } = executeFullSeasonTransition(endState);
+    // All 1st-place champions promoted directly!
+    expect(afterTransition.leagues['de-l3'].clubIds).toContain(lowRepNordClub.id);
+    expect(afterTransition.leagues['de-l3'].clubIds).toContain(westChampId);
+    expect(afterTransition.leagues['de-bl2'].clubIds).toContain(l3ChampId);
+    expect(afterTransition.leagues['de-bl1'].clubIds).toContain(bl2ChampId);
+
+    // Exact league sizes preserved (18 / 18 / 20 / 18×5)
+    expect(afterTransition.leagues['de-bl1'].clubIds).toHaveLength(18);
+    expect(afterTransition.leagues['de-bl2'].clubIds).toHaveLength(18);
+    expect(afterTransition.leagues['de-l3'].clubIds).toHaveLength(20);
+    for (const rl of ['de-rl-nord', 'de-rl-nordost', 'de-rl-west', 'de-rl-suedwest', 'de-rl-bayern']) {
+      expect(afterTransition.leagues[rl].clubIds).toHaveLength(18);
+    }
+
+    // Every club stays balanced (>= 18 players, >= 2 GKs)
+    for (const c of Object.values(afterTransition.clubs)) {
+      const bal = validateSquadBalance(c, afterTransition.players);
+      expect(bal.goalkeepers).toBeGreaterThanOrEqual(2);
+      expect(c.rosterIds.length).toBeGreaterThanOrEqual(18);
+    }
+
+    // Archive saved, player aged +1, summer break active & skippable to MD 1
+    expect((afterTransition.seasonArchive ?? []).length).toBe(1);
+    expect(afterTransition.players[agedPlayerId].age).toBe(startAge + 1);
+    expect(afterTransition.summerBreak?.active).toBe(true);
+    expect(afterTransition.tournaments['ucl'].participantIds).toHaveLength(16);
+
+    const postBreak = skipSummerBreakToPreseason(afterTransition);
+    expect(postBreak.summerBreak).toBeNull();
+    expect(postBreak.currentMatchday).toBe(1);
+    expect(postBreak.currentDate).toBe(afterTransition.summerBreak?.kickoffDate);
+
+    // 2) Discipline case synced into inbox WITHOUT spoiler effectHints & resolved via replyToInboxMessage
+    const club = world.clubs[startClubId];
+    const discState = syncIncidentMessagesToInbox({
+      ...world,
+      activeDisciplineCase: {
+        id: 'disc-inbox-1',
+        date: world.currentDate,
+        playerId: club.rosterIds[0],
+        severity: 'SKANDAL',
+        headline: 'Nachtleben-Vorfall Test',
+        description: 'Interner Verstoß vor dem Spieltag.',
+        resolved: false,
+      },
+    });
+    const incMsg = discState.inbox!.find((m) => m.senderType === 'DISZIPLIN_SKANDAL');
+    expect(incMsg).toBeDefined();
+    expect(incMsg!.options!.every((o) => !o.effectHint)).toBe(true);
+
+    // 3) Mini-calendar skip timeline pauses with stop for open incident message
+    const timeline = buildMatchdaySkipTimeline(discState);
+    expect(timeline.some((step) => step.stop?.kind === 'INBOX')).toBe(true);
+
+    const resolvedInbox = replyToInboxMessage(discState, incMsg!.id, 'disc:FINE');
+    expect(resolvedInbox.activeDisciplineCase?.resolved).toBe(true);
+    const updatedMsg = resolvedInbox.inbox!.find((m) => m.id === incMsg!.id)!;
+    expect(updatedMsg.resolved).toBe(true);
+    expect(updatedMsg.outcomeSummary).toBeTruthy();
+  });
+
+  it('Zwischen-Fix: 1 komplette Saison simulieren — realistische Tordifferenzen (kein +90 bis +139)', () => {
+    let simState: GameState = generateWorld({
+      seed: 202608,
+      managerName: 'Balance Tester',
+      managerAge: 36,
+      managerNationality: 'DE',
+      startingClubId: startClubId,
+    });
+
+    let guard = 0;
+    while (!isUserSeasonComplete(simState) && guard < 42) {
+      simState = advanceMatchdayOrchestrator(simState);
+      guard++;
+    }
+    expect(isUserSeasonComplete(simState)).toBe(true);
+
+    const checkedLeagues = ['de-bl1', 'de-bl2', 'de-l3', 'de-rl-west'] as const;
+    const stats: Record<string, { minGD: number; maxGD: number; champPts: number; champGF: number; champGA: number }> = {};
+
+    for (const lid of checkedLeagues) {
+      const table = simState.leagues[lid].table;
+      const gds = table.map((r) => r.goalDifference);
+      const minGD = Math.min(...gds);
+      const maxGD = Math.max(...gds);
+      stats[lid] = {
+        minGD,
+        maxGD,
+        champPts: table[0].points,
+        champGF: table[0].goalsFor,
+        champGA: table[0].goalsAgainst,
+      };
+      expect(maxGD).toBeLessThanOrEqual(72);
+      expect(minGD).toBeGreaterThanOrEqual(-72);
+      expect(maxGD).toBeGreaterThanOrEqual(10);
+    }
+
+    console.info('[SAISON-BALANCE-CHECK]', JSON.stringify(stats));
+  });
+
+  it('Phase 5: Sponsoren-Staffelung, Verhandlung, Ausstiegsklauseln, Merch-Saisonalität & Trikot-Studio', () => {
+    const club = world.clubs[startClubId];
+    const rlOffers = generateSponsorOffers(club, world.seasonStartYear, 0);
+    expect(rlOffers.every((o) => o.brandTier === 'REGIONAL')).toBe(true);
+
+    const bl1Top = world.clubs[world.leagues['de-bl1'].clubIds[0]];
+    const bl1Offers = generateSponsorOffers({ ...bl1Top, reputation: 86 }, world.seasonStartYear, 2);
+    expect(bl1Offers.some((o) => o.brandTier === 'INTERNATIONAL')).toBe(true);
+
+    // Negotiation: reasonable demand accepted or countered; extreme demand walkout
+    const targetOffer = world.sponsors.availableOffers[0];
+    const baseAsk = targetOffer.baseAskAmount ?? targetOffer.annualAmount;
+    const negReasonable = negotiateSponsorOffer(world, targetOffer.id, {
+      desiredAnnualAmount: baseAsk,
+      durationYears: 3,
+      exitClause: 'ABSTIEG_SOFORT_ENDE',
+    });
+    expect(['ACCEPTED', 'COUNTER']).toContain(negReasonable.outcome);
+
+    const negWalkout = negotiateSponsorOffer(world, targetOffer.id, {
+      desiredAnnualAmount: baseAsk * 3,
+      durationYears: 1,
+      exitClause: 'KEINE',
+    });
+    expect(negWalkout.outcome).toBe('WALKOUT');
+    expect(negWalkout.state.sponsors.availableOffers.some((o) => o.id === targetOffer.id)).toBe(false);
+
+    // Scandal exit clause terminates matching sponsor
+    const withScandalSponsor: GameState = {
+      ...world,
+      sponsors: {
+        ...world.sponsors,
+        mainSponsor: { ...world.sponsors.mainSponsor!, exitClause: 'SKANDAL_KUENDIGUNG' },
+        shirt: { ...world.sponsors.mainSponsor!, exitClause: 'SKANDAL_KUENDIGUNG' },
+      },
+    };
+    const exitRes = triggerSponsorExitClauses(withScandalSponsor, 'SKANDAL');
+    expect(exitRes.terminatedNames.length).toBeGreaterThanOrEqual(1);
+    expect(exitRes.state.sponsors.mainSponsor).toBeNull();
+
+    // Merch seasonality & sliding price tiers
+    const xmas = getCurrentMerchSeasonality('2026-12-15', 16);
+    expect(xmas.phase).toBe('WEIHNACHTSGESCHAEFT');
+    expect(xmas.demandMultiplier).toBeGreaterThan(1.25);
+
+    expect(evaluateMerchPriceTier(70, 70).tier).toBe('Fair');
+    expect(evaluateMerchPriceTier(88, 70).tier).toBe('Teuer');
+    expect(evaluateMerchPriceTier(115, 70).tier).toBe('Überzogen');
+    expect(evaluateMerchPriceTier(115, 70).elasticity).toBeLessThan(evaluateMerchPriceTier(88, 70).elasticity);
+
+    // Jersey Studio JSON & SVG round-trip (pure TS, no DOM)
+    const defaultDesign = createDefaultJerseyDesign(club);
+    const json = serializeJerseyDesignJson({ ...defaultDesign, collar: 'POLO', pattern: 'HALBIERT', previewNumber: 9 });
+    const parsed = parseJerseyDesignJson(json);
+    expect(parsed.error).toBeUndefined();
+    expect(parsed.design?.collar).toBe('POLO');
+    expect(parsed.design?.previewNumber).toBe(9);
+    const svgFront = buildJerseySvgString(parsed.design!, 'FRONT', 'Stadtwerke', club.shortName);
+    const svgBack = buildJerseySvgString(parsed.design!, 'BACK', 'Stadtwerke', club.shortName);
+    expect(svgFront.startsWith('<svg')).toBe(true);
+    expect(svgBack).toContain('>9</text>');
+  });
+
+  it('Phase 5: Partner-Regeln, Abfindungs-Rechner, Lizenz-Audit, Steuern, Saisonziele & Mitglieder-Wahlen', () => {
+    const club = world.clubs[startClubId];
+
+    // 1) Same league partner blocked + fee negotiation check
+    const sameLeagueClub = world.leagues[club.leagueId].clubIds.find((id) => id !== startClubId)!;
+    const sameEval = inspectPartnershipEligibility(world, sameLeagueClub);
+    expect(sameEval.sameLeagueBlocked).toBe(true);
+    expect(sameEval.status).toBe('ABGELEHNT');
+
+    // 2) Detailed severance breakdown (player & staff)
+    const plBreak = calculateDetailedPlayerSeverance(world, club.rosterIds[0]);
+    expect(plBreak).not.toBeNull();
+    expect(plBreak!.totalSeverance).toBeGreaterThan(0);
+    expect(plBreak!.adminFeeEuro).toBeGreaterThan(0);
+    const stBreak = calculateDetailedStaffSeverance(world, club.staffIds[0]);
+    expect(stBreak).not.toBeNull();
+    expect(stBreak!.totalSeverance).toBeGreaterThan(0);
+
+    // 3) Training camp window enriched metadata
+    const win = getTrainingCampWindowStatus(world);
+    expect(win.openWindow).toBe('SOMMER');
+    expect(win.summerWindowLabel.length).toBeGreaterThan(0);
+    expect(win.winterWindowLabel.length).toBeGreaterThan(0);
+
+    // 4) Licensing audit & corporate tax only on positive surplus
+    const heavilyInDebt: GameState = {
+      ...world,
+      clubs: { ...world.clubs, [startClubId]: { ...club, transferBudget: -450000 } },
+      finances: { ...world.finances, debt: 600000 },
+    };
+    const badAudit = evaluateLicensingAudit(heavilyInDebt);
+    expect(badAudit.status).toBe('GEFAEHRDET');
+    expect(badAudit.conditions.length).toBeGreaterThan(0);
+
+    const deficitWeek = evaluateWeeklyFinancesAndDebt(heavilyInDebt);
+    expect(deficitWeek.finances.taxLedger?.lastWeeklyTaxAndLevy).toBe(0);
+
+    // 5) Tiered season objectives (Pflicht / Wunsch / Bonus)
+    const tiered = buildTieredSeasonObjectives(club, world.leagues[club.leagueId], world.seasonStartYear, 'Klassenerhalt');
+    expect(tiered.pflicht.tier).toBe('PFLICHT');
+    expect(tiered.wunsch.tier).toBe('WUNSCH');
+    expect(tiered.bonus.tier).toBe('BONUS');
+    const prog = evaluateTieredObjectivesProgress(world, false);
+    expect(prog?.pflicht.status).toBeDefined();
+
+    // 6) Member election at matchday 6 enforces strict 50+1 without spoilers
+    const md6State: GameState = { ...world, currentMatchday: 6 };
+    const withElection = evaluateWeeklyGovernanceAndUltras(md6State);
+    expect(withElection.governance?.activeElection).not.toBeNull();
+    const firstChoice = withElection.governance!.activeElection!.options[0].id;
+    const voted = voteInMemberElection(withElection, firstChoice);
+    expect(voted.error).toBeUndefined();
+    expect(voted.state.governance?.activeElection).toBeNull();
+    expect(voted.state.governance?.electionHistory.length).toBe(1);
+
+    // Verify strict 50+1 blocks Rendite-Investor
+    const locked501: GameState = {
+      ...world,
+      governance: { ...world.governance!, strict50Plus1Enforced: true },
+    };
+    const roiBlocked = acceptInvestorOffer(locked501, 'inv-roi');
+    expect(roiBlocked.error).toContain('50+1');
+  });
+
+  it('Phase 6: Nachspielzeit, Nerven-Faktor, Halbzeit-Ansprache, Eingespieltheit, Testspiele, Rekorde & Meilensteine', () => {
+    const club = world.clubs[startClubId];
+    const userLeague = world.leagues[club.leagueId];
+    const fx = userLeague.fixtures.find(
+      (f) => f.matchday === 1 && (f.homeClubId === startClubId || f.awayClubId === startClubId)
+    )!;
+    const oppId = fx.homeClubId === startClubId ? fx.awayClubId : fx.homeClubId;
+
+    // 1) Interactive match pauses on halftimeTalkPending at minute 45 & formats stoppage time
+    let session = createLiveMatchSession(world, fx, userLeague.name);
+    expect(session.homeNerveRating).toBeGreaterThanOrEqual(25);
+    expect(calculateTeamNerveRating(world, startClubId, session.activeHomeLineup)).toBeGreaterThanOrEqual(25);
+    while (session.minute < 45) {
+      session = stepLiveMatchMinute(world, session);
+    }
+    expect(session.halftimeTalkPending).toBe(true);
+    session = applyHalftimeTalk(world, session, startClubId, 'WACHRUETTELN');
+    expect(session.halftimeTalkPending).toBe(false);
+    while (!session.isFinished && session.minute < 100) {
+      session = stepLiveMatchMinute(world, session);
+    }
+    expect(session.isFinished).toBe(true);
+    expect(session.secondHalfStoppageMinutes ?? 0).toBeGreaterThanOrEqual(2);
+    expect(formatMatchMinuteLabel(93, false)).toBe('90+3’');
+    expect(formatMatchMinuteLabel(105, true)).toBe('105’');
+
+    // Instant sim completes cleanly without halftime pause
+    const instant = simulateFixtureInstant(world, fx, userLeague.name);
+    expect(instant.isFinished).toBe(true);
+    expect(instant.halftimeTalkPending).toBe(false);
+
+    // 2) Formation familiarity & opponent briefing
+    const famBefore = getFormationFamiliarity(club, club.tactics.formation);
+    const otherForm = ALL_FORMATIONS.find((f) => f !== club.tactics.formation)!;
+    expect(famBefore).toBeGreaterThan(getFormationFamiliarity(club, otherForm));
+    const raised = advanceClubFormationFamiliarity(club, 5, 0);
+    expect(raised.formationFamiliarity![club.tactics.formation]).toBe(Math.min(100, famBefore + 5));
+
+    const briefing = buildOpponentPreMatchBriefing(world, oppId);
+    expect(briefing).not.toBeNull();
+    expect(briefing!.keyPlayerName.length).toBeGreaterThan(0);
+    expect(briefing!.tacticalTip.length).toBeGreaterThan(0);
+
+    // 3) Preseason friendlies, Summer Cup & Opening Festival (open at MD 1, blocked at MD 8)
+    expect(getPreseasonEventWindowStatus(world).canPlayFriendly).toBe(true);
+    const friendly = playPreseasonFriendly(world, 'REGIONAL_TEST');
+    expect(friendly.error).toBeUndefined();
+    expect(friendly.state.preseasonEvents?.history.length).toBe(1);
+
+    const cup = playPreseasonFriendly(friendly.state, 'SOMMER_CUP');
+    expect(cup.error).toBeUndefined();
+
+    const funded: GameState = {
+      ...cup.state,
+      clubs: { ...cup.state.clubs, [startClubId]: { ...cup.state.clubs[startClubId], transferBudget: 250000 } },
+    };
+    const fest = hostSeasonOpeningFestival(funded);
+    expect(fest.error).toBeUndefined();
+    expect(fest.state.clubs[startClubId].fanApproval).toBeGreaterThan(club.fanApproval);
+
+    const blockedFriendly = playPreseasonFriendly({ ...world, currentMatchday: 8 }, 'REGIONAL_TEST');
+    expect(blockedFriendly.error).toBeDefined();
+
+    // 4) Dynamic market value & media column
+    const hotPlayerId = club.rosterIds[0];
+    const hotState: GameState = {
+      ...world,
+      currentMatchday: 3,
+      players: {
+        ...world.players,
+        [hotPlayerId]: { ...world.players[hotPlayerId], form: 88 },
+      },
+      clubRecords: { ...world.clubRecords, currentWinStreak: 4 },
+    };
+    const mvUp = updateDynamicMarketValues(hotState, 'WEEKLY_STREAK', [startClubId]);
+    expect(mvUp.players[hotPlayerId].marketValue).toBeGreaterThanOrEqual(hotState.players[hotPlayerId].marketValue);
+    const withCol = maybeGenerateMediaColumn(mvUp);
+    expect((withCol.mediaColumns ?? []).length).toBeGreaterThanOrEqual(1);
+
+    // 5) Contextual records, Home/Away + Season Ewige Tabelle & Milestones
+    const rec = recordMatchForRivalryAndRecords(world, oppId, 5, 0, false, {
+      isHome: true,
+      competitionName: userLeague.name,
+      matchday: 1,
+      attendance: 4200,
+    });
+    expect(rec.clubRecords.biggestWin?.competitionName).toBe(userLeague.name);
+    expect(rec.clubRecords.biggestWin?.venue).toBe('Heim');
+    expect(rec.clubRecords.recordAttendance?.attendance).toBe(4200);
+
+    const sampleFx = [
+      { ...fx, played: true, homeScore: 2, awayScore: 0 },
+    ];
+    const updatedAllTime = updateAllTimeTableFromFixtures(
+      world.allTimeTable ?? [],
+      sampleFx,
+      world.clubs,
+      '2026/27'
+    );
+    const homeRow = updatedAllTime.find((r) => r.clubId === fx.homeClubId)!;
+    const awayRow = updatedAllTime.find((r) => r.clubId === fx.awayClubId)!;
+    expect(homeRow.home!.points + homeRow.away!.points).toBe(homeRow.points);
+    expect(homeRow.bySeason?.['2026/27']?.home.points).toBe(3);
+    expect(awayRow.bySeason?.['2026/27']?.away.points).toBe(0);
+
+    const teenId = session.activeHomeLineup[0];
+    const vetId = session.activeHomeLineup[1];
+    const milestonePrep: GameState = {
+      ...world,
+      players: {
+        ...world.players,
+        [teenId]: { ...world.players[teenId], age: 17, careerClubAppearances: 0, debutRecordedForClubId: undefined },
+        [vetId]: { ...world.players[vetId], age: 29, careerClubAppearances: 99 },
+      },
+    };
+    const afterMs = recordPostMatchMilestones(milestonePrep, session, session.homeClubId);
+    expect(afterMs.milestones?.some((m) => m.category === 'DEBUET_JUNG')).toBe(true);
+    expect(afterMs.milestones?.some((m) => m.category === 'JUBILAEUM_SPIELE' && m.title.includes('100.'))).toBe(true);
   });
 });

@@ -18,6 +18,7 @@ import {
 } from './matchEngine';
 import { addUefaCoefficientPoints, recordMatchForRivalryAndRecords } from './historyCoefficientsAwards';
 import { applyClubFanDelta } from './financeAndSponsors';
+import { updateDynamicMarketValues } from './phase6DepthAndHistory';
 
 function createEmptyTable(ids: string[]): LeagueStandingRow[] {
   return ids.map((clubId) => ({
@@ -202,6 +203,13 @@ function deterministicShuffle<T>(arr: T[], seedFn: () => number): T[] {
  * - Copa América, Afrika-Cup, Asien-Cup (je 8, 2 Gruppen -> HF -> Finale)
  * - WM-Qualifikation (16, Playoff-Runden)
  */
+export interface TournamentQualificationSnapshot {
+  leagueRankings: Record<string, string[]>;
+  dfbPokalWinnerId?: string | null;
+  uclWinnerId?: string | null;
+  uelWinnerId?: string | null;
+}
+
 export function buildAllSeasonTournaments(
   leagues: Record<string, League>,
   clubs: Record<string, Club>,
@@ -213,7 +221,8 @@ export function buildAllSeasonTournaments(
     conmebol: string[];
     caf: string[];
     afc: string[];
-  }
+  },
+  qualificationSnapshot?: TournamentQualificationSnapshot
 ): Record<string, Tournament> {
   const tournaments: Record<string, Tournament> = {};
 
@@ -222,7 +231,8 @@ export function buildAllSeasonTournaments(
     leagues,
     clubs,
     undefined,
-    guaranteedDfbClubId
+    guaranteedDfbClubId,
+    qualificationSnapshot?.leagueRankings
   );
   const shuffledAm = deterministicShuffle(amateurPot, rng);
   const shuffledPro = deterministicShuffle(proPot, rng);
@@ -261,7 +271,11 @@ export function buildAllSeasonTournaments(
   for (const lid of euroLeagueIds) {
     const lg = leagues[lid];
     if (!lg) continue;
-    const ranked = rankLeagueIds(lg, clubs);
+    const override = qualificationSnapshot?.leagueRankings?.[lid];
+    const ranked =
+      override && override.length > 0
+        ? override.filter((id) => Boolean(clubs[id]))
+        : rankLeagueIds(lg, clubs);
     const { cl, el, ecl } = lg.euroSlots;
     clTeams.push(...ranked.slice(0, cl));
     elTeams.push(...ranked.slice(cl, cl + el));
@@ -323,14 +337,22 @@ export function buildAllSeasonTournaments(
   };
 
   // 3. Supercups & Klub-WM
-  const bl1Ranked = rankLeagueIds(leagues['de-bl1'], clubs);
+  const bl1Override = qualificationSnapshot?.leagueRankings?.['de-bl1'];
+  const bl1Ranked =
+    bl1Override && bl1Override.length > 0
+      ? bl1Override.filter((id) => Boolean(clubs[id]))
+      : rankLeagueIds(leagues['de-bl1'], clubs);
+  const dflHome = bl1Ranked[0];
+  const dfbWinner = qualificationSnapshot?.dfbPokalWinnerId;
+  const dflAway =
+    dfbWinner && clubs[dfbWinner] && dfbWinner !== dflHome ? dfbWinner : bl1Ranked[1];
   tournaments['dfl-supercup'] = {
     id: 'dfl-supercup',
     name: 'DFL-Supercup',
     type: 'DFL_SUPERCUP',
     isNationalTeam: false,
     lowerTierHasHomeRight: false,
-    participantIds: [bl1Ranked[0], bl1Ranked[1]],
+    participantIds: [dflHome, dflAway],
     stage: 'KNOCKOUT',
     currentRoundIndex: 0,
     rounds: [
@@ -344,8 +366,8 @@ export function buildAllSeasonTournaments(
             competitionId: 'dfl-supercup',
             matchday: 1,
             date: `${seasonStartYear}-08-12`,
-            homeClubId: bl1Ranked[0],
-            awayClubId: bl1Ranked[1],
+            homeClubId: dflHome,
+            awayClubId: dflAway,
             played: false,
             homeScore: null,
             awayScore: null,
@@ -357,8 +379,10 @@ export function buildAllSeasonTournaments(
     winnerId: null,
   };
 
-  const uefaScHome = clTeams[0];
-  const uefaScAway = elTeams[0];
+  const uclW = qualificationSnapshot?.uclWinnerId;
+  const uelW = qualificationSnapshot?.uelWinnerId;
+  const uefaScHome = uclW && clubs[uclW] ? uclW : clTeams[0];
+  const uefaScAway = uelW && clubs[uelW] && uelW !== uefaScHome ? uelW : elTeams[0];
   tournaments['uefa-supercup'] = {
     id: 'uefa-supercup',
     name: 'UEFA Super Cup',
@@ -975,9 +999,22 @@ export function advanceScheduledTournamentsForMatchday(state: GameState, matchda
   const scheduled = MATCHDAY_TOURNAMENT_SCHEDULE[matchday];
   if (!scheduled) return state;
   let next = state;
+  const userClubId = state.manager.currentClubId;
   for (const tid of scheduled) {
     if (next.tournaments[tid] && !next.tournaments[tid].winnerId) {
       next = advanceTournamentNextRound(next, tid);
+    }
+  }
+  if (userClubId) {
+    const userStillActive = scheduled.some((tid) => {
+      const tr = next.tournaments[tid];
+      if (!tr) return false;
+      return tr.rounds.some((r) =>
+        r.fixtures.some((f) => f.homeClubId === userClubId || f.awayClubId === userClubId)
+      );
+    });
+    if (userStillActive) {
+      next = updateDynamicMarketValues(next, 'TOURNAMENT_ROUND', [userClubId]);
     }
   }
   return next;

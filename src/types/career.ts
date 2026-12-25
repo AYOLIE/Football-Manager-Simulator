@@ -26,12 +26,38 @@ export interface BoardUltimatum {
   pointsCollected: number;
 }
 
+export type ObjectiveProgressStatus =
+  | 'AUF_KURS'
+  | 'WACKELT'
+  | 'GEFAEHRDET'
+  | 'ERREICHT'
+  | 'VERFEHLT';
+
+export interface TieredObjectiveItem {
+  tier: 'PFLICHT' | 'WUNSCH' | 'BONUS';
+  label: string;
+  targetMaxRank?: number;
+  targetMinGoalDiff?: number;
+  rewardBudget: number;
+  rewardConfidence: number;
+  rewardReputation: number;
+  status: ObjectiveProgressStatus;
+}
+
+export interface TieredSeasonObjectives {
+  season: string;
+  pflicht: TieredObjectiveItem;
+  wunsch: TieredObjectiveItem;
+  bonus: TieredObjectiveItem;
+}
+
 export interface BoardState {
   confidence: number;
   seasonObjective: SeasonObjective;
   activeUltimatum: BoardUltimatum | null;
   budgetWarningIssued: boolean;
   consecutiveWinless: number;
+  tieredObjectives?: TieredSeasonObjectives;
 }
 
 export interface JobOffer {

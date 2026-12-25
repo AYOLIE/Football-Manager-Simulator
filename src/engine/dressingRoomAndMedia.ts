@@ -6,7 +6,7 @@ import type {
   MediaScandalEvent,
   Player,
 } from '../types';
-import { applyClubFanDelta } from './financeAndSponsors';
+import { applyClubFanDelta, createInitialGovernanceState, triggerSponsorExitClauses } from './financeAndSponsors';
 
 export interface CaptainCompatibilityReason {
   label: string;
@@ -751,9 +751,16 @@ export function resolveDisciplineCase(
   }
 
   const fanDelta = nextFan - club.fanApproval;
-  const nextBase: GameState = {
+  let nextState: GameState = {
     ...state,
-    clubs: { ...state.clubs, [clubId]: { ...club, transferBudget: nextBudget } },
+    clubs: {
+      ...state.clubs,
+      [clubId]: {
+        ...club,
+        transferBudget: nextBudget,
+        reputation: exposed ? Math.max(15, club.reputation - 2) : club.reputation,
+      },
+    },
     players: { ...state.players, [player.id]: nextPlayer },
     board: { ...state.board, confidence: nextBoard },
     dressingRoom: { ...state.dressingRoom, cohesion: nextCohesion },
@@ -774,9 +781,40 @@ export function resolveDisciplineCase(
     ],
   };
 
+  // Konsequenzen auf Ultras/Fanclubs/Mitgliederrat & Sponsor-Skandalklauseln
+  const gov = nextState.governance ?? createInitialGovernanceState(club);
+  const moodAdjust = (id: string) => {
+    if (exposed) return id === 'MITGLIEDERRAT' ? -18 : id === 'FANCLUBS_FAMILIEN' ? -14 : -12;
+    if (action === 'REPORT_OFFICIAL') return id === 'MITGLIEDERRAT' ? 5 : 2;
+    if (action === 'SUSPEND') return id === 'MITGLIEDERRAT' ? 3 : 1;
+    if (action === 'FINE' && dc.severity === 'SKANDAL') return id === 'ULTRAS_KURVE' ? -2 : -4;
+    return 0;
+  };
+  const nextFactions = gov.factions.map((f) => ({
+    ...f,
+    mood: Math.max(5, Math.min(100, f.mood + moodAdjust(f.id))),
+  }));
+  const nextUltrasMood = nextFactions.find((f) => f.id === 'ULTRAS_KURVE')?.mood ?? 65;
+  nextState = {
+    ...nextState,
+    governance: {
+      ...gov,
+      factions: nextFactions,
+      ultrasBoycottActive: nextUltrasMood < 28,
+    },
+  };
+
+  if (exposed) {
+    const exitRes = triggerSponsorExitClauses(nextState, 'SKANDAL');
+    nextState = exitRes.state;
+    if (exitRes.terminatedNames.length > 0) {
+      summary += ` Sponsor-Sonderkündigung: ${exitRes.terminatedNames.join(', ')}.`;
+    }
+  }
+
   return {
     exposed,
     summary,
-    state: fanDelta !== 0 ? applyClubFanDelta(nextBase, clubId, fanDelta) : nextBase,
+    state: fanDelta !== 0 ? applyClubFanDelta(nextState, clubId, fanDelta) : nextState,
   };
 }

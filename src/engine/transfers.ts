@@ -6,9 +6,11 @@ import type {
   IncomingTransferOffer,
   NegotiationSession,
   Player,
+  SeveranceBreakdown,
   TransferDealType,
 } from '../types';
 import { autoPickLineup } from './tactics';
+import { recordTransferSolidarityLevy } from './financeAndSponsors';
 
 export interface ContractBudgetPreview {
   currentEffectiveWageBill: number;
@@ -307,7 +309,12 @@ function finalizeOutgoingTransfer(
     state.clubs[player.sellOnBeneficiaryClubId]
       ? Math.round((immediateIncome * player.sellOnClausePercent) / 100)
       : 0;
-  const netSellerIncome = Math.max(0, immediateIncome - sellOnPayout);
+  const levyRate =
+    terms.dealType === 'BUY' && sellingClub.id === state.manager.currentClubId
+      ? (state.finances.taxLedger?.solidarityTransferRate ?? 0.025)
+      : 0;
+  const solidarityLevy = Math.round(immediateIncome * levyRate);
+  const netSellerIncome = Math.max(0, immediateIncome - sellOnPayout - solidarityLevy);
 
   const updatedSeller = {
     ...sellingClub,
@@ -353,8 +360,13 @@ function finalizeOutgoingTransfer(
   const seasonLabel = `${state.seasonStartYear}/${String((state.seasonStartYear + 1) % 100).padStart(2, '0')}`;
   const agentReaction = buildAgentReaction(fullName, buyingClub.name, sellingClub.tier, buyingClub.tier, terms.dealType, 'HAPPY');
 
+  const afterLevy =
+    solidarityLevy > 0 && sellingClub.id === state.manager.currentClubId
+      ? recordTransferSolidarityLevy(state, immediateIncome).state
+      : state;
+
   return {
-    ...state,
+    ...afterLevy,
     clubs,
     players,
     incomingTransferOffers: state.incomingTransferOffers.map((o) =>
@@ -666,6 +678,45 @@ export function advanceAiTransferMarket(state: GameState): GameState {
     ...state,
     transferRumors: nextRumors.slice(0, 10),
   };
+
+  // Keep thin AI squads competitive by occasionally signing a free agent during transfer windows
+  const md = state.currentMatchday;
+  const inWindow = md <= 4 || (md >= 17 && md <= 20);
+  if (inWindow) {
+    const thinClubs = Object.values(nextState.clubs).filter(
+      (c) => c.id !== userClubId && c.rosterIds.length < 20
+    );
+    if (thinClubs.length > 0) {
+      const freeAgents = Object.values(nextState.players).filter((p) => p.clubId === null);
+      if (freeAgents.length > 0) {
+        const targetClub = thinClubs[seed % thinClubs.length];
+        const suitable = freeAgents.filter((p) =>
+          targetClub.tier >= 3 ? p.attributes.overall <= 68 : p.attributes.overall >= 58
+        );
+        const signed = suitable[(seed >>> 5) % Math.max(1, suitable.length)] ?? freeAgents[0];
+        if (signed && targetClub) {
+          const updatedClubs = {
+            ...nextState.clubs,
+            [targetClub.id]: {
+              ...targetClub,
+              rosterIds: [...targetClub.rosterIds, signed.id],
+            },
+          };
+          const updatedPlayers = {
+            ...nextState.players,
+            [signed.id]: {
+              ...signed,
+              clubId: targetClub.id,
+              contractUntil: nextState.seasonStartYear + 2,
+              transferListed: false,
+              loanListed: false,
+            },
+          };
+          nextState = { ...nextState, clubs: updatedClubs, players: updatedPlayers };
+        }
+      }
+    }
+  }
 
   // On Deadline Day, spawn a panic incoming AI offer for user's player
   if (deadline && userClubId) {
@@ -1815,6 +1866,77 @@ export function calculatePlayerSeverance(player: GameState['players'][string], s
   return Math.round((remYears * player.salary * 0.45) / 500) * 500;
 }
 
+export function calculateDetailedPlayerSeverance(
+  state: GameState,
+  playerId: string
+): SeveranceBreakdown | null {
+  const clubId = state.manager.currentClubId;
+  if (!clubId) return null;
+  const club = state.clubs[clubId];
+  const player = state.players[playerId];
+  if (!club || !player || player.clubId !== clubId) return null;
+
+  const remainingYears = Math.max(1, player.contractUntil - state.seasonStartYear);
+  const baseFactor = 0.45;
+  let clauseAdjustmentFactor = 0;
+  const notes: string[] = [];
+
+  if (player.guaranteedStarter || player.promisedRole === 'Schlüsselspieler') {
+    clauseAdjustmentFactor += 0.08;
+    notes.push('Stammplatz-/Schlüsselspieler-Klausel (+8%)');
+  }
+  if (player.transferListed) {
+    clauseAdjustmentFactor -= 0.08;
+    notes.push('Bereits wechselwillig / Transferliste (-8%)');
+  }
+  if (player.contractFrozen) {
+    clauseAdjustmentFactor -= 0.15;
+    notes.push('Eingefrorener Vertrag (-15%)');
+  }
+
+  const baseSeverance = Math.round((remainingYears * player.salary * baseFactor) / 500) * 500;
+  const clauseAdjustmentEuro = Math.round((remainingYears * player.salary * clauseAdjustmentFactor) / 500) * 500;
+  const subtotal = Math.max(5000, baseSeverance + clauseAdjustmentEuro);
+  const adminFeeEuro = Math.round((subtotal * 0.02) / 100) * 100;
+  const totalSeverance = subtotal + adminFeeEuro;
+  const annualSalarySaved = Math.round(player.salary * (player.contractFrozen ? 0.4 : 1));
+  const netFirstYearEffect = annualSalarySaved - totalSeverance;
+  const budgetBefore = club.transferBudget;
+  const budgetAfter = budgetBefore - totalSeverance;
+
+  let canTerminate = true;
+  let blockerReason: string | undefined;
+  if (club.rosterIds.length <= 14) {
+    canTerminate = false;
+    blockerReason = 'Kader würde unter die Mindestgröße von 14 Spielern fallen.';
+  } else if (budgetBefore < totalSeverance) {
+    canTerminate = false;
+    blockerReason = `Transferbudget reicht nicht aus (${totalSeverance.toLocaleString('de-DE')} € benötigt).`;
+  }
+
+  return {
+    targetType: 'PLAYER',
+    targetId: player.id,
+    name: `${player.firstName} ${player.lastName}`,
+    roleLabel: `${player.primaryPosition} • ${player.promisedRole ?? 'Kaderspieler'}`,
+    annualSalary: player.salary,
+    remainingYears,
+    baseFactor,
+    clauseAdjustmentFactor,
+    clauseNote: notes.length > 0 ? notes.join(' • ') : 'Standard-Auflösung ohne Sonderzuschlag',
+    baseSeverance,
+    clauseAdjustmentEuro,
+    adminFeeEuro,
+    totalSeverance,
+    annualSalarySaved,
+    netFirstYearEffect,
+    budgetBefore,
+    budgetAfter,
+    canTerminate,
+    blockerReason,
+  };
+}
+
 export function terminatePlayerWithSeverance(
   state: GameState,
   playerId: string
@@ -1827,7 +1949,8 @@ export function terminatePlayerWithSeverance(
   if (club.rosterIds.length <= 14) {
     return { state, error: 'Kader würde unter 14 Spieler fallen.' };
   }
-  const severance = calculatePlayerSeverance(player, state.seasonStartYear);
+  const detailed = calculateDetailedPlayerSeverance(state, playerId);
+  const severance = detailed?.totalSeverance ?? calculatePlayerSeverance(player, state.seasonStartYear);
   if (club.transferBudget < severance) {
     return { state, error: `Abfindung beträgt ${severance.toLocaleString('de-DE')} € – Budget reicht nicht.` };
   }

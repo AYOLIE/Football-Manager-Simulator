@@ -78,7 +78,7 @@ export const AllClubsPage: React.FC = () => {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Verein oder Stadt…"
-              className="pl-8 pr-3 py-1.5 rounded-lg bg-[#12151a] border border-zinc-800 text-xs text-zinc-100"
+              className="pl-8 pr-3 py-1.5 rounded-sm bg-[#12151a] border border-zinc-800 text-xs text-zinc-100"
             />
           </div>
           <select
@@ -88,7 +88,7 @@ export const AllClubsPage: React.FC = () => {
               setQuery('');
               setSelectedClubId(null);
             }}
-            className="px-2.5 py-1.5 rounded-lg bg-[#12151a] border border-zinc-800 text-xs text-zinc-200"
+            className="px-2.5 py-1.5 rounded-sm bg-[#12151a] border border-zinc-800 text-xs text-zinc-200"
           >
             {leaguesList.map((l) => (
               <option key={l.id} value={l.id}>{l.name}</option>
@@ -99,14 +99,14 @@ export const AllClubsPage: React.FC = () => {
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         {/* Club List */}
-        <section className="lg:col-span-4 bg-[#12151a] border border-zinc-800 rounded-xl p-2 space-y-1 max-h-[620px] overflow-y-auto">
+        <section className="lg:col-span-4 bg-[#12151a] border border-zinc-800 rounded p-2 space-y-1 max-h-[620px] overflow-y-auto">
           {filteredClubs.map((c) => {
             const active = activeClub?.id === c.id;
             return (
               <button
                 key={c.id}
                 onClick={() => setSelectedClubId(c.id)}
-                className={`w-full text-left px-3 py-2 rounded-lg border flex items-center gap-2.5 text-xs transition ${
+                className={`w-full text-left px-3 py-2 rounded-sm border flex items-center gap-2.5 text-xs transition ${
                   active ? 'bg-zinc-800/90 border-zinc-600 text-zinc-100' : 'bg-transparent border-transparent hover:bg-zinc-900 text-zinc-300'
                 }`}
               >
@@ -124,7 +124,7 @@ export const AllClubsPage: React.FC = () => {
         </section>
 
         {/* Club Detail */}
-        <section className="lg:col-span-8 bg-[#12151a] border border-zinc-800 rounded-xl overflow-hidden flex flex-col">
+        <section className="lg:col-span-8 bg-[#12151a] border border-zinc-800 rounded overflow-hidden flex flex-col">
           {activeClub ? (
             <>
               <div className="p-4 border-b border-zinc-800 flex flex-wrap items-center justify-between gap-3">
@@ -153,7 +153,7 @@ export const AllClubsPage: React.FC = () => {
                       showToast(`Kooperation mit ${activeClub.name} geschlossen!`, 'success');
                     }}
                     title={partnerEval.reason}
-                    className={`px-3 py-1.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 ${
+                    className={`px-3 py-1.5 rounded-sm border text-xs font-medium inline-flex items-center gap-1.5 ${
                       partnerEval.status === 'ZUSAGE_MOEGLICH'
                         ? 'bg-emerald-950/60 border-emerald-700 text-emerald-200 hover:bg-emerald-900'
                         : 'bg-[#0b0d10] border-zinc-800 text-zinc-400 hover:text-zinc-200'

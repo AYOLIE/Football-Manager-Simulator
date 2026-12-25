@@ -137,4 +137,8 @@ export interface Player {
   suspensionMatches: number;
   seasonStats: PlayerSeasonStats;
   scoutingByClub: Record<string, ScoutingIntel>;
+  lastMarketValueDelta?: number;
+  careerClubAppearances?: number;
+  careerClubGoals?: number;
+  debutRecordedForClubId?: string;
 }

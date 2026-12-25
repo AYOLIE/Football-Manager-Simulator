@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -7,7 +7,6 @@ import {
   Cloud,
   CloudRain,
   CloudSun,
-  MessageSquare,
   Play,
   ShieldAlert,
   Sun,
@@ -15,15 +14,17 @@ import {
 } from 'lucide-react';
 import { useGame } from '../store/gameStore';
 import {
-  answerMediaScandalEvent,
+  buildMatchdaySkipTimeline,
+  buildOpponentPreMatchBriefing,
   createDynamicPressConference,
   evaluateWeeklyTrainingPlan,
   generateWeatherForFixture,
+  isUserSeasonComplete,
   pickRefereeForFixture,
-  resolveDisciplineCase,
-  respondPressOptIn,
+  replyToInboxMessage,
   triggerManualDismissal,
   triggerRefereeCriticism,
+  type SkipDayTimelineStep,
 } from '../engine';
 import { ClubBadge, formatEuro } from '../components/Shared';
 import { CupBackgroundTicker } from '../components/CupBackgroundTicker';
@@ -45,13 +46,83 @@ function getMondayOfIsoWeek(baseIso: string): string {
 const MINI_CAL_WEEKDAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'] as const;
 
 export const DashboardPage: React.FC = () => {
-  const { gameState, setActiveTab, startMatchdayLive, updateState, showToast } = useGame();
+  const {
+    gameState,
+    setActiveTab,
+    startMatchdayLive,
+    completeSeasonAndStartNext,
+    skipSummerBreak,
+    updateState,
+    showToast,
+  } = useGame();
+  const [skipSteps, setSkipSteps] = useState<SkipDayTimelineStep[] | null>(null);
+  const [skipIndex, setSkipIndex] = useState(0);
+  const [skipPausedStop, setSkipPausedStop] = useState<SkipDayTimelineStep['stop'] | null>(null);
+
+  useEffect(() => {
+    if (!skipSteps || skipPausedStop) return;
+    const step = skipSteps[skipIndex];
+    if (!step) {
+      setSkipSteps(null);
+      startMatchdayLive();
+      return;
+    }
+    if (step.stop) {
+      setSkipPausedStop(step.stop);
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (skipIndex >= skipSteps.length - 1) {
+        setSkipSteps(null);
+        setSkipIndex(0);
+        startMatchdayLive();
+      } else {
+        setSkipIndex((idx) => idx + 1);
+      }
+    }, 135);
+    return () => clearTimeout(timer);
+  }, [skipSteps, skipIndex, skipPausedStop, startMatchdayLive]);
 
   if (!gameState || !gameState.manager.currentClubId) return null;
   const club = gameState.clubs[gameState.manager.currentClubId];
   const league = gameState.leagues[club.leagueId];
   const rankIdx = league.table.findIndex((r) => r.clubId === club.id);
   const standing = league.table[rankIdx];
+  const seasonComplete = isUserSeasonComplete(gameState);
+  const summerBreak = gameState.summerBreak?.active ? gameState.summerBreak : null;
+
+  const beginDaySkipToMatchday = () => {
+    if (seasonComplete) {
+      void completeSeasonAndStartNext();
+      return;
+    }
+    if (summerBreak) {
+      void skipSummerBreak();
+      return;
+    }
+    const timeline = buildMatchdaySkipTimeline(gameState);
+    if (timeline.length === 0) {
+      startMatchdayLive();
+      return;
+    }
+    setSkipPausedStop(null);
+    setSkipIndex(0);
+    setSkipSteps(timeline);
+  };
+
+  const resumeDaySkip = () => {
+    if (!skipSteps) return;
+    setSkipPausedStop(null);
+    if (skipIndex >= skipSteps.length - 1) {
+      setSkipSteps(null);
+      setSkipIndex(0);
+      startMatchdayLive();
+    } else {
+      setSkipIndex((idx) => idx + 1);
+    }
+  };
+
+  const skipActiveIso = skipSteps ? skipSteps[skipIndex]?.iso ?? null : null;
 
   const upcomingLeague = league.fixtures
     .filter((f) => !f.played && (f.homeClubId === club.id || f.awayClubId === club.id))
@@ -188,10 +259,15 @@ export const DashboardPage: React.FC = () => {
             };
   const WeatherIcon = weather.Icon;
 
-  const pk = gameState.activePressConference;
-  const mediaEvent = gameState.activeMediaEvent;
-  const discCase = gameState.activeDisciplineCase;
+  const openIncidents = (gameState.inbox ?? []).filter(
+    (m) => m.senderType === 'DISZIPLIN_SKANDAL' && !m.resolved
+  );
   const att = gameState.attendance;
+  const pauseMessage = skipPausedStop?.messageId
+    ? (gameState.inbox ?? []).find((m) => m.id === skipPausedStop.messageId)
+    : undefined;
+  const oppBriefing = oppClub ? buildOpponentPreMatchBriefing(gameState, oppClub.id) : null;
+  const latestColumn = gameState.mediaColumns?.[0];
 
   const openPreMatchPk = () => {
     updateState((prev) => ({
@@ -202,6 +278,79 @@ export const DashboardPage: React.FC = () => {
 
   return (
     <div className="space-y-4 max-w-6xl mx-auto">
+      {/* Kritischer Saisonende-Banner */}
+      {seasonComplete && (
+        <div className="bg-[#12151a] border border-amber-800 rounded p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <div className="text-sm font-semibold text-amber-200">
+              Saisonende erreicht — alle Ligaspiele absolviert
+            </div>
+            <p className="text-xs text-zinc-400">
+              Abschlussplatzierung: <strong className="text-zinc-200">{rankIdx >= 0 ? `${rankIdx + 1}.` : '-'}</strong> in der {league.name}. Archiviere die Saison, führe Auf-/Abstieg & Relegation durch und starte in die Sommerpause.
+            </p>
+          </div>
+          <button
+            onClick={() => void completeSeasonAndStartNext()}
+            className="px-4 py-2 rounded border border-amber-700 bg-amber-900 hover:bg-amber-800 text-amber-100 text-xs font-semibold shrink-0"
+          >
+            Saison abschließen & nächste Saison starten
+          </button>
+        </div>
+      )}
+
+      {/* Sommerpause-Panel (direkt überspringbar) */}
+      {summerBreak && (
+        <div className="bg-[#12151a] border border-zinc-600 rounded p-4 space-y-2.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="text-sm font-semibold text-zinc-100">
+                Sommerpause {summerBreak.newSeason}
+                {summerBreak.userPromoted && (
+                  <span className="ml-2 text-xs text-emerald-400 font-normal">Aufstieg!</span>
+                )}
+                {summerBreak.userRelegated && (
+                  <span className="ml-2 text-xs text-rose-400 font-normal">Abstieg</span>
+                )}
+              </div>
+              <p className="text-zinc-400 mt-0.5">
+                Neue Liga: <strong className="text-zinc-200">{summerBreak.userNewLeagueName}</strong> • Vorbereitung läuft • Spieltag 1 am {summerBreak.kickoffDate}
+              </p>
+            </div>
+            <button
+              onClick={() => void skipSummerBreak()}
+              className="px-4 py-2 rounded border border-zinc-500 bg-zinc-200 hover:bg-white text-zinc-950 font-semibold shrink-0"
+            >
+              Sommerpause überspringen
+            </button>
+          </div>
+          {summerBreak.summaryLines.length > 0 && (
+            <div className="bg-[#0b0d10] border border-zinc-800 rounded-sm p-2.5 space-y-0.5 text-[11px] text-zinc-400">
+              {summerBreak.summaryLines.slice(0, 6).map((line, i) => (
+                <div key={i}>• {line}</div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Kompakter Hinweis auf offene Disziplin-/Skandal-Nachrichten im Postfach */}
+      {openIncidents.length > 0 && (
+        <div className="bg-[#12151a] border border-rose-900 rounded px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="text-zinc-200">
+            <span className="font-semibold text-rose-300">
+              {openIncidents.length} offene Disziplin-/Skandal-Meldung{openIncidents.length > 1 ? 'en' : ''} im Postfach:
+            </span>{' '}
+            {openIncidents[0].subject}
+          </div>
+          <button
+            onClick={() => setActiveTab('postfach')}
+            className="px-3 py-1 rounded-sm border border-rose-800 bg-[#0b0d10] hover:bg-zinc-900 text-rose-200 font-medium shrink-0"
+          >
+            Im Postfach entscheiden
+          </button>
+        </div>
+      )}
+
       {/* KPI Row */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-3.5">
         <div className="bg-[#12151a] border border-zinc-800 rounded p-3.5">
@@ -213,6 +362,28 @@ export const DashboardPage: React.FC = () => {
             </span>
           </div>
           <div className="text-[11px] text-zinc-500 mt-0.5">Ziel: {gameState.board.seasonObjective}</div>
+          {gameState.board.tieredObjectives && (
+            <div className="flex flex-wrap gap-1 mt-1 text-[9px]">
+              {([
+                ['P', gameState.board.tieredObjectives.pflicht.status],
+                ['W', gameState.board.tieredObjectives.wunsch.status],
+                ['B', gameState.board.tieredObjectives.bonus.status],
+              ] as const).map(([short, st]) => (
+                <span
+                  key={short}
+                  className={`px-1 py-0.5 rounded-sm border ${
+                    st === 'AUF_KURS' || st === 'ERREICHT'
+                      ? 'border-emerald-900 text-emerald-400'
+                      : st === 'WACKELT'
+                        ? 'border-amber-900 text-amber-300'
+                        : 'border-rose-900 text-rose-400'
+                  }`}
+                >
+                  {short}: {st === 'AUF_KURS' ? 'OK' : st === 'ERREICHT' ? '✓' : st === 'WACKELT' ? '~' : '!'}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="bg-[#12151a] border border-zinc-800 rounded p-3.5">
@@ -260,6 +431,7 @@ export const DashboardPage: React.FC = () => {
                     Nächstes Spiel: <strong className="text-zinc-200">{isHome ? 'H' : 'A'} {oppClub.name}</strong> ({nextFixture.date})
                     {nextWeather && <> • {nextWeather.type}, {nextWeather.temperatureC}°C</>}
                     {nextRef && <> • SR {nextRef.name}</>}
+                    {oppBriefing && <> • Gegner: {oppBriefing.formation} ({oppBriefing.style})</>}
                   </p>
                 )}
               </div>
@@ -306,17 +478,20 @@ export const DashboardPage: React.FC = () => {
                           ? `${d.iso} • ${d.loanReturnsCount} Leih-Rückkehr`
                           : d.iso;
 
+                  const isSkipCurrent = skipActiveIso === d.iso;
                   return (
                     <div
                       key={d.iso}
-                      onClick={() => isNextMatch && startMatchdayLive()}
+                      onClick={() => isNextMatch && beginDaySkipToMatchday()}
                       title={cellTitle}
                       className={`p-1.5 min-h-[64px] flex flex-col justify-between text-[10px] ${
-                        isNextMatch
-                          ? 'bg-zinc-900 border border-emerald-600 cursor-pointer hover:bg-zinc-800'
-                          : d.isToday
-                            ? 'bg-zinc-900 border border-zinc-500'
-                            : 'bg-[#0b0d10]'
+                        isSkipCurrent
+                          ? 'bg-zinc-800 border border-zinc-200'
+                          : isNextMatch
+                            ? 'bg-zinc-900 border border-emerald-700 cursor-pointer hover:bg-zinc-800'
+                            : d.isToday
+                              ? 'bg-zinc-900 border border-zinc-500'
+                              : 'bg-[#0b0d10]'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-1">
@@ -371,14 +546,119 @@ export const DashboardPage: React.FC = () => {
               <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full" style={{ backgroundColor: '#f59e0b' }} /> Pokal</span>
             </div>
 
+            {/* Tages-Skip-Fortschritt & Postfach-Stopp */}
+            {skipSteps && (
+              <div className="border border-zinc-700 bg-[#0b0d10] rounded-sm p-3 space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-zinc-200">
+                    {skipSteps[skipIndex]?.dayLabel} — {skipSteps[skipIndex]?.note}
+                  </span>
+                  <span className="font-mono text-[10px] text-zinc-500">
+                    Tag {skipIndex + 1}/{skipSteps.length}
+                  </span>
+                </div>
+                <div className="w-full h-1 bg-zinc-800 overflow-hidden">
+                  <div
+                    className="h-full bg-emerald-600 transition-all duration-100"
+                    style={{ width: `${Math.round(((skipIndex + 1) / skipSteps.length) * 100)}%` }}
+                  />
+                </div>
+                {skipPausedStop && (
+                  <div className="border-t border-zinc-800 pt-2 space-y-2">
+                    <div className="text-[11px] font-semibold text-amber-300">
+                      Zwischenstopp: {skipPausedStop.title}
+                    </div>
+                    <p className="text-[11px] text-zinc-400">{skipPausedStop.detail}</p>
+                    {pauseMessage && !pauseMessage.resolved && pauseMessage.options && pauseMessage.options.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {pauseMessage.options.map((opt) => (
+                          <button
+                            key={opt.id}
+                            onClick={() => {
+                              updateState((prev) => replyToInboxMessage(prev, pauseMessage.id, opt.id), false);
+                              showToast(`Entscheidung umgesetzt: ${opt.label}`, 'info');
+                              resumeDaySkip();
+                            }}
+                            className="px-2.5 py-1 rounded-sm border border-zinc-700 bg-[#12151a] hover:bg-zinc-800 text-[11px] text-zinc-200"
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <div className="flex flex-wrap gap-2 pt-0.5">
+                      {skipPausedStop.kind === 'INBOX' && (
+                        <button
+                          onClick={() => {
+                            setSkipSteps(null);
+                            setSkipPausedStop(null);
+                            setActiveTab('postfach');
+                          }}
+                          className="px-2.5 py-1 rounded-sm border border-zinc-700 bg-[#12151a] hover:bg-zinc-800 text-[11px] text-zinc-200"
+                        >
+                          Zum Postfach
+                        </button>
+                      )}
+                      {skipPausedStop.kind === 'OFFER' && (
+                        <button
+                          onClick={() => {
+                            setSkipSteps(null);
+                            setSkipPausedStop(null);
+                            setActiveTab('transfers');
+                          }}
+                          className="px-2.5 py-1 rounded-sm border border-zinc-700 bg-[#12151a] hover:bg-zinc-800 text-[11px] text-zinc-200"
+                        >
+                          Zu Transfers
+                        </button>
+                      )}
+                      {skipPausedStop.kind === 'INJURY' && (
+                        <button
+                          onClick={() => {
+                            setSkipSteps(null);
+                            setSkipPausedStop(null);
+                            startMatchdayLive();
+                          }}
+                          className="px-2.5 py-1 rounded-sm border border-zinc-700 bg-[#12151a] hover:bg-zinc-800 text-[11px] text-zinc-200"
+                        >
+                          Aufstellung vor Anpfiff prüfen
+                        </button>
+                      )}
+                      <button
+                        onClick={resumeDaySkip}
+                        className="px-3 py-1 rounded-sm bg-emerald-800 hover:bg-emerald-700 text-white text-[11px] font-semibold"
+                      >
+                        Weiter zum Spieltag
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="flex flex-wrap gap-2 pt-1">
-              <button
-                onClick={startMatchdayLive}
-                disabled={!nextFixture}
-                className="flex-1 py-2 px-4 rounded bg-emerald-700 hover:bg-emerald-600 disabled:opacity-40 text-white font-semibold text-xs flex items-center justify-center gap-2"
-              >
-                <Play className="w-3.5 h-3.5 fill-current" /> Direkt zum nächsten Spieltag
-              </button>
+              {seasonComplete ? (
+                <button
+                  onClick={() => void completeSeasonAndStartNext()}
+                  className="flex-1 py-2 px-4 rounded border border-amber-700 bg-amber-900 hover:bg-amber-800 text-amber-100 font-semibold text-xs flex items-center justify-center gap-2"
+                >
+                  Saison abschließen & nächste Saison starten
+                </button>
+              ) : summerBreak ? (
+                <button
+                  onClick={() => void skipSummerBreak()}
+                  className="flex-1 py-2 px-4 rounded border border-zinc-500 bg-zinc-200 hover:bg-white text-zinc-950 font-semibold text-xs flex items-center justify-center gap-2"
+                >
+                  Sommerpause überspringen
+                </button>
+              ) : (
+                <button
+                  onClick={beginDaySkipToMatchday}
+                  disabled={!nextFixture || Boolean(skipSteps)}
+                  className="flex-1 py-2 px-4 rounded border border-emerald-700 bg-emerald-800 hover:bg-emerald-700 disabled:opacity-40 text-white font-semibold text-xs flex items-center justify-center gap-2"
+                >
+                  <Play className="w-3.5 h-3.5 fill-current" /> Direkt zum nächsten Spieltag
+                </button>
+              )}
               <button
                 onClick={openPreMatchPk}
                 disabled={!nextFixture}
@@ -464,6 +744,17 @@ export const DashboardPage: React.FC = () => {
 
           <CupBackgroundTicker />
 
+          {latestColumn && (
+            <div className="bg-[#12151a] border border-zinc-800 rounded p-3.5 text-xs space-y-1">
+              <div className="flex items-center justify-between text-[10px] text-zinc-500">
+                <span>{latestColumn.outletName} • ST {latestColumn.matchday}</span>
+                <span className="uppercase">{latestColumn.tone}</span>
+              </div>
+              <div className="font-semibold text-zinc-100">{latestColumn.headline}</div>
+              <p className="text-[11px] text-zinc-400 leading-snug">{latestColumn.body}</p>
+            </div>
+          )}
+
           <div className="bg-[#12151a] border border-zinc-800 rounded p-4">
             <div className="flex items-center justify-between mb-2">
               <div className="flex items-center gap-1.5 font-semibold text-xs text-zinc-200">
@@ -485,125 +776,8 @@ export const DashboardPage: React.FC = () => {
         </section>
       </div>
 
-      {/* Discipline / Scandal / Doping Case (keine Spoiler/Risikoprozente auf Buttons) */}
-      {discCase && !discCase.resolved && (
-        <section className="bg-[#12151a] border border-zinc-700 rounded p-4 space-y-3">
-          <div className="text-[11px] font-semibold text-rose-400">
-            Disziplin & Skandal • {discCase.severity}
-          </div>
-          <h3 className="text-sm font-semibold text-zinc-100">{discCase.headline}</h3>
-          <p className="text-xs text-zinc-400">{discCase.description}</p>
-          <div className="flex flex-wrap gap-2 text-xs">
-            <button
-              onClick={() => {
-                const res = resolveDisciplineCase(gameState, 'FINE');
-                updateState(() => res.state, false);
-                showToast('Entscheidung umgesetzt: Geldstrafe verhängt.', 'info');
-              }}
-              className="px-3 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 hover:bg-zinc-800 text-zinc-200"
-            >
-              Geldstrafe verhängen
-            </button>
-            <button
-              onClick={() => {
-                const res = resolveDisciplineCase(gameState, 'SUSPEND');
-                updateState(() => res.state, false);
-                showToast('Entscheidung umgesetzt: Spieler suspendiert.', 'info');
-              }}
-              className="px-3 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 hover:bg-zinc-800 text-zinc-200"
-            >
-              Intern suspendieren
-            </button>
-            {discCase.severity === 'DOPING_VERSTOSS' && (
-              <button
-                onClick={() => {
-                  const res = resolveDisciplineCase(gameState, 'REPORT_OFFICIAL');
-                  updateState(() => res.state, false);
-                  showToast('Vorfall offiziell an den Verband gemeldet.', 'info');
-                }}
-                className="px-3 py-1.5 rounded bg-[#0b0d10] border border-zinc-600 hover:bg-zinc-800 text-zinc-100"
-              >
-                Offiziell melden
-              </button>
-            )}
-            <button
-              onClick={() => {
-                const res = resolveDisciplineCase(gameState, 'COVER_UP');
-                updateState(() => res.state, false);
-                showToast(
-                  res.exposed ? 'Vertuschung ist aufgeflogen.' : 'Vorfall wurde intern gehalten.',
-                  res.exposed ? 'error' : 'info'
-                );
-              }}
-              className="px-3 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 hover:bg-zinc-800 text-zinc-300"
-            >
-              Intern vertuschen
-            </button>
-          </div>
-        </section>
-      )}
-
-      {/* Media Leak Event */}
-      {mediaEvent && !mediaEvent.resolved && mediaEvent.options.length > 0 && (
-        <section className="bg-[#12151a] border border-zinc-700 rounded p-4 space-y-3">
-          <div className="text-[11px] font-semibold text-amber-300">Medien & Umfeld • {mediaEvent.type}</div>
-          <h3 className="text-sm font-semibold text-zinc-100">{mediaEvent.headline}</h3>
-          <p className="text-xs text-zinc-400">{mediaEvent.description}</p>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-            {mediaEvent.options.map((opt) => (
-              <button
-                key={opt.id}
-                onClick={() => {
-                  updateState((prev) => answerMediaScandalEvent(prev, opt.id), false);
-                  showToast(`Statement abgegeben: „${opt.label}“.`, 'info');
-                }}
-                className="text-left p-3 rounded bg-[#0b0d10] hover:bg-zinc-900 border border-zinc-800 text-xs space-y-1"
-              >
-                <div className="font-semibold text-zinc-100">{opt.label}</div>
-                <p className="text-zinc-400 leading-snug">„{opt.quote}“</p>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Press Conference Opt-In Prompt (full-screen PK overlay opens in AppShell after clicking Ja) */}
-      {pk && !pk.answered && pk.optInPending && (
-        <section className="bg-[#12151a] border border-zinc-700 rounded p-5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-1.5 text-zinc-200 font-semibold">
-              <MessageSquare className="w-4 h-4 text-zinc-400" />
-              Pressekonferenz • {pk.occasion}
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3 bg-[#0b0d10] border border-zinc-800 rounded p-4">
-            <div className="text-xs text-zinc-200">
-              <strong>Der Pressesprecher möchte mit Ihnen sprechen.</strong> Möchten Sie an der Pressekonferenz teilnehmen?
-            </div>
-            <div className="flex gap-2">
-              <button
-                onClick={() => updateState((prev) => respondPressOptIn(prev, true), false)}
-                className="px-4 py-1.5 rounded bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold"
-              >
-                Ja, teilnehmen
-              </button>
-              <button
-                onClick={() => {
-                  updateState((prev) => respondPressOptIn(prev, false), false);
-                  showToast('Pressekonferenz abgesagt.', 'info');
-                }}
-                className="px-4 py-1.5 rounded border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 text-xs"
-              >
-                Nein, ablehnen
-              </button>
-            </div>
-          </div>
-        </section>
-      )}
-
       <div className="flex items-center justify-between text-[11px] text-zinc-500 pt-1">
-        <span>Fokus: Deutschland (1. BL bis 5 Regionalligen) • Version 0.4.1</span>
+        <span>Fokus: Deutschland (1. BL bis 5 Regionalligen) • Version 0.5.0</span>
         <button
           onClick={() => updateState((prev) => triggerManualDismissal(prev, 'Vorstands-Demo-Entlassung'), false)}
           className="text-zinc-500 hover:text-rose-400 flex items-center gap-1"

@@ -24,6 +24,9 @@ export const InboxPage: React.FC = () => {
 
   if (!gameState || !gameState.manager.currentClubId) return null;
   const userClub = gameState.clubs[gameState.manager.currentClubId];
+  const openIncidentsCount = (gameState.inbox ?? []).filter(
+    (m) => m.senderType === 'DISZIPLIN_SKANDAL' && !m.resolved
+  ).length;
   const messages = useMemo(
     () => (gameState.inbox ?? []).filter((m) => filter === 'ALL' || m.senderType === filter),
     [gameState.inbox, filter]
@@ -53,6 +56,7 @@ export const InboxPage: React.FC = () => {
         <div className="flex flex-wrap gap-1.5 text-xs">
           {([
             ['ALL', 'Alle'],
+            ['DISZIPLIN_SKANDAL', openIncidentsCount > 0 ? `Disziplin & Skandale (${openIncidentsCount})` : 'Disziplin & Skandale'],
             ['VORSTAND', 'Vorstand'],
             ['PRESSE', 'Presse'],
             ['KAPITAEN_SPIELER', 'Spieler'],
@@ -61,7 +65,13 @@ export const InboxPage: React.FC = () => {
             <button
               key={k}
               onClick={() => setFilter(k)}
-              className={`px-2.5 py-1 rounded-lg border font-medium ${filter === k ? 'bg-zinc-100 text-zinc-950 border-zinc-100' : 'bg-[#12151a] text-zinc-400 border-zinc-800'}`}
+              className={`px-2.5 py-1 rounded-sm border font-medium ${
+                filter === k
+                  ? 'bg-zinc-100 text-zinc-950 border-zinc-100'
+                  : k === 'DISZIPLIN_SKANDAL' && openIncidentsCount > 0
+                    ? 'bg-[#12151a] text-rose-300 border-rose-800'
+                    : 'bg-[#12151a] text-zinc-400 border-zinc-800'
+              }`}
             >
               {lbl}
             </button>
@@ -70,7 +80,7 @@ export const InboxPage: React.FC = () => {
       </div>
 
       {/* Wishlist Configurator for Agent Offers */}
-      <div className="bg-[#12151a] border border-zinc-800 rounded-xl p-3.5 text-xs flex flex-wrap items-center gap-3">
+      <div className="bg-[#12151a] border border-zinc-800 rounded p-3.5 text-xs flex flex-wrap items-center gap-3">
         <span className="font-semibold text-zinc-200">Berater-Wunschliste:</span>
         <div className="flex flex-wrap gap-1">
           {ALL_POSITIONS.map((pos) => (
@@ -111,7 +121,7 @@ export const InboxPage: React.FC = () => {
 
       {/* 2-Column Chat Inbox */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <section className="lg:col-span-5 bg-[#12151a] border border-zinc-800 rounded-xl p-2 space-y-1 max-h-[520px] overflow-y-auto">
+        <section className="lg:col-span-5 bg-[#12151a] border border-zinc-800 rounded p-2 space-y-1 max-h-[520px] overflow-y-auto">
           {messages.length === 0 ? (
             <div className="p-6 text-center text-xs text-zinc-500">Keine Nachrichten in dieser Kategorie.</div>
           ) : (
@@ -124,7 +134,7 @@ export const InboxPage: React.FC = () => {
                     setSelectedId(m.id);
                     if (!m.read) updateState((prev) => markInboxMessageRead(prev, m.id), false);
                   }}
-                  className={`w-full text-left p-3 rounded-lg border transition space-y-1 ${
+                  className={`w-full text-left p-3 rounded-sm border transition space-y-1 ${
                     active ? 'bg-zinc-800/80 border-zinc-600' : 'bg-transparent border-transparent hover:bg-zinc-900'
                   }`}
                 >
@@ -142,7 +152,7 @@ export const InboxPage: React.FC = () => {
           )}
         </section>
 
-        <section className="lg:col-span-7 bg-[#12151a] border border-zinc-800 rounded-xl p-5 space-y-4">
+        <section className="lg:col-span-7 bg-[#12151a] border border-zinc-800 rounded p-5 space-y-4">
           {activeMsg ? (
             <>
               <div className="border-b border-zinc-800 pb-3 space-y-1">
@@ -155,7 +165,7 @@ export const InboxPage: React.FC = () => {
                 <h3 className="text-sm font-semibold text-zinc-100">{activeMsg.subject}</h3>
               </div>
 
-              <div className="bg-[#0b0d10] border border-zinc-800 rounded-xl p-4 text-xs text-zinc-200 leading-relaxed">
+              <div className="bg-[#0b0d10] border border-zinc-800 rounded p-4 text-xs text-zinc-200 leading-relaxed">
                 {activeMsg.body}
               </div>
 
@@ -163,8 +173,15 @@ export const InboxPage: React.FC = () => {
                 <div className="space-y-2">
                   <div className="text-[11px] text-zinc-400 font-semibold">Antwort wählen:</div>
                   {activeMsg.resolved ? (
-                    <div className="text-xs text-emerald-400 inline-flex items-center gap-1.5">
-                      <CheckCircle2 className="w-4 h-4" /> Bereits beantwortet.
+                    <div className="space-y-1.5 text-xs">
+                      <div className="text-emerald-400 inline-flex items-center gap-1.5">
+                        <CheckCircle2 className="w-4 h-4" /> Bereits entschieden / beantwortet.
+                      </div>
+                      {activeMsg.outcomeSummary && (
+                        <div className="bg-[#0b0d10] border border-zinc-800 rounded-sm px-3 py-2 text-zinc-300">
+                          {activeMsg.outcomeSummary}
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -186,7 +203,7 @@ export const InboxPage: React.FC = () => {
               )}
 
               {activeMsg.senderType === 'BERATER' && relatedPlayer && (
-                <div className="bg-[#0b0d10] border border-zinc-800 rounded-xl p-4 space-y-3 text-xs">
+                <div className="bg-[#0b0d10] border border-zinc-800 rounded p-4 space-y-3 text-xs">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 flex-wrap">
                       <PositionPill position={relatedPlayer.primaryPosition} size="xs" />

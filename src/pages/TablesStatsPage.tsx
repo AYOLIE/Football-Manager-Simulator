@@ -5,6 +5,7 @@ import { useGame } from '../store/gameStore';
 import { getLeaguePlayerLeaderboards } from '../engine';
 import { ClubBadge, CountryFlag, PositionPill } from '../components/Shared';
 
+type TopCategory = 'liga' | 'pokale' | 'turniere' | 'ausland';
 type SubTab = 'tabelle' | 'torjaeger' | 'assists' | 'zunull' | 'karten' | 'uefa';
 
 interface TableZoneInfo {
@@ -124,14 +125,33 @@ function buildFormTooltip(form: ('W' | 'D' | 'L')[]): string {
 export const TablesStatsPage: React.FC = () => {
   const { gameState } = useGame();
   const userClub = gameState?.manager.currentClubId ? gameState.clubs[gameState.manager.currentClubId] : null;
+  const [category, setCategory] = useState<TopCategory>('liga');
   const [selectedCompId, setSelectedCompId] = useState<string>(userClub?.leagueId ?? 'de-bl1');
   const [subTab, setSubTab] = useState<SubTab>('tabelle');
+  const [selectedRoundId, setSelectedRoundId] = useState<string>('');
+  const [tournamentView, setTournamentView] = useState<'groups' | 'ko'>('groups');
 
   if (!gameState) return null;
 
-  const isLeague = Boolean(gameState.leagues[selectedCompId]);
-  const league = isLeague ? gameState.leagues[selectedCompId] : null;
-  const tournament = !isLeague ? gameState.tournaments[selectedCompId] : null;
+  const germanLeagues = Object.values(gameState.leagues).filter((l) => l.countryCode === 'DE');
+  const foreignLeagues = Object.values(gameState.leagues).filter((l) => l.countryCode !== 'DE');
+  const clubCups = Object.values(gameState.tournaments).filter((t) => !t.isNationalTeam);
+  const nationalTournaments = Object.values(gameState.tournaments).filter((t) => t.isNationalTeam);
+
+  const switchCategory = (next: TopCategory) => {
+    setCategory(next);
+    setSubTab('tabelle');
+    setSelectedRoundId('');
+    setTournamentView('groups');
+    if (next === 'liga') setSelectedCompId(userClub?.leagueId ?? germanLeagues[0]?.id ?? 'de-bl1');
+    else if (next === 'pokale') setSelectedCompId(clubCups[0]?.id ?? 'dfb-pokal');
+    else if (next === 'turniere') setSelectedCompId(nationalTournaments[0]?.id ?? 'wm');
+    else setSelectedCompId(foreignLeagues[0]?.id ?? 'en-pl');
+  };
+
+  const isLeague = category === 'liga' || category === 'ausland';
+  const league = isLeague ? gameState.leagues[selectedCompId] ?? null : null;
+  const tournament = !isLeague ? gameState.tournaments[selectedCompId] ?? null : null;
 
   const leaderboards = useMemo(
     () => (league ? getLeaguePlayerLeaderboards(league, gameState.clubs, gameState.players) : null),
@@ -162,54 +182,95 @@ export const TablesStatsPage: React.FC = () => {
     ? tournament.rounds.filter((r) => !r.id.includes('-grp-') && !r.id.includes('-lp-'))
     : [];
 
+  const activeOptions =
+    category === 'liga'
+      ? germanLeagues.map((l) => ({ id: l.id, label: l.name }))
+      : category === 'ausland'
+        ? foreignLeagues.map((l) => ({ id: l.id, label: `${l.countryCode} – ${l.name}` }))
+        : category === 'pokale'
+          ? clubCups.map((t) => ({ id: t.id, label: t.name }))
+          : nationalTournaments.map((t) => ({ id: t.id, label: t.name }));
+
+  const activeRound =
+    tournament && tournament.rounds.length > 0
+      ? tournament.rounds.find((r) => r.id === selectedRoundId) ??
+        [...tournament.rounds].reverse().find((r) => r.completed) ??
+        tournament.rounds[0]
+      : null;
+
   return (
-    <div className="max-w-6xl mx-auto space-y-4">
-      <div className="bg-[#12151a] border border-zinc-800 rounded p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <Trophy className="w-4 h-4 text-zinc-400" />
+    <div className="max-w-6xl mx-auto space-y-3.5">
+      {/* Kompakter 4-Wege-Umschalter: Liga / Pokale / Turniere / Ausland */}
+      <div className="bg-[#12151a] border border-zinc-800 rounded p-3 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-1 text-xs">
+          {([
+            ['liga', 'Liga'],
+            ['pokale', 'Pokale'],
+            ['turniere', 'Turniere'],
+            ['ausland', 'Ausland'],
+          ] as const).map(([key, label]) => (
+            <button
+              key={key}
+              onClick={() => switchCategory(key)}
+              className={`px-3 py-1.5 rounded-sm border font-medium ${
+                category === key
+                  ? 'bg-zinc-100 text-zinc-950 border-zinc-100'
+                  : 'bg-[#0b0d10] text-zinc-400 border-zinc-800 hover:text-zinc-100'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <Trophy className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
           <select
             value={selectedCompId}
             onChange={(e) => {
               setSelectedCompId(e.target.value);
               setSubTab('tabelle');
+              setSelectedRoundId('');
+              setTournamentView('groups');
             }}
-            className="px-3 py-1.5 rounded bg-[#0b0d10] border border-zinc-700 text-xs font-semibold text-zinc-100"
+            className="px-2.5 py-1.5 rounded-sm bg-[#0b0d10] border border-zinc-700 text-xs font-semibold text-zinc-100"
           >
-            <optgroup label="Deutschland">
-              {Object.values(gameState.leagues)
-                .filter((l) => l.countryCode === 'DE')
-                .map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-            </optgroup>
-            <optgroup label="Ausland (Hintergrund)">
-              {Object.values(gameState.leagues)
-                .filter((l) => l.countryCode !== 'DE')
-                .map((l) => <option key={l.id} value={l.id}>{l.countryCode} – {l.name}</option>)}
-            </optgroup>
-            <optgroup label="Pokale & Turniere (auto-simuliert)">
-              {Object.values(gameState.tournaments).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-            </optgroup>
+            {activeOptions.map((opt) => (
+              <option key={opt.id} value={opt.id}>{opt.label}</option>
+            ))}
           </select>
-        </div>
 
-        <div className="flex flex-wrap gap-1 text-xs">
           {isLeague && (
-            <>
+            <div className="flex flex-wrap gap-1">
               {([['tabelle', 'Tabelle'], ['torjaeger', 'Torjäger'], ['assists', 'Assists'], ['zunull', 'Zu-Null'], ['karten', 'Karten']] as const).map(([key, label]) => (
-                <button key={key} onClick={() => setSubTab(key)} className={`px-3 py-1.5 rounded border font-medium ${subTab === key ? 'bg-zinc-100 text-zinc-950 border-zinc-100' : 'bg-[#0b0d10] text-zinc-400 border-zinc-800'}`}>
+                <button
+                  key={key}
+                  onClick={() => setSubTab(key)}
+                  className={`px-2.5 py-1 rounded-sm border font-medium text-[11px] ${
+                    subTab === key ? 'bg-zinc-200 text-zinc-950 border-zinc-200' : 'bg-[#0b0d10] text-zinc-400 border-zinc-800'
+                  }`}
+                >
                   {label}
                 </button>
               ))}
-            </>
+              {category === 'ausland' && (
+                <button
+                  onClick={() => setSubTab('uefa')}
+                  className={`px-2.5 py-1 rounded-sm border font-medium text-[11px] ${
+                    subTab === 'uefa' ? 'bg-zinc-200 text-zinc-950 border-zinc-200' : 'bg-[#0b0d10] text-zinc-400 border-zinc-800'
+                  }`}
+                >
+                  5-Jahres-Wertung
+                </button>
+              )}
+            </div>
           )}
-          <button onClick={() => setSubTab('uefa')} className={`px-3 py-1.5 rounded border font-medium ${subTab === 'uefa' ? 'bg-zinc-100 text-zinc-950 border-zinc-100' : 'bg-[#0b0d10] text-zinc-400 border-zinc-800'}`}>
-            5-Jahres-Wertung
-          </button>
         </div>
       </div>
 
       {/* UEFA 5-Jahres-Wertung */}
       {subTab === 'uefa' && (
-        <div className="bg-[#12151a] border border-zinc-800 rounded-xl overflow-hidden">
+        <div className="bg-[#12151a] border border-zinc-800 rounded overflow-hidden">
           <div className="px-4 py-3 border-b border-zinc-800 text-xs font-semibold text-zinc-200">
             Europapokal-Setzliste & 5-Jahres-Wertung (Startplätze werden beim Saisonwechsel neu vergeben)
           </div>
@@ -243,65 +304,35 @@ export const TablesStatsPage: React.FC = () => {
         </div>
       )}
 
-      {/* Top-3 Stat Cards */}
-      {league && leaderboards && subTab !== 'uefa' && (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-          {[
-            { title: 'Top-3 Tore', list: leaderboards.scorers.slice(0, 3), val: (p: (typeof leaderboards.scorers)[number]) => p.seasonStats.goals },
-            { title: 'Top-3 Assists', list: leaderboards.assists.slice(0, 3), val: (p: (typeof leaderboards.assists)[number]) => p.seasonStats.assists },
-            { title: 'Top-3 Karten (G/GR/R)', list: leaderboards.cards.slice(0, 3), val: (p: (typeof leaderboards.cards)[number]) => `${p.seasonStats.yellowCards}/${p.seasonStats.yellowRedCards}/${p.seasonStats.redCards}` },
-          ].map((box) => (
-            <div key={box.title} className="bg-[#12151a] border border-zinc-800 rounded p-3.5 space-y-2">
-              <div className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wide">{box.title}</div>
-              <div className="space-y-1.5">
-                {box.list.map((p, idx) => (
-                  <div key={p.id} className="flex items-center justify-between gap-2 text-xs">
-                    <div className="min-w-0 truncate">
-                      <span className="text-zinc-500 mr-1.5">{idx + 1}.</span>
-                      <span className="text-zinc-100 font-medium">{p.firstName} {p.lastName}</span>
-                      <span className="text-[11px] text-zinc-500 ml-1">({p.clubId ? gameState.clubs[p.clubId]?.shortName : '-'})</span>
-                    </div>
-                    <span className="font-semibold text-zinc-100 shrink-0">{box.val(p)}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* League Table */}
+      {/* League Table (kompakt, ohne doppelte Legende oder Endlos-Scrollen) */}
       {league && subTab === 'tabelle' && (
         <div className="bg-[#12151a] border border-zinc-800 rounded overflow-hidden">
           {legendItems.length > 0 && (
-            <div className="px-4 py-2 bg-[#0b0d10] border-b border-zinc-800 flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-300">
-              <div className="flex flex-wrap items-center gap-3.5">
+            <div className="px-3 py-1.5 bg-[#0b0d10] border-b border-zinc-800 flex flex-wrap items-center justify-between gap-2 text-[10px] text-zinc-300">
+              <div className="flex flex-wrap items-center gap-3">
                 {legendItems.map((item) => (
                   <span key={item.key} className="inline-flex items-center gap-1.5">
-                    <span
-                      className="inline-block w-2 h-3 shrink-0"
-                      style={{ backgroundColor: item.hexColor }}
-                    />
+                    <span className="inline-block w-2 h-2.5 shrink-0" style={{ backgroundColor: item.hexColor }} />
                     {item.label}
                   </span>
                 ))}
               </div>
-              <span className="text-[10px] text-zinc-500 font-mono">Form/Serie per Hover</span>
+              <span className="text-zinc-500 font-mono">Hover = Form/Serie</span>
             </div>
           )}
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
               <thead className="bg-[#0b0d10] text-zinc-500 uppercase text-[10px] border-b border-zinc-800">
                 <tr>
-                  <th className="py-2.5 px-2 text-center w-20"># / Zone</th>
-                  <th className="py-2.5 px-3 text-left">Verein</th>
-                  <th className="py-2.5 px-2 text-center">Sp</th>
-                  <th className="py-2.5 px-2 text-center">S</th>
-                  <th className="py-2.5 px-2 text-center">U</th>
-                  <th className="py-2.5 px-2 text-center">N</th>
-                  <th className="py-2.5 px-2 text-center">Tore</th>
-                  <th className="py-2.5 px-2 text-center">TD</th>
-                  <th className="py-2.5 px-3 text-center">Pkt</th>
+                  <th className="py-1.5 px-2 text-center w-20"># / Zone</th>
+                  <th className="py-1.5 px-3 text-left">Verein</th>
+                  <th className="py-1.5 px-2 text-center">Sp</th>
+                  <th className="py-1.5 px-2 text-center">S</th>
+                  <th className="py-1.5 px-2 text-center">U</th>
+                  <th className="py-1.5 px-2 text-center">N</th>
+                  <th className="py-1.5 px-2 text-center">Tore</th>
+                  <th className="py-1.5 px-2 text-center">TD</th>
+                  <th className="py-1.5 px-3 text-center">Pkt</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-800/70">
@@ -318,15 +349,10 @@ export const TablesStatsPage: React.FC = () => {
                       className={`${isMine ? 'bg-zinc-800/80 font-semibold' : `${zone.rowTintCls} hover:bg-zinc-900/70`}`}
                     >
                       <td
-                        className="py-2 pl-2 pr-2 text-zinc-300"
+                        className="py-1.5 pl-2 pr-2 text-zinc-300"
                         style={{ borderLeft: `5px solid ${zone.hexColor}` }}
                       >
                         <div className="flex items-center gap-1.5">
-                          <span
-                            className="inline-block w-1.5 h-4 shrink-0"
-                            style={{ backgroundColor: zone.hexColor }}
-                            aria-hidden="true"
-                          />
                           <span className="font-mono text-zinc-300 w-5 text-right">{rank}</span>
                           {zone.code && (
                             <span
@@ -338,53 +364,62 @@ export const TablesStatsPage: React.FC = () => {
                           )}
                         </div>
                       </td>
-                      <td className="py-2 px-3">
+                      <td className="py-1.5 px-3">
                         <div className="flex items-center gap-2 text-zinc-100">
                           <ClubBadge shortName={c.shortName} primaryColor={c.primaryColor} secondaryColor={c.secondaryColor} badgeUrl={c.badgeUrl} size="sm" />
                           <span>{c.name}</span>
                           {(league.pointsDeductions?.[c.id] ?? 0) > 0 && (
-                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-rose-950 border border-rose-800 text-rose-300">
+                            <span className="text-[10px] px-1.5 py-0.5 rounded-sm bg-[#0b0d10] border border-rose-800 text-rose-300">
                               -{league.pointsDeductions![c.id]} Pkt
                             </span>
                           )}
                         </div>
                       </td>
-                      <td className="py-2 px-2 text-center text-zinc-400">{row.played}</td>
-                      <td className="py-2 px-2 text-center text-emerald-400">{row.won}</td>
-                      <td className="py-2 px-2 text-center text-zinc-400">{row.drawn}</td>
-                      <td className="py-2 px-2 text-center text-rose-400">{row.lost}</td>
-                      <td className="py-2 px-2 text-center text-zinc-400">{row.goalsFor}:{row.goalsAgainst}</td>
-                      <td className={`py-2 px-2 text-center ${row.goalDifference > 0 ? 'text-emerald-400' : row.goalDifference < 0 ? 'text-rose-400' : 'text-zinc-500'}`}>
+                      <td className="py-1.5 px-2 text-center text-zinc-400">{row.played}</td>
+                      <td className="py-1.5 px-2 text-center text-emerald-400">{row.won}</td>
+                      <td className="py-1.5 px-2 text-center text-zinc-400">{row.drawn}</td>
+                      <td className="py-1.5 px-2 text-center text-rose-400">{row.lost}</td>
+                      <td className="py-1.5 px-2 text-center text-zinc-400 font-mono">{row.goalsFor}:{row.goalsAgainst}</td>
+                      <td className={`py-1.5 px-2 text-center font-mono ${row.goalDifference > 0 ? 'text-emerald-400' : row.goalDifference < 0 ? 'text-rose-400' : 'text-zinc-500'}`}>
                         {row.goalDifference > 0 ? `+${row.goalDifference}` : row.goalDifference}
                       </td>
-                      <td className="py-2 px-3 text-center font-semibold text-zinc-100">{row.points}</td>
+                      <td className="py-1.5 px-3 text-center font-mono font-semibold text-zinc-100">{row.points}</td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
           </div>
-
-          <div className="px-4 py-2 bg-[#0b0d10] border-t border-zinc-800 flex flex-wrap items-center justify-between gap-3 text-[11px] text-zinc-400">
-            <div className="flex flex-wrap items-center gap-4">
-              {legendItems.map((item) => (
-                <span key={item.key} className="inline-flex items-center gap-1.5">
-                  <span
-                    className="inline-block w-2 h-3 shrink-0"
-                    style={{ backgroundColor: item.hexColor }}
-                  />
-                  {item.label}
-                </span>
-              ))}
-            </div>
-            <span className="text-zinc-500">Hover über eine Zeile zeigt Form & Serie</span>
-          </div>
         </div>
       )}
 
-      {/* Player Leaderboards */}
+      {/* Player Leaderboards (inkl. Top-3-Karten kompakt oben) */}
       {league && leaderboards && subTab !== 'tabelle' && subTab !== 'uefa' && (
-        <div className="bg-[#12151a] border border-zinc-800 rounded-xl overflow-hidden">
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {[
+              { title: 'Top-3 Tore', list: leaderboards.scorers.slice(0, 3), val: (p: (typeof leaderboards.scorers)[number]) => p.seasonStats.goals },
+              { title: 'Top-3 Assists', list: leaderboards.assists.slice(0, 3), val: (p: (typeof leaderboards.assists)[number]) => p.seasonStats.assists },
+              { title: 'Top-3 Karten (G/GR/R)', list: leaderboards.cards.slice(0, 3), val: (p: (typeof leaderboards.cards)[number]) => `${p.seasonStats.yellowCards}/${p.seasonStats.yellowRedCards}/${p.seasonStats.redCards}` },
+            ].map((box) => (
+              <div key={box.title} className="bg-[#12151a] border border-zinc-800 rounded p-3 space-y-1.5">
+                <div className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wide">{box.title}</div>
+                <div className="space-y-1">
+                  {box.list.map((p, idx) => (
+                    <div key={p.id} className="flex items-center justify-between gap-2 text-xs">
+                      <div className="min-w-0 truncate">
+                        <span className="text-zinc-500 mr-1.5">{idx + 1}.</span>
+                        <span className="text-zinc-100 font-medium">{p.firstName} {p.lastName}</span>
+                        <span className="text-[10px] text-zinc-500 ml-1">({p.clubId ? gameState.clubs[p.clubId]?.shortName : '-'})</span>
+                      </div>
+                      <span className="font-mono font-semibold text-zinc-100 shrink-0">{box.val(p)}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        <div className="bg-[#12151a] border border-zinc-800 rounded overflow-hidden">
           <table className="w-full text-xs">
             <thead className="bg-[#0b0d10] text-zinc-500 uppercase text-[10px] border-b border-zinc-800">
               <tr>
@@ -415,38 +450,57 @@ export const TablesStatsPage: React.FC = () => {
             </tbody>
           </table>
         </div>
+        </div>
       )}
 
-      {/* Automatic Cup / Tournament Results Overview (OHNE prominenten "Nächste Runde simulieren"-Button!) */}
+      {/* Automatic Cup / Tournament Results Overview (kompakt mit Runden- bzw. Gruppen/KO-Umschalter) */}
       {tournament && subTab !== 'uefa' && (
-        <div className="bg-[#12151a] border border-zinc-800 rounded p-5 space-y-5">
+        <div className="bg-[#12151a] border border-zinc-800 rounded p-4 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="text-base font-semibold text-zinc-100">{tournament.name}</h3>
-              <p className="text-xs text-zinc-500">
-                Wird automatisch im Kalender zwischen den Spieltagen simuliert
+              <h3 className="text-sm font-semibold text-zinc-100">{tournament.name}</h3>
+              <p className="text-[11px] text-zinc-500">
+                Automatisch im Kalender simuliert
                 {tournament.lowerTierHasHomeRight && ' • Unterklassiges Team hat Heimrecht'}
               </p>
             </div>
-            <span className="text-xs px-2.5 py-1 rounded bg-[#0b0d10] border border-zinc-800 text-zinc-400">
-              {tournament.participantIds.length} Teilnehmer
-            </span>
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              {tournament.groups && tournament.groups.length > 0 && (
+                <>
+                  <button
+                    onClick={() => setTournamentView('groups')}
+                    className={`px-2.5 py-1 rounded-sm border ${tournamentView === 'groups' ? 'bg-zinc-100 text-zinc-950 border-zinc-100' : 'bg-[#0b0d10] text-zinc-400 border-zinc-800'}`}
+                  >
+                    Gruppenphase
+                  </button>
+                  <button
+                    onClick={() => setTournamentView('ko')}
+                    className={`px-2.5 py-1 rounded-sm border ${tournamentView === 'ko' ? 'bg-zinc-100 text-zinc-950 border-zinc-100' : 'bg-[#0b0d10] text-zinc-400 border-zinc-800'}`}
+                  >
+                    K.O.-Runden ({knockoutRounds.length})
+                  </button>
+                </>
+              )}
+              <span className="text-[11px] px-2 py-1 rounded-sm bg-[#0b0d10] border border-zinc-800 text-zinc-400">
+                {tournament.participantIds.length} Teams
+              </span>
+            </div>
           </div>
 
           {tournament.winnerId && (
-            <div className="p-3.5 rounded-xl bg-amber-950/40 border border-amber-800 text-amber-200 text-sm font-semibold flex items-center gap-2">
-              <Trophy className="w-4 h-4 text-amber-400" />
+            <div className="p-2.5 rounded-sm bg-[#0b0d10] border border-amber-800 text-amber-200 text-xs font-semibold flex items-center gap-2">
+              <Trophy className="w-3.5 h-3.5 text-amber-400" />
               Sieger: {formatTeamName(tournament.winnerId, tournament.isNationalTeam)}
             </div>
           )}
 
           {tournament.groups && tournament.groups.length > 0 ? (
-            <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-              <div className="xl:col-span-7 grid grid-cols-1 md:grid-cols-2 gap-3">
+            tournamentView === 'groups' ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {tournament.groups.map((grp) => {
                   const grpFixtures = groupOrLpRounds.flatMap((r) => r.fixtures.filter((f) => f.groupId === grp.id));
                   return (
-                    <div key={grp.id} className="bg-[#0b0d10] border border-zinc-800 rounded-xl overflow-hidden">
+                    <div key={grp.id} className="bg-[#0b0d10] border border-zinc-800 rounded overflow-hidden">
                       <div className="px-3 py-1.5 bg-[#12151a] border-b border-zinc-800 flex justify-between text-xs">
                         <span className="font-semibold text-zinc-200">{grp.name}</span>
                         <span className="text-zinc-500 text-[10px]">Top 2 → K.O.</span>
@@ -456,15 +510,15 @@ export const TablesStatsPage: React.FC = () => {
                           {grp.table.map((r, i) => (
                             <tr key={r.clubId}>
                               <td
-                                className="py-1 px-2 text-zinc-200 flex items-center gap-1.5 truncate max-w-[140px]"
+                                className="py-1 px-2 text-zinc-200 flex items-center gap-1.5 truncate max-w-[160px]"
                                 style={{ borderLeft: `4px solid ${i < 2 ? '#10b981' : 'transparent'}` }}
                               >
                                 {tournament.isNationalTeam && <CountryFlag code={r.clubId} size="xs" />}
                                 <span className="truncate">{formatTeamName(r.clubId, tournament.isNationalTeam)}</span>
                               </td>
                               <td className="py-1 px-1.5 text-center text-zinc-500">{r.played}</td>
-                              <td className="py-1 px-1.5 text-center text-zinc-400">{r.goalDifference > 0 ? `+${r.goalDifference}` : r.goalDifference}</td>
-                              <td className="py-1 px-2 text-center font-semibold text-zinc-100">{r.points}</td>
+                              <td className="py-1 px-1.5 text-center text-zinc-400 font-mono">{r.goalDifference > 0 ? `+${r.goalDifference}` : r.goalDifference}</td>
+                              <td className="py-1 px-2 text-center font-mono font-semibold text-zinc-100">{r.points}</td>
                             </tr>
                           ))}
                         </tbody>
@@ -473,7 +527,7 @@ export const TablesStatsPage: React.FC = () => {
                         {grpFixtures.map((f) => (
                           <div key={f.id} className="flex justify-between gap-1">
                             <span className="truncate flex-1">{formatTeamName(f.homeClubId, tournament.isNationalTeam)}</span>
-                            <span className="font-semibold text-zinc-200">{f.played ? `${f.homeScore}:${f.awayScore}` : '–'}</span>
+                            <span className="font-mono font-semibold text-zinc-200">{f.played ? `${f.homeScore}:${f.awayScore}` : '–'}</span>
                             <span className="truncate flex-1 text-right">{formatTeamName(f.awayClubId, tournament.isNationalTeam)}</span>
                           </div>
                         ))}
@@ -482,15 +536,15 @@ export const TablesStatsPage: React.FC = () => {
                   );
                 })}
               </div>
-              <div className="xl:col-span-5 space-y-2.5">
-                <div className="text-xs font-semibold text-zinc-300">K.O.-Runden</div>
+            ) : (
+              <div className="space-y-2.5">
                 {knockoutRounds.length === 0 ? (
-                  <div className="rounded-xl bg-[#0b0d10] border border-dashed border-zinc-700 p-4 text-xs text-zinc-500">
+                  <div className="rounded bg-[#0b0d10] border border-zinc-800 p-4 text-xs text-zinc-500">
                     Der K.O.-Baum wird nach Abschluss der Gruppenphase automatisch befüllt.
                   </div>
                 ) : (
                   knockoutRounds.map((round) => (
-                    <div key={round.id} className="bg-[#0b0d10] border border-zinc-800 rounded-xl p-3 space-y-1.5 text-xs">
+                    <div key={round.id} className="bg-[#0b0d10] border border-zinc-800 rounded p-3 space-y-1.5 text-xs">
                       <div className="font-semibold text-zinc-200 flex justify-between">
                         <span>{round.name}</span>
                         <span className="text-zinc-500 font-normal">{round.date} {round.completed && '✓'}</span>
@@ -498,7 +552,7 @@ export const TablesStatsPage: React.FC = () => {
                       {round.fixtures.map((f) => (
                         <div key={f.id} className="flex justify-between gap-2 text-zinc-300">
                           <span className="truncate flex-1">{formatTeamName(f.homeClubId, tournament.isNationalTeam)}</span>
-                          <span className="font-semibold text-zinc-100">{f.played ? `${f.homeScore}:${f.awayScore}` : 'vs'}</span>
+                          <span className="font-mono font-semibold text-zinc-100">{f.played ? `${f.homeScore}:${f.awayScore}` : 'vs'}</span>
                           <span className="truncate flex-1 text-right">{formatTeamName(f.awayClubId, tournament.isNationalTeam)}</span>
                         </div>
                       ))}
@@ -506,12 +560,12 @@ export const TablesStatsPage: React.FC = () => {
                   ))
                 )}
               </div>
-            </div>
+            )
           ) : (
-            <div className="space-y-4">
+            <div className="space-y-3">
               {tournament.leaguePhaseTable && tournament.leaguePhaseTable.length > 0 && (
-                <div className="bg-[#0b0d10] border border-zinc-800 rounded-xl overflow-hidden">
-                  <div className="px-3 py-2 bg-[#12151a] border-b border-zinc-800 text-xs font-semibold text-zinc-200 flex justify-between">
+                <div className="bg-[#0b0d10] border border-zinc-800 rounded overflow-hidden">
+                  <div className="px-3 py-1.5 bg-[#12151a] border-b border-zinc-800 text-xs font-semibold text-zinc-200 flex justify-between">
                     <span>Ligaphase</span>
                     <span className="text-[10px] text-zinc-500">Top 8 → Viertelfinale</span>
                   </div>
@@ -520,15 +574,15 @@ export const TablesStatsPage: React.FC = () => {
                       {tournament.leaguePhaseTable.map((r, i) => (
                         <tr key={r.clubId}>
                           <td
-                            className="py-1.5 px-2 text-center text-zinc-500 font-mono"
+                            className="py-1 px-2 text-center text-zinc-500 font-mono"
                             style={{ borderLeft: `4px solid ${i < 8 ? '#10b981' : 'transparent'}` }}
                           >
                             {i + 1}
                           </td>
-                          <td className="py-1.5 px-2 text-zinc-100 font-medium">{formatTeamName(r.clubId, false)}</td>
-                          <td className="py-1.5 px-2 text-center text-zinc-400">{r.played} Sp</td>
-                          <td className="py-1.5 px-2 text-center text-zinc-400">{r.goalDifference > 0 ? `+${r.goalDifference}` : r.goalDifference}</td>
-                          <td className="py-1.5 px-2 text-center font-semibold text-zinc-100">{r.points} Pkt</td>
+                          <td className="py-1 px-2 text-zinc-100 font-medium">{formatTeamName(r.clubId, false)}</td>
+                          <td className="py-1 px-2 text-center text-zinc-400">{r.played} Sp</td>
+                          <td className="py-1 px-2 text-center text-zinc-400 font-mono">{r.goalDifference > 0 ? `+${r.goalDifference}` : r.goalDifference}</td>
+                          <td className="py-1 px-2 text-center font-mono font-semibold text-zinc-100">{r.points} Pkt</td>
                         </tr>
                       ))}
                     </tbody>
@@ -536,22 +590,39 @@ export const TablesStatsPage: React.FC = () => {
                 </div>
               )}
 
-              {tournament.rounds.map((round) => (
-                <div key={round.id} className="space-y-1.5">
-                  <div className="text-xs font-semibold text-zinc-300">{round.name} ({round.date}) {round.completed && '✓'}</div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5">
-                    {round.fixtures.slice(0, 32).map((f) => (
-                      <div key={f.id} className="bg-[#0b0d10] border border-zinc-800 rounded-lg px-3 py-1.5 text-xs flex justify-between gap-2">
-                        <span className="text-zinc-200 truncate flex-1">{formatTeamName(f.homeClubId, tournament.isNationalTeam)}</span>
-                        <span className="font-semibold text-zinc-100 whitespace-nowrap">
-                          {!f.played ? 'vs' : f.decidedBy === 'PENALTIES' ? `${f.homeScore}:${f.awayScore} (${f.penaltyHome}:${f.penaltyAway} i.E.)` : f.decidedBy === 'EXTRA_TIME' ? `${f.homeScore}:${f.awayScore} n.V.` : `${f.homeScore}:${f.awayScore}`}
-                        </span>
-                        <span className="text-zinc-200 truncate flex-1 text-right">{formatTeamName(f.awayClubId, tournament.isNationalTeam)}</span>
-                      </div>
+              {tournament.rounds.length > 0 && (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap gap-1 text-[11px]">
+                    {tournament.rounds.map((r) => (
+                      <button
+                        key={r.id}
+                        onClick={() => setSelectedRoundId(r.id)}
+                        className={`px-2.5 py-1 rounded-sm border ${
+                          activeRound?.id === r.id
+                            ? 'bg-zinc-200 text-zinc-950 border-zinc-200 font-medium'
+                            : 'bg-[#0b0d10] text-zinc-400 border-zinc-800 hover:text-zinc-200'
+                        }`}
+                      >
+                        {r.name} {r.completed ? '✓' : ''}
+                      </button>
                     ))}
                   </div>
+
+                  {activeRound && (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5">
+                      {activeRound.fixtures.slice(0, 32).map((f) => (
+                        <div key={f.id} className="bg-[#0b0d10] border border-zinc-800 rounded-sm px-3 py-1.5 text-xs flex justify-between gap-2">
+                          <span className="text-zinc-200 truncate flex-1">{formatTeamName(f.homeClubId, tournament.isNationalTeam)}</span>
+                          <span className="font-mono font-semibold text-zinc-100 whitespace-nowrap">
+                            {!f.played ? 'vs' : f.decidedBy === 'PENALTIES' ? `${f.homeScore}:${f.awayScore} (${f.penaltyHome}:${f.penaltyAway} i.E.)` : f.decidedBy === 'EXTRA_TIME' ? `${f.homeScore}:${f.awayScore} n.V.` : `${f.homeScore}:${f.awayScore}`}
+                          </span>
+                          <span className="text-zinc-200 truncate flex-1 text-right">{formatTeamName(f.awayClubId, tournament.isNationalTeam)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
-              ))}
+              )}
             </div>
           )}
         </div>

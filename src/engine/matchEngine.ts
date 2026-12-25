@@ -1,13 +1,14 @@
 import type {
   Fixture,
   GameState,
+  HalftimeTalkType,
   LiveInterventionType,
   LiveMatchSession,
   MatchEvent,
   Player,
   PlayerPosition,
 } from '../types';
-import { FORMATIONS, getTacticsImpactSummary } from './tactics';
+import { FORMATIONS, getFormationFamiliarity, getTacticsImpactSummary } from './tactics';
 import {
   generateWeatherForFixture,
   getRefereeModifiers,
@@ -131,9 +132,9 @@ export function calculateLineupMatchRatings(
     const rustPenalty = Math.min(0.07, ((p.matchRust ?? 0) / 100) * 0.07);
     const acclimPenalty = (p.acclimationWeeksRemaining ?? 0) > 0 ? Math.min(0.035, (p.acclimationWeeksRemaining ?? 0) * 0.005) : 0;
     const readiness =
-      (0.86 + (p.freshness - 60) / 360 + (p.morale - 65) / 500 + (p.form - 65) / 480) *
+      (0.91 + (p.freshness - 60) / 480 + (p.morale - 65) / 620 + (p.form - 65) / 600) *
       (1 - rustPenalty - acclimPenalty);
-    const eff = p.attributes.overall * fit * clamp(readiness, 0.7, 1.12);
+    const eff = p.attributes.overall * fit * clamp(readiness, 0.84, 1.06);
     allVals.push(eff);
     shotVals.push(p.attributes.shooting * fit);
 
@@ -157,6 +158,7 @@ export function calculateLineupMatchRatings(
   const coachBonus = trainer ? (trainerTaktik - 50) * 0.08 : -0.5;
 
   const impact = getTacticsImpactSummary(club.tactics, club.philosophy);
+  const familiarityMod = (getFormationFamiliarity(club) - 70) * 0.04;
   const cohesionMod =
     state.manager.currentClubId === teamId && state.dressingRoom
       ? (state.dressingRoom.cohesion - 65) * 0.035
@@ -167,8 +169,8 @@ export function calculateLineupMatchRatings(
   const redPenalty = missingPlayers * 5.5;
 
   const attack = Math.max(10, avg(atkVals, overallBase) + coachBonus + impact.attackMod + cohesionMod - redPenalty * 0.8);
-  const midfield = Math.max(10, avg(midVals, overallBase) + coachBonus + impact.midfieldMod + cohesionMod - redPenalty * 0.9);
-  const defense = Math.max(10, avg(defVals, overallBase) + coachBonus + impact.defenseMod + cohesionMod - redPenalty * 1.15);
+  const midfield = Math.max(10, avg(midVals, overallBase) + coachBonus + impact.midfieldMod + familiarityMod + cohesionMod - redPenalty * 0.9);
+  const defense = Math.max(10, avg(defVals, overallBase) + coachBonus + impact.defenseMod + familiarityMod + cohesionMod - redPenalty * 1.15);
   const goalkeeper = Math.max(10, (gkVal > 0 ? gkVal : overallBase * 0.85) + coachBonus * 0.4);
   const overall = Math.max(10, (attack * 0.3 + midfield * 0.3 + defense * 0.28 + goalkeeper * 0.12));
 
@@ -204,6 +206,73 @@ function getStartingLineupForTeam(state: GameState, teamId: string): string[] {
     .map((p) => p.id);
 }
 
+export function formatMatchMinuteLabel(minute: number, inExtraTime = false): string {
+  if (minute > 90 && !inExtraTime) {
+    return `90+${minute - 90}’`;
+  }
+  return `${minute}’`;
+}
+
+export function calculateTeamNerveRating(
+  state: GameState,
+  teamId: string,
+  activeLineupIds: string[],
+  sentOffIds: string[] = []
+): number {
+  const club = state.clubs[teamId];
+  if (!club) return 64;
+  const onPitch = activeLineupIds
+    .filter((id) => !sentOffIds.includes(id))
+    .map((id) => state.players[id])
+    .filter((p): p is Player => Boolean(p));
+  if (onPitch.length === 0) return 55;
+
+  const avgMorale = onPitch.reduce((s, p) => s + p.morale, 0) / onPitch.length;
+  const calmCount = onPitch.filter((p) => p.personality === 'Profi' || p.personality === 'Loyal').length;
+  const hotCount = onPitch.filter((p) => p.personality === 'Hitzkopf' || p.personality === 'Rampensau').length;
+  const cap = club.tactics.captainId ? state.players[club.tactics.captainId] : null;
+  const capScore = cap ? evaluateCaptainCompatibility(cap, club, state).totalScore : 60;
+  const redPenalty = Math.max(0, 11 - onPitch.length) * 6;
+
+  return Math.round(
+    clamp(62 + (capScore - 60) * 0.22 + (avgMorale - 65) * 0.2 + calmCount * 1.5 - hotCount * 1.5 - redPenalty, 25, 95)
+  );
+}
+
+export function applyHalftimeTalk(
+  state: GameState,
+  session: LiveMatchSession,
+  clubId: string,
+  talk: HalftimeTalkType | 'SKIP'
+): LiveMatchSession {
+  const isHome = clubId === session.homeClubId;
+  const modifiers = { ...session.modifiers };
+  const events = [...session.events];
+  if (talk !== 'SKIP') {
+    if (isHome) modifiers.homeHalftimeTalk = talk;
+    else modifiers.awayHalftimeTalk = talk;
+    const talkLabel =
+      talk === 'AUFBAUEN'
+        ? 'Kabinen-Ansprache in der Halbzeit: Mannschaft aufbauen.'
+        : talk === 'WACHRUETTELN'
+          ? 'Kabinen-Ansprache in der Halbzeit: Team wachrütteln.'
+          : 'Kabinen-Ansprache in der Halbzeit: Ruhe bewahren.';
+    events.push({
+      id: `${session.fixtureId}-ht-talk-${events.length}`,
+      minute: 45,
+      type: 'INTERVENTION',
+      clubId,
+      text: talkLabel,
+    });
+  }
+  return {
+    ...session,
+    halftimeTalkPending: false,
+    modifiers,
+    events,
+  };
+}
+
 export function createLiveMatchSession(
   state: GameState,
   fixture: Fixture,
@@ -213,6 +282,8 @@ export function createLiveMatchSession(
   const away = getTeamDisplay(state, fixture.awayClubId);
   const weather = generateWeatherForFixture(fixture.id, fixture.date);
   const referee = pickRefereeForFixture(fixture.id);
+  const activeHomeLineup = getStartingLineupForTeam(state, fixture.homeClubId);
+  const activeAwayLineup = getStartingLineupForTeam(state, fixture.awayClubId);
 
   return {
     fixtureId: fixture.id,
@@ -247,29 +318,35 @@ export function createLiveMatchSession(
       homeInjuryExceptionUsed: false,
       awayInjuryExceptionUsed: false,
     },
-    activeHomeLineup: getStartingLineupForTeam(state, fixture.homeClubId),
-    activeAwayLineup: getStartingLineupForTeam(state, fixture.awayClubId),
+    activeHomeLineup,
+    activeAwayLineup,
     sentOffPlayerIds: [],
     yellowCardedPlayerIds: [],
     injuredPlayerIds: [],
     weather,
     referee,
     introConfirmed: true,
+    inExtraTime: false,
+    halftimeTalkPending: false,
+    homeNerveRating: calculateTeamNerveRating(state, fixture.homeClubId, activeHomeLineup, []),
+    awayNerveRating: calculateTeamNerveRating(state, fixture.awayClubId, activeAwayLineup, []),
   };
 }
 
 /**
- * Simuliert exakt eine Spielminute im Live-Ticker (1..90 bzw. Verlängerung).
- * Die tatsächliche Kaderstärke (Overall + Positions-Passung + Form/Frische + Taktik/Trainer)
+ * Simuliert exakt eine Spielminute im Live-Ticker (1..90 + Nachspielzeit bzw. Verlängerung).
+ * Die tatsächliche Kaderstärke (Overall + Positions-Passung + Form/Frische + Taktik/Eingespieltheit/Trainer)
  * steuert sowohl die Chancenverteilung (Possession / xG-Anteil) als auch die Tor-Abschlussquote.
  */
 export function stepLiveMatchMinute(
   state: GameState,
   session: LiveMatchSession,
-  options?: { maxMinute?: number; isNeutralVenue?: boolean }
+  options?: { maxMinute?: number; isNeutralVenue?: boolean; autoSim?: boolean }
 ): LiveMatchSession {
-  const maxMinute = options?.maxMinute ?? 90;
-  if (session.isFinished && session.minute >= maxMinute) return session;
+  const effectivePlannedEnd =
+    options?.maxMinute ??
+    (session.inExtraTime ? 120 : 90 + (session.secondHalfStoppageMinutes ?? 0));
+  if (session.isFinished && session.minute >= effectivePlannedEnd) return session;
 
   const minute = session.minute + 1;
   const home = getTeamDisplay(state, session.homeClubId);
@@ -288,10 +365,10 @@ export function stepLiveMatchMinute(
     session.sentOffPlayerIds
   );
 
-  // Small deterministic per-match daily form variance (±1.8) for realism/cup upsets without distorting big gaps
+  // Per-match daily form variance (±2.4) for realistic upsets without breaking big class gaps
   const matchHash = hashSeed(session.fixtureId);
-  const homeDailyForm = (splitmix32(matchHash + 101) - 0.5) * 3.6;
-  const awayDailyForm = (splitmix32(matchHash + 202) - 0.5) * 3.6;
+  const homeDailyForm = (splitmix32(matchHash + 101) - 0.5) * 4.8;
+  const awayDailyForm = (splitmix32(matchHash + 202) - 0.5) * 4.8;
 
   const refMod = getRefereeModifiers(session.referee);
   const weatherMod = getWeatherModifiers(session.weather);
@@ -303,12 +380,15 @@ export function stepLiveMatchMinute(
           ? -0.6
           : 0
       : 0;
-  const hAdv = options?.isNeutralVenue ? 0 : 1.8 + refMod.homeAdvantageDelta * 0.5 + fanMoodBoost;
-  let homeAtk = homeRating.attack + homeDailyForm + hAdv;
-  let homeMid = homeRating.midfield + homeDailyForm + hAdv * 0.7 + weatherMod.shortPassMod * 0.4;
-  let homeDef = homeRating.defense + homeDailyForm + hAdv * 0.7;
+  // Capped single home advantage (no double/triple stacking)
+  const hAdv = options?.isNeutralVenue
+    ? 0
+    : clamp(1.0 + refMod.homeAdvantageDelta * 0.35 + fanMoodBoost * 0.5, -0.4, 1.45);
+  let homeAtk = homeRating.attack + homeDailyForm + hAdv * 0.8;
+  let homeMid = homeRating.midfield + homeDailyForm + hAdv * 0.65 + weatherMod.shortPassMod * 0.4;
+  let homeDef = homeRating.defense + homeDailyForm + hAdv * 0.55;
   let homeGk = homeRating.goalkeeper + homeDailyForm * 0.5;
-  let homeOvr = homeRating.overall + homeDailyForm + hAdv * 0.75;
+  let homeOvr = homeRating.overall + homeDailyForm + hAdv * 0.65;
 
   let awayAtk = awayRating.attack + awayDailyForm;
   let awayMid = awayRating.midfield + awayDailyForm + weatherMod.shortPassMod * 0.4;
@@ -343,6 +423,54 @@ export function stepLiveMatchMinute(
     awayDef += 1.5 * aScale;
   }
 
+  // Halbzeit-Kabinenansprache (2. Halbzeit)
+  let cardTalkMult = 1.0;
+  let homeNerveRating =
+    session.homeNerveRating ??
+    calculateTeamNerveRating(state, session.homeClubId, session.activeHomeLineup, session.sentOffPlayerIds);
+  let awayNerveRating =
+    session.awayNerveRating ??
+    calculateTeamNerveRating(state, session.awayClubId, session.activeAwayLineup, session.sentOffPlayerIds);
+
+  if (minute > 45) {
+    const htHome = session.modifiers.homeHalftimeTalk;
+    const htAway = session.modifiers.awayHalftimeTalk;
+    const hDiff = session.homeScore - session.awayScore;
+    const aDiff = -hDiff;
+    if (htHome === 'AUFBAUEN') {
+      if (hDiff < 0) { homeAtk += 1.6; homeMid += 1.2; }
+      else if (hDiff === 0) { homeMid += 0.5; }
+    } else if (htHome === 'WACHRUETTELN') {
+      if (hDiff <= 0) { homeAtk += 2.0; homeMid += 0.8; cardTalkMult += 0.1; }
+      else if (hDiff >= 2) { homeDef -= 0.7; }
+    } else if (htHome === 'RUHE_BEWAHREN') {
+      if (hDiff > 0) { homeDef += 1.8; homeNerveRating = Math.min(98, homeNerveRating + 10); }
+      else if (hDiff === 0) { homeDef += 0.9; homeMid += 0.9; }
+      else if (hDiff <= -2) { homeAtk -= 0.5; }
+    }
+    if (htAway === 'AUFBAUEN') {
+      if (aDiff < 0) { awayAtk += 1.6; awayMid += 1.2; }
+      else if (aDiff === 0) { awayMid += 0.5; }
+    } else if (htAway === 'WACHRUETTELN') {
+      if (aDiff <= 0) { awayAtk += 2.0; awayMid += 0.8; cardTalkMult += 0.1; }
+      else if (aDiff >= 2) { awayDef -= 0.7; }
+    } else if (htAway === 'RUHE_BEWAHREN') {
+      if (aDiff > 0) { awayDef += 1.8; awayNerveRating = Math.min(98, awayNerveRating + 10); }
+      else if (aDiff === 0) { awayDef += 0.9; awayMid += 0.9; }
+      else if (aDiff <= -2) { awayAtk -= 0.5; }
+    }
+  }
+
+  // Nerven-Faktor in der heißen Schlussphase (82'+ bei engem Spielstand)
+  if (minute >= 82 && !session.inExtraTime && Math.abs(session.homeScore - session.awayScore) <= 1) {
+    const hNerveDelta = clamp((homeNerveRating - 62) * 0.05, -1.5, 1.5);
+    const aNerveDelta = clamp((awayNerveRating - 62) * 0.05, -1.5, 1.5);
+    homeAtk += hNerveDelta * 0.7;
+    homeDef += hNerveDelta;
+    awayAtk += aNerveDelta * 0.7;
+    awayDef += aNerveDelta;
+  }
+
   const minSeed = matchHash ^ Math.imul(minute, 2654435761);
   const r1 = splitmix32(minSeed + 1);
   const r2 = splitmix32(minSeed + 2);
@@ -351,7 +479,7 @@ export function stepLiveMatchMinute(
   const r5 = splitmix32(minSeed + 5);
 
   const tempoFactor = hMode === 'TIME_WASTING' || aMode === 'TIME_WASTING' ? 0.76 : 1.0;
-  const extraTimeDamp = minute > 90 ? 0.72 : 1.0;
+  const extraTimeDamp = minute > 90 ? 0.6 : 1.0;
 
   let { homeScore, awayScore, homeShots, awayShots } = session;
   const events: MatchEvent[] = [...session.events];
@@ -360,29 +488,61 @@ export function stepLiveMatchMinute(
   const injuredPlayerIds = [...(session.injuredPlayerIds ?? [])];
   const activeHomeLineup = [...session.activeHomeLineup];
   const activeAwayLineup = [...session.activeAwayLineup];
+  let firstHalfStoppageMinutes = session.firstHalfStoppageMinutes;
+  let secondHalfStoppageMinutes = session.secondHalfStoppageMinutes;
+  let halftimeTalkPending = session.halftimeTalkPending ?? false;
 
   // Possession responds strongly to midfield & overall quality gap
   const possDiff = (homeMid - awayMid) * 0.65 + (homeOvr - awayOvr) * 0.35;
   const possTarget = clamp(50 + possDiff * 1.15, 18, 82);
   const homePossession = Math.round(session.homePossession * 0.86 + possTarget * 0.14);
 
-  if (minute === 45) {
+  if (minute === 45 && !session.inExtraTime) {
+    firstHalfStoppageMinutes = clamp(1 + Math.floor(events.length / 4), 1, 3);
     events.push({
       id: `${session.fixtureId}-ht`,
       minute: 45,
       type: 'HALFTIME',
-      text: `Halbzeit! ${home.shortName} ${homeScore}:${awayScore} ${away.shortName}.`,
+      text: `Halbzeit (+${firstHalfStoppageMinutes}’ Nachspielzeit)! ${home.shortName} ${homeScore}:${awayScore} ${away.shortName}.`,
+    });
+    const userInMatch =
+      state.manager.currentClubId === session.homeClubId ||
+      state.manager.currentClubId === session.awayClubId;
+    if (!options?.autoSim && userInMatch) {
+      halftimeTalkPending = true;
+    }
+  }
+
+  if (minute === 90 && !session.inExtraTime && !options?.maxMinute) {
+    const subs = session.modifiers.homeSubsUsed + session.modifiers.awaySubsUsed;
+    const stopBase = 2 + Math.floor(subs * 0.5 + sentOffPlayerIds.length + injuredPlayerIds.length);
+    const timeWasteExtra = hMode === 'TIME_WASTING' || aMode === 'TIME_WASTING' ? 1 : 0;
+    secondHalfStoppageMinutes = clamp(stopBase + timeWasteExtra, 2, 5);
+    events.push({
+      id: `${session.fixtureId}-stoppage-90`,
+      minute: 90,
+      type: 'INTERVENTION',
+      text: `Offizielle Nachspielzeit: +${secondHalfStoppageMinutes} Minuten.`,
     });
   }
 
-  // Event frequency rises with large quality gaps (more chances created by dominant teams)
-  const overallGap = Math.abs(homeOvr - awayOvr);
-  const eventProb = (0.21 + Math.min(0.16, overallGap * 0.0028)) * tempoFactor * extraTimeDamp;
+  // Compress normal intra-league rating differences while preserving large class gaps (cups / 90 vs 30)
+  const compressRatingDiff = (diff: number): number => {
+    const sign = diff < 0 ? -1 : 1;
+    const abs = Math.abs(diff);
+    return abs <= 14 ? sign * (abs * 0.56) : sign * (14 * 0.56 + (abs - 14) * 0.82);
+  };
+
+  // Event frequency rises gently with large quality gaps (no runaway shot floods in league play)
+  const rawGap = Math.abs(homeOvr - awayOvr);
+  const eventProb =
+    (0.18 + Math.min(0.115, Math.max(0, rawGap - 10) * 0.0024)) * tempoFactor * extraTimeDamp;
 
   if (r1 < eventProb) {
-    // Logistic dominance curve: equal -> ~0.50, +20 OVR -> ~0.85, +60 OVR -> ~0.96
-    const dominance = (homeMid - awayMid) * 0.55 + (homeOvr - awayOvr) * 0.65;
-    const homeChanceWeight = clamp(1 / (1 + Math.exp(-dominance * 0.088)), 0.04, 0.96);
+    // Balanced dominance curve (weights sum to 1.0)
+    const rawDom = (homeMid - awayMid) * 0.5 + (homeOvr - awayOvr) * 0.5;
+    const dominance = compressRatingDiff(rawDom);
+    const homeChanceWeight = clamp(1 / (1 + Math.exp(-dominance * 0.07)), 0.06, 0.94);
     const isHomeAction = r2 < homeChanceWeight;
     const attDisplay = isHomeAction ? home : away;
     const defDisplay = isHomeAction ? away : home;
@@ -397,14 +557,31 @@ export function stepLiveMatchMinute(
 
     const attRating = isHomeAction ? homeAtk : awayAtk;
     const defEff = isHomeAction ? awayDef * 0.65 + awayGk * 0.35 : homeDef * 0.65 + homeGk * 0.35;
-    const attVsDef = attRating - defEff;
+    const attVsDef = compressRatingDiff(attRating - defEff);
 
-    // Logistic goal conversion probability per attacking event:
-    // Equal (~0): ~12% | -25: ~2.5% | -60: ~0.6% | +20: ~26% | +50: ~35%
+    // Logistic goal conversion with soft lead/high-score damping (prevents 7:0/9:0 snowballs in leagues)
+    const baseGoalProb = 0.044 + 0.262 / (1 + Math.exp(-(attVsDef - 5.2) * 0.08));
+    const currentLead = isHomeAction ? homeScore - awayScore : awayScore - homeScore;
+    const totalGoalsSoFar = homeScore + awayScore;
+    const isExtremeMismatch = rawGap >= 30;
+    const leadDamp = isExtremeMismatch
+      ? currentLead >= 6
+        ? 0.55
+        : currentLead >= 4
+          ? 0.78
+          : 1.0
+      : currentLead >= 4
+        ? 0.28
+        : currentLead === 3
+          ? 0.5
+          : currentLead === 2
+            ? 0.78
+            : 1.0;
+    const highScoreDamp = !isExtremeMismatch && totalGoalsSoFar >= 5 ? 0.62 : 1.0;
     const goalProb = clamp(
-      (0.005 + 0.365 / (1 + Math.exp(-(attVsDef - 10.5) * 0.105))) * weatherMod.goalRateMult,
-      0.005,
-      0.38
+      baseGoalProb * clamp(weatherMod.goalRateMult, 0.86, 1.06) * leadDamp * highScoreDamp,
+      0.008,
+      0.32
     );
 
     if (r3 < goalProb) {
@@ -468,7 +645,7 @@ export function stepLiveMatchMinute(
         primaryPlayerId: attacker?.id,
         text: `Abseits! Der Assistent hebt die Fahne gegen ${attacker ? `${attacker.firstName} ${attacker.lastName}` : attDisplay.shortName}.`,
       });
-    } else if (r3 < goalProb + 0.24 + 0.16 * refMod.cardMultiplier) {
+    } else if (r3 < goalProb + 0.24 + 0.16 * refMod.cardMultiplier * cardTalkMult) {
       const fouler = pickPlayer(state.players, defLineup, ['IV', 'ZDM', 'LV', 'RV', 'ZM'], r4);
       if (fouler) {
         if (yellowCardedPlayerIds.includes(fouler.id)) {
@@ -493,7 +670,7 @@ export function stepLiveMatchMinute(
           });
         }
       }
-    } else if (r3 < goalProb + 0.24 + 0.16 * refMod.cardMultiplier + 0.015 * refMod.cardMultiplier) {
+    } else if (r3 < goalProb + 0.24 + 0.16 * refMod.cardMultiplier * cardTalkMult + 0.015 * refMod.cardMultiplier) {
       const fouler = pickPlayer(state.players, defLineup, ['IV', 'ZDM'], r4);
       if (fouler && !sentOffPlayerIds.includes(fouler.id)) {
         sentOffPlayerIds.push(fouler.id);
@@ -506,7 +683,7 @@ export function stepLiveMatchMinute(
           text: `ROTE KARTE! Notbremse von ${fouler.firstName} ${fouler.lastName} (${defDisplay.shortName}) – glatt Rot!`,
         });
       }
-    } else if (r3 < goalProb + 0.24 + 0.16 * refMod.cardMultiplier + 0.015 * refMod.cardMultiplier + 0.025 * weatherMod.injuryRiskMult) {
+    } else if (r3 < goalProb + 0.24 + 0.16 * refMod.cardMultiplier * cardTalkMult + 0.015 * refMod.cardMultiplier + 0.025 * weatherMod.injuryRiskMult) {
       const injured = pickPlayer(state.players, attLineup, ['ST', 'ZM', 'LV', 'RV', 'IV'], r4);
       if (injured) {
         if (!injuredPlayerIds.includes(injured.id)) {
@@ -535,14 +712,18 @@ export function stepLiveMatchMinute(
     }
   }
 
+  const targetEndMinute =
+    options?.maxMinute ??
+    (session.inExtraTime ? 120 : 90 + (secondHalfStoppageMinutes ?? 0));
+
   let isFinished = false;
-  if (minute >= maxMinute) {
+  if (minute >= targetEndMinute) {
     isFinished = true;
     events.push({
       id: `${session.fixtureId}-ft-${minute}`,
       minute,
       type: 'FULLTIME',
-      text: `${minute > 90 ? 'Abpfiff nach Verlängerung!' : 'Abpfiff!'} Endstand: ${home.name} ${homeScore}:${awayScore} ${away.name}.`,
+      text: `${session.inExtraTime ? 'Abpfiff nach Verlängerung!' : 'Abpfiff!'} Endstand: ${home.name} ${homeScore}:${awayScore} ${away.name}.`,
     });
   }
 
@@ -561,6 +742,11 @@ export function stepLiveMatchMinute(
     sentOffPlayerIds,
     yellowCardedPlayerIds,
     injuredPlayerIds,
+    firstHalfStoppageMinutes,
+    secondHalfStoppageMinutes,
+    halftimeTalkPending,
+    homeNerveRating,
+    awayNerveRating,
   };
 }
 
@@ -756,7 +942,7 @@ export function simulateFixtureInstant(
 ): LiveMatchSession {
   let session = createLiveMatchSession(state, fixture, competitionName);
   while (!session.isFinished) {
-    session = stepLiveMatchMinute(state, session, { isNeutralVenue: options?.isNeutralVenue });
+    session = stepLiveMatchMinute(state, session, { isNeutralVenue: options?.isNeutralVenue, autoSim: true });
   }
   return session;
 }
@@ -788,6 +974,8 @@ export function simulateKnockoutResolutionIfDraw(
   // Verlängerung 91'–120'
   let session: LiveMatchSession = {
     ...inputSession,
+    minute: 90,
+    inExtraTime: true,
     isFinished: false,
     events: [
       ...inputSession.events,
@@ -801,7 +989,7 @@ export function simulateKnockoutResolutionIfDraw(
   };
 
   while (session.minute < 120) {
-    session = stepLiveMatchMinute(state, session, { maxMinute: 120 });
+    session = stepLiveMatchMinute(state, session, { maxMinute: 120, autoSim: true });
   }
 
   if (session.homeScore !== session.awayScore) {
@@ -900,7 +1088,7 @@ export function applyMatchStatsToPlayers(
         seasonStats: {
           ...p.seasonStats,
           appearances: p.seasonStats.appearances + 1,
-          minutesPlayed: p.seasonStats.minutesPlayed + (session.minute > 90 ? 120 : 90),
+          minutesPlayed: p.seasonStats.minutesPlayed + (session.inExtraTime ? 120 : 90),
           cleanSheets: session.awayScore === 0 ? p.seasonStats.cleanSheets + 1 : p.seasonStats.cleanSheets,
         },
       };
@@ -922,7 +1110,7 @@ export function applyMatchStatsToPlayers(
         seasonStats: {
           ...p.seasonStats,
           appearances: p.seasonStats.appearances + 1,
-          minutesPlayed: p.seasonStats.minutesPlayed + (session.minute > 90 ? 120 : 90),
+          minutesPlayed: p.seasonStats.minutesPlayed + (session.inExtraTime ? 120 : 90),
           cleanSheets: session.homeScore === 0 ? p.seasonStats.cleanSheets + 1 : p.seasonStats.cleanSheets,
         },
       };

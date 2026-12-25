@@ -5,9 +5,11 @@ import {
   advanceMatchdayOrchestrator,
   buildSeasonArchiveSnapshot,
   createLiveMatchSession,
+  executeFullSeasonTransition,
   recalculateLeagueTable,
   recordEngineError,
   serializeSeasonArchiveJson,
+  skipSummerBreakToPreseason,
   validateAndRepairMatchdayState,
 } from '../engine';
 import {
@@ -48,6 +50,8 @@ interface GameContextValue {
   toggleAutosave: () => void;
   startMatchdayLive: () => void;
   finishMatchdayAndAdvance: (completedSession?: LiveMatchSession) => Promise<void>;
+  completeSeasonAndStartNext: () => Promise<void>;
+  skipSummerBreak: () => Promise<void>;
 }
 
 const GameContext = createContext<GameContextValue | null>(null);
@@ -272,28 +276,61 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [updateState]);
 
   const startMatchdayLive = useCallback(() => {
-    if (!gameState) return;
-    const clubId = gameState.manager.currentClubId;
+    const current = gameStateRef.current;
+    if (!current) return;
+    const baseState = current.summerBreak?.active ? skipSummerBreakToPreseason(current) : current;
+    const clubId = baseState.manager.currentClubId;
     if (!clubId) {
       showToast('Bitte zuerst einen Verein aus der deutschen Jobbörse wählen.', 'info');
       return;
     }
-    const club = gameState.clubs[clubId];
-    const league = gameState.leagues[club.leagueId];
+    const club = baseState.clubs[clubId];
+    const league = baseState.leagues[club.leagueId];
     const fixture = league?.fixtures.find(
-      (f) => f.matchday === gameState.currentMatchday && !f.played && (f.homeClubId === clubId || f.awayClubId === clubId)
+      (f) => f.matchday === baseState.currentMatchday && !f.played && (f.homeClubId === clubId || f.awayClubId === clubId)
     );
     if (!fixture) {
-      showToast('Kein offenes Ligaspiel für diesen Spieltag gefunden.', 'info');
+      showToast('Kein offenes Ligaspiel mehr offen — Saison kann abgeschlossen werden.', 'info');
       return;
     }
     const session: LiveMatchSession = {
-      ...createLiveMatchSession(gameState, fixture, league.name),
+      ...createLiveMatchSession(baseState, fixture, league.name),
       introConfirmed: false,
     };
-    setGameState((prev) => (prev ? { ...prev, activeLiveMatch: session } : prev));
+    const next = { ...baseState, activeLiveMatch: session };
+    gameStateRef.current = next;
+    setGameState(next);
     setActiveTab('liveticker');
-  }, [gameState, showToast]);
+  }, [showToast]);
+
+  const completeSeasonAndStartNext = useCallback(async () => {
+    const current = gameStateRef.current;
+    if (!current) return;
+    const res = executeFullSeasonTransition(current);
+    gameStateRef.current = res.nextState;
+    setGameState(res.nextState);
+    setUndoStack([]);
+    setActiveTab('dashboard');
+    if (res.nextState.settings.autosaveAfterMatchday) {
+      void persist(res.nextState, true);
+    }
+    showToast(
+      `Saison ${res.nextState.summerBreak?.previousSeason ?? ''} archiviert! Sommerpause gestartet.`,
+      'success'
+    );
+  }, [persist, showToast]);
+
+  const skipSummerBreak = useCallback(async () => {
+    const current = gameStateRef.current;
+    if (!current) return;
+    const next = skipSummerBreakToPreseason(current);
+    gameStateRef.current = next;
+    setGameState(next);
+    if (next.settings.autosaveAfterMatchday) {
+      void persist(next, true);
+    }
+    showToast(`Sommerpause übersprungen — Spieltag 1 (${next.currentDate}) steht bereit.`, 'success');
+  }, [persist, showToast]);
 
   const finishMatchdayAndAdvance = useCallback(
     async (completedSession?: LiveMatchSession) => {
@@ -413,6 +450,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         toggleAutosave,
         startMatchdayLive,
         finishMatchdayAndAdvance,
+        completeSeasonAndStartNext,
+        skipSummerBreak,
       }}
     >
       {children}

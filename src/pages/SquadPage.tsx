@@ -4,6 +4,7 @@ import type { Player, PlayingTimePromise, RelegationClauseType } from '../types'
 import { useGame } from '../store/gameStore';
 import {
   assignLanguageBuddy,
+  calculateDetailedPlayerSeverance,
   calculatePlayerSeverance,
   canConvertPlayerToStaff,
   convertRetiringPlayerToStaff,
@@ -25,6 +26,7 @@ import {
 } from '../engine';
 import { CountryFlag, PositionPill, formatEuro } from '../components/Shared';
 import { SubstitutionCompareModal } from '../components/SubstitutionCompareModal';
+import { SeveranceCalculatorModal } from '../components/SeveranceCalculatorModal';
 
 export const SquadPage: React.FC = () => {
   const { gameState, updateState, showToast } = useGame();
@@ -46,6 +48,7 @@ export const SquadPage: React.FC = () => {
   const [extStarter, setExtStarter] = useState(true);
   const [staffTrack, setStaffTrack] = useState<PlayerStaffTrack>('CO_TRAINER');
   const [buddyChoice, setBuddyChoice] = useState<Record<string, string>>({});
+  const [severanceTargetId, setSeveranceTargetId] = useState<string | null>(null);
   const [pendingSwap, setPendingSwap] = useState<{
     outPlayerId: string;
     inPlayerId: string;
@@ -660,7 +663,7 @@ export const SquadPage: React.FC = () => {
 
           {selected && card && (
             <aside className="xl:col-span-4 space-y-4">
-              <div className="bg-[#12151a] border border-zinc-800 rounded-xl p-5">
+              <div className="bg-[#12151a] border border-zinc-800 rounded p-5">
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <div className="text-4xl font-semibold text-zinc-100 leading-none">{card.overall.label}</div>
@@ -696,7 +699,7 @@ export const SquadPage: React.FC = () => {
 
                 <div className="grid grid-cols-3 gap-2 mt-4 text-center">
                   {([['PAC', card.pace.label], ['SHO', card.shooting.label], ['PAS', card.passing.label], ['DRI', card.dribbling.label], ['DEF', card.defending.label], ['PHY', card.physical.label]] as const).map(([lbl, val]) => (
-                    <div key={lbl} className="bg-[#0b0d10] rounded-lg py-2 border border-zinc-800">
+                    <div key={lbl} className="bg-[#0b0d10] rounded-sm py-2 border border-zinc-800">
                       <div className="text-base font-semibold text-zinc-100">{val}</div>
                       <div className="text-[10px] text-zinc-500">{lbl}</div>
                     </div>
@@ -704,7 +707,7 @@ export const SquadPage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="bg-[#12151a] border border-zinc-800 rounded-xl p-4 space-y-2 text-xs">
+              <div className="bg-[#12151a] border border-zinc-800 rounded p-4 space-y-2 text-xs">
                 <div className="flex justify-between"><span className="text-zinc-500">Marktwert</span><span className="font-semibold text-zinc-100">{formatEuro(selected.marketValue)}</span></div>
                 <div className="flex justify-between"><span className="text-zinc-500">Jahresgehalt</span><span className="font-semibold text-zinc-100">{formatEuro(selected.salary)}{selected.contractFrozen ? ' (40% aktiv)' : ''}</span></div>
                 <div className="flex justify-between"><span className="text-zinc-500">Form / Moral / Energie</span><span className="font-semibold text-zinc-100">{selected.form}% / {selected.morale}% / {selected.freshness}%</span></div>
@@ -787,7 +790,7 @@ export const SquadPage: React.FC = () => {
                   </div>
                 )}
                 <div className="grid grid-cols-2 gap-1.5 pt-2">
-                  <button onClick={() => openPoker(selected)} className="py-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-medium flex items-center justify-center gap-1">
+                  <button onClick={() => openPoker(selected)} className="py-2 rounded-sm bg-emerald-700 hover:bg-emerald-600 text-white font-medium flex items-center justify-center gap-1">
                     <Shield className="w-3.5 h-3.5" /> Gehalt & Vertrag
                   </button>
                   <button
@@ -797,23 +800,16 @@ export const SquadPage: React.FC = () => {
                       updateState(() => res.state, false);
                       showToast(`${selected.lastName} in die U23 verschoben.`, 'info');
                     }}
-                    className="py-2 rounded-lg border border-zinc-700 bg-[#0b0d10] hover:bg-zinc-800 text-zinc-200 font-medium"
+                    className="py-2 rounded-sm border border-zinc-700 bg-[#0b0d10] hover:bg-zinc-800 text-zinc-200 font-medium"
                   >
                     In U23 parken
                   </button>
                 </div>
                 <button
-                  onClick={() => {
-                    const sev = calculatePlayerSeverance(selected, gameState.seasonStartYear);
-                    const res = terminatePlayerWithSeverance(gameState, selected.id);
-                    if (res.error) return showToast(res.error, 'error');
-                    updateState(() => res.state, false);
-                    setSelectedId(null);
-                    showToast(`Vertrag aufgelöst (${formatEuro(res.severance ?? sev)} Abfindung).`, 'info');
-                  }}
-                  className="w-full py-1.5 rounded-lg border border-rose-900/70 bg-rose-950/25 hover:bg-rose-950 text-rose-300 text-[11px] flex items-center justify-center gap-1"
+                  onClick={() => setSeveranceTargetId(selected.id)}
+                  className="w-full py-1.5 rounded-sm border border-rose-900/70 bg-rose-950/25 hover:bg-rose-950 text-rose-300 text-[11px] flex items-center justify-center gap-1"
                 >
-                  <Trash2 className="w-3 h-3" /> Vertrag auflösen (Abfindung: {formatEuro(calculatePlayerSeverance(selected, gameState.seasonStartYear))})
+                  <Trash2 className="w-3 h-3" /> Vertrag auflösen (Abfindungs-Rechner)
                 </button>
               </div>
             </aside>
@@ -959,6 +955,25 @@ export const SquadPage: React.FC = () => {
             showToast('Aufstellung aktualisiert.', 'info');
           }
           setPendingSwap(null);
+        }}
+      />
+      <SeveranceCalculatorModal
+        breakdown={severanceTargetId ? calculateDetailedPlayerSeverance(gameState, severanceTargetId) : null}
+        onCancel={() => setSeveranceTargetId(null)}
+        onConfirm={() => {
+          if (!severanceTargetId) return;
+          const res = terminatePlayerWithSeverance(gameState, severanceTargetId);
+          if (res.error) {
+            showToast(res.error, 'error');
+            return;
+          }
+          updateState(() => res.state, false);
+          setSelectedId(null);
+          setSeveranceTargetId(null);
+          showToast(
+            `Vertrag aufgelöst (${formatEuro(res.severance ?? calculatePlayerSeverance(selected!, gameState.seasonStartYear))} Abfindung).`,
+            'info'
+          );
         }}
       />
     </div>

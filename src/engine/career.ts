@@ -15,9 +15,15 @@ import {
   completeAllOpenTournamentsForSeasonEnd,
 } from './tournaments';
 import { advanceAiTransferMarket, advanceContractUltimatums, generateIncomingAiOffers } from './transfers';
-import { autoPickLineup } from './tactics';
+import { advanceClubFormationFamiliarity, autoPickLineup } from './tactics';
 import { advanceWeeklyYouthAndReserve } from './youthAndReserve';
-import { evaluateWeeklyFinancesAndDebt } from './financeAndSponsors';
+import {
+  applyClubFanDelta,
+  evaluateHomeMatchAttendance,
+  evaluateTieredObjectivesProgress,
+  evaluateWeeklyFinancesAndDebt,
+  evaluateWeeklyGovernanceAndUltras,
+} from './financeAndSponsors';
 import {
   applySquadPlayingTimeMorale,
   computeDressingRoom,
@@ -29,9 +35,13 @@ import {
   recordMatchForRivalryAndRecords,
   updateAllTimeTableFromFixtures,
 } from './historyCoefficientsAwards';
-import { applyClubFanDelta, evaluateHomeMatchAttendance } from './financeAndSponsors';
 import { answerDynamicPressConference, createDynamicPressConference } from './pressEngine';
-import { generateWeeklyInboxMessages } from './inboxEngine';
+import { generateWeeklyInboxMessages, syncIncidentMessagesToInbox } from './inboxEngine';
+import {
+  maybeGenerateMediaColumn,
+  recordPostMatchMilestones,
+  updateDynamicMarketValues,
+} from './phase6DepthAndHistory';
 import type { MatchPkContext } from '../types';
 
 function formatSeasonLabel(year: number): string {
@@ -679,15 +689,27 @@ export function advanceMatchdayOrchestrator(
     state.players = nextPlayers;
   }
 
-  // Rivalry, attendance & Ewige Tabelle update
+  // Rivalry, attendance & Ewige Tabelle update (inkl. Heim/Auswärts- & Saison-Split)
+  const seasonLabelNow = formatSeasonLabel(state.seasonStartYear);
   if (state.allTimeTable) {
-    state.allTimeTable = updateAllTimeTableFromFixtures(state.allTimeTable, playedThisMdFixtures, state.clubs);
+    state.allTimeTable = updateAllTimeTableFromFixtures(
+      state.allTimeTable,
+      playedThisMdFixtures,
+      state.clubs,
+      seasonLabelNow
+    );
   }
   if (userClubId && userOpponentId) {
-    state = recordMatchForRivalryAndRecords(state, userOpponentId, userMyGoals, userOppGoals, false);
     if (userWasHome) {
       state = evaluateHomeMatchAttendance(state, userOpponentId);
     }
+    const userLeagueName = state.leagues[state.clubs[userClubId]?.leagueId ?? '']?.name ?? 'Liga';
+    state = recordMatchForRivalryAndRecords(state, userOpponentId, userMyGoals, userOppGoals, false, {
+      isHome: userWasHome,
+      competitionName: userLeagueName,
+      matchday,
+      attendance: userWasHome ? state.attendance?.lastHomeAttendance : undefined,
+    });
     if (userResult) {
       const fanSwing =
         userResult.points === 3
@@ -738,6 +760,29 @@ export function advanceMatchdayOrchestrator(
     runSafe('Training', (s) => applyWeeklyTraining(s, userClubId));
     runSafe('Nachwuchs', (s) => advanceWeeklyYouthAndReserve(s));
     runSafe('Finanzen', (s) => evaluateWeeklyFinancesAndDebt(s));
+    runSafe('Governance & Ultras', (s) => evaluateWeeklyGovernanceAndUltras(s));
+    runSafe('Saisonziele', (s) => ({
+      ...s,
+      board: {
+        ...s.board,
+        tieredObjectives: evaluateTieredObjectivesProgress(s, false),
+      },
+    }));
+    if (userSessionForPk) {
+      runSafe('Meilensteine', (s) => recordPostMatchMilestones(s, userSessionForPk, userClubId));
+    }
+    runSafe('Marktwert-Dynamik', (s) => updateDynamicMarketValues(s, 'WEEKLY_STREAK', [userClubId]));
+    runSafe('Medien-Kolumnen', (s) => maybeGenerateMediaColumn(s));
+    runSafe('Taktik-Eingespieltheit', (s) => ({
+      ...s,
+      clubs: {
+        ...s.clubs,
+        [userClubId]: {
+          ...s.clubs[userClubId],
+          tactics: advanceClubFormationFamiliarity(s.clubs[userClubId], 2, 0),
+        },
+      },
+    }));
     const userClub = state.clubs[userClubId];
     if (userClub) {
       if (userSessionForPk) {
@@ -766,6 +811,7 @@ export function advanceMatchdayOrchestrator(
       }));
     }
   }
+  runSafe('KI-Kaderpflege', (s) => advanceAiClubsWeeklyState(s));
   runSafe('Scouting', (s) => advanceScoutingProgress(s));
 
   // Advance scheduled cup / European / international tournaments automatically
@@ -801,14 +847,19 @@ export function advanceMatchdayOrchestrator(
     runSafe('Turnier-Saisonabschluss', (s) => completeAllOpenTournamentsForSeasonEnd(s));
   }
 
-  // Advance calendar (align with actual next matchday date to cross Winterpause naturally)
+  // Advance calendar: place date at start of next week so mini-calendar skip runs smoothly to next matchday
   const nextMatchday = matchday + 1;
   state.currentMatchday = nextMatchday;
-  const userLeagueDate =
-    userClubId && state.clubs[userClubId]
-      ? state.leagues[state.clubs[userClubId].leagueId]?.fixtures.find((f) => f.matchday === nextMatchday)?.date
-      : undefined;
-  state.currentDate = userLeagueDate ?? addDays(state.currentDate, 7);
+  const userLeague =
+    userClubId && state.clubs[userClubId] ? state.leagues[state.clubs[userClubId].leagueId] : null;
+  const playedMatchDate = userLeague?.fixtures.find((f) => f.matchday === matchday)?.date;
+  const nextUserLeagueDate = userLeague?.fixtures.find((f) => f.matchday === nextMatchday)?.date;
+  if (playedMatchDate && nextUserLeagueDate) {
+    const dayAfterPlayed = addDays(playedMatchDate, 1);
+    state.currentDate = dayAfterPlayed < nextUserLeagueDate ? dayAfterPlayed : nextUserLeagueDate;
+  } else {
+    state.currentDate = nextUserLeagueDate ?? addDays(state.currentDate, 7);
+  }
   state.activeLiveMatch = null;
   state.lastMatchContextForPk = pkContext ?? null;
   runSafe('Pressekonferenz', (s) => ({
@@ -818,6 +869,7 @@ export function advanceMatchdayOrchestrator(
   runSafe('Medien', (s) => ({ ...s, activeMediaEvent: maybeGenerateMediaEvent(s) }));
   runSafe('Disziplin', (s) => ({ ...s, activeDisciplineCase: maybeGenerateDisciplineCase(s) }));
   runSafe('Postfach', (s) => ({ ...s, inbox: generateWeeklyInboxMessages(s) }));
+  runSafe('Postfach-Vorfälle', (s) => syncIncidentMessagesToInbox(s));
   runSafe('Karriereangebote', (s) => ({ ...s, careerOffers: generateProactiveCareerOffers(s) }));
   state.updatedAt = new Date().toISOString();
 
@@ -828,17 +880,255 @@ export function advanceMatchdayOrchestrator(
 }
 
 /**
+ * Prüft, ob alle Ligaspiele des aktuellen Nutzer-Vereins in dieser Saison beendet sind.
+ */
+export function isUserSeasonComplete(state: GameState): boolean {
+  const clubId = state.manager.currentClubId;
+  if (!clubId) return false;
+  const club = state.clubs[clubId];
+  if (!club) return false;
+  const league = state.leagues[club.leagueId];
+  if (!league || league.fixtures.length === 0) return false;
+  if (state.activeLiveMatch && !state.activeLiveMatch.isFinished) return false;
+  return league.fixtures.every((f) => f.played);
+}
+
+/**
+ * Wöchentliche Regeneration & Kader-Rotation für alle KI-Vereine
+ * (verhindert, dass KI-Teams ab Spieltag 7 dauerhaft auf Frische 25 festhängen).
+ */
+export function advanceAiClubsWeeklyState(state: GameState): GameState {
+  const userClubId = state.manager.currentClubId;
+  const players = { ...state.players };
+  for (const pid of Object.keys(players)) {
+    const p = players[pid];
+    if (!p || !p.clubId) continue;
+    if (p.clubId === userClubId) {
+      // Sanfte Form-Regression auch beim eigenen Kader
+      const nextForm = Math.max(45, Math.min(92, Math.round(p.form + (68 - p.form) * 0.14)));
+      if (nextForm !== p.form) {
+        players[pid] = { ...p, form: nextForm };
+      }
+      continue;
+    }
+    const nextInj = Math.max(0, p.injuryDaysRemaining - 7);
+    const nextRust = nextInj === 0 ? Math.max(0, (p.matchRust ?? 0) - 8) : (p.matchRust ?? 0);
+    const nextFresh = Math.max(62, Math.min(94, p.freshness + 12));
+    const nextForm = Math.max(45, Math.min(92, Math.round(p.form + (68 - p.form) * 0.2)));
+    players[pid] = {
+      ...p,
+      freshness: nextFresh,
+      injuryDaysRemaining: nextInj,
+      matchRust: nextRust,
+      form: nextForm,
+    };
+  }
+
+  const clubs = { ...state.clubs };
+  for (const cid of Object.keys(clubs)) {
+    if (cid === userClubId) continue;
+    const c = clubs[cid];
+    const lineupValues = Object.values(c.tactics.lineup);
+    const needsRotation =
+      lineupValues.length !== 11 ||
+      lineupValues.some((pid) => {
+        if (!pid) return true;
+        const p = players[pid];
+        return !p || p.injuryDaysRemaining > 0 || p.suspensionMatches > 0 || p.freshness < 60;
+      });
+    if (needsRotation) {
+      clubs[cid] = {
+        ...c,
+        tactics: autoPickLineup(c, players, c.tactics.formation),
+      };
+    }
+  }
+
+  return { ...state, players, clubs };
+}
+
+export interface SkipDayStopInfo {
+  kind: 'INBOX' | 'OFFER' | 'INJURY';
+  title: string;
+  detail: string;
+  messageId?: string;
+}
+
+export interface SkipDayTimelineStep {
+  iso: string;
+  dayLabel: string;
+  note: string;
+  stop?: SkipDayStopInfo;
+}
+
+const SHORT_WD = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'] as const;
+
+function formatShortDay(iso: string): string {
+  const d = new Date(`${iso}T12:00:00Z`);
+  if (Number.isNaN(d.getTime())) return iso;
+  return `${SHORT_WD[d.getUTCDay()]} ${String(d.getUTCDate()).padStart(2, '0')}.${String(d.getUTCMonth() + 1).padStart(2, '0')}.`;
+}
+
+/**
+ * Erstellt die kurze Tages-Skip-Zeitleiste bis zum nächsten Spieltag inkl. wichtiger Zwischenstopps
+ * (Disziplin/Skandal, offene Vorstands-Nachricht, Transferangebot oder verletzter/gesperrter Stammspieler).
+ */
+export function buildMatchdaySkipTimeline(state: GameState): SkipDayTimelineStep[] {
+  const clubId = state.manager.currentClubId;
+  if (!clubId) return [];
+  const club = state.clubs[clubId];
+  const league = club ? state.leagues[club.leagueId] : null;
+  if (!club || !league) return [];
+
+  const nextFx = league.fixtures
+    .filter((f) => !f.played && (f.homeClubId === clubId || f.awayClubId === clubId))
+    .sort((a, b) => a.matchday - b.matchday)[0];
+  if (!nextFx) return [];
+
+  const startMs = Date.parse(`${state.currentDate}T12:00:00Z`);
+  const endMs = Date.parse(`${nextFx.date}T12:00:00Z`);
+  const dayDiff = Math.round((endMs - startMs) / 86400000);
+
+  let dayIsos: string[] = [];
+  if (dayDiff > 0 && dayDiff <= 7) {
+    for (let i = 0; i <= dayDiff; i++) {
+      dayIsos.push(addDays(state.currentDate, i));
+    }
+  } else if (dayDiff > 7) {
+    const count = 6;
+    for (let i = 0; i < count; i++) {
+      const offset = Math.round((i / (count - 1)) * dayDiff);
+      dayIsos.push(addDays(state.currentDate, offset));
+    }
+  } else {
+    // Same day (e.g. kickoff on MD 1): show concise 4-step matchday prep week ending on nextFx.date
+    dayIsos = [
+      addDays(nextFx.date, -3),
+      addDays(nextFx.date, -2),
+      addDays(nextFx.date, -1),
+      nextFx.date,
+    ];
+  }
+
+  // Deduplicate keeping order
+  dayIsos = Array.from(new Set(dayIsos));
+
+  // Collect important stops before kickoff
+  const stops: SkipDayStopInfo[] = [];
+  const openIncidentMsg = (state.inbox ?? []).find(
+    (m) =>
+      !m.resolved &&
+      (m.senderType === 'DISZIPLIN_SKANDAL' ||
+        (m.isImportantStop && !m.read) ||
+        (m.senderType === 'VORSTAND' && !m.read && Boolean(m.options && m.options.length > 0)))
+  );
+  if (openIncidentMsg) {
+    stops.push({
+      kind: 'INBOX',
+      title: openIncidentMsg.subject,
+      detail: `${openIncidentMsg.senderName} erwartet Ihre Rückmeldung im Postfach.`,
+      messageId: openIncidentMsg.id,
+    });
+  }
+
+  const openOffer = (state.incomingTransferOffers ?? []).find((o) => o.status === 'PENDING');
+  if (openOffer) {
+    const p = state.players[openOffer.playerId];
+    const buyer = state.clubs[openOffer.offeringClubId];
+    stops.push({
+      kind: 'OFFER',
+      title: `Transferangebot für ${p ? `${p.firstName} ${p.lastName}` : 'eigenen Spieler'}`,
+      detail: `${buyer?.name ?? 'Ein Verein'} hat ein offenes Angebot eingereicht.`,
+    });
+  }
+
+  const blockedStarters = Object.values(club.tactics.lineup)
+    .filter((id): id is string => Boolean(id))
+    .map((id) => state.players[id])
+    .filter((p) => p && (p.injuryDaysRemaining > 0 || p.suspensionMatches > 0));
+  if (blockedStarters.length > 0) {
+    stops.push({
+      kind: 'INJURY',
+      title: 'Ausfall in der Startelf',
+      detail: `${blockedStarters.map((p) => p.lastName).join(', ')} nicht einsatzbereit — bitte vor Anpfiff prüfen.`,
+    });
+  }
+
+  const oppId = nextFx.homeClubId === clubId ? nextFx.awayClubId : nextFx.homeClubId;
+  const oppName = state.clubs[oppId]?.shortName ?? 'Gegner';
+
+  return dayIsos.map((iso, idx) => {
+    const isLast = idx === dayIsos.length - 1;
+    let note = 'Training & Spielvorbereitung';
+    if (isLast) note = `Spieltag ${nextFx.matchday} (${nextFx.homeClubId === clubId ? 'H' : 'A'} ${oppName})`;
+    else if (idx === 0) note = 'Regeneration & Analyse';
+    else if (idx === dayIsos.length - 2) note = 'Abschlusstraining & Kaderplanung';
+
+    const stopIdx = idx - 1;
+    const stop = !isLast && stopIdx >= 0 && stopIdx < stops.length ? stops[stopIdx] : undefined;
+    // If timeline is very short and stops exist, attach remaining stops safely on penultimate step
+    const fallbackStop =
+      !stop && idx === 0 && dayIsos.length <= 2 && stops.length > 0 ? stops[0] : undefined;
+
+    return {
+      iso,
+      dayLabel: formatShortDay(iso),
+      note,
+      stop: stop ?? fallbackStop,
+    };
+  });
+}
+
+/**
  * Vollständiger Saisonwechsel:
- * 1) Schließt noch offene Pokal-/Turnierrunden sauber ab
- * 2) Erzeugt Saison-Archiv-Snapshot & führt Auf-/Abstieg durch
- * 3) Baut frische Turniere für die neue Saison auf & leert den Pokal-Ticker
+ * 1) Simuliert ggf. noch offene Rest-Ligaspiele & schließt offene Pokal-/Turnierrunden sauber ab
+ * 2) Erzeugt Saison-Archiv-Snapshot & führt garantierten Auf-/Abstieg (Platz 1 steigt immer auf!) + echte Relegation durch
+ * 3) Baut frische Turniere aus den echten Abschlusstabellen & Pokalsiegern auf und startet die überspringbare Sommerpause
  */
 export function executeFullSeasonTransition(state: GameState): {
   nextState: GameState;
   summaryLines: string[];
 } {
-  const withFinishedCups = completeAllOpenTournamentsForSeasonEnd(state);
-  const { nextState: promotedState, summaryLines } = resolveSeasonPromotionAndRelegation(withFinishedCups);
+  // 1) Sicherstellen, dass alle Ligaspiele der auslaufenden Saison ausgespielt sind
+  let prepState: GameState = {
+    ...state,
+    leagues: { ...state.leagues },
+  };
+  for (const lid of Object.keys(prepState.leagues)) {
+    const lg = prepState.leagues[lid];
+    if (!lg.fixtures.some((f) => !f.played)) continue;
+    const updFixtures = [...lg.fixtures];
+    for (let i = 0; i < updFixtures.length; i++) {
+      const f = updFixtures[i];
+      if (f.played) continue;
+      const sim = simulateFixtureInstant(prepState, f, lg.name);
+      updFixtures[i] = { ...f, played: true, homeScore: sim.homeScore, awayScore: sim.awayScore };
+      prepState = applyMatchStatsToPlayers(prepState, sim);
+    }
+    prepState.leagues[lid] = {
+      ...lg,
+      fixtures: updFixtures,
+      table: recalculateLeagueTable(lg.clubIds, updFixtures, lg.pointsDeductions),
+    };
+  }
+
+  // 2) Alle offenen Pokale & Turniere sauber beenden
+  const withFinishedCups = completeAllOpenTournamentsForSeasonEnd(prepState);
+  const dfbPokalWinnerId = withFinishedCups.tournaments['dfb-pokal']?.winnerId ?? null;
+  const uclWinnerId = withFinishedCups.tournaments['ucl']?.winnerId ?? null;
+  const uelWinnerId = withFinishedCups.tournaments['uel']?.winnerId ?? null;
+  const prevSeasonLabel = formatSeasonLabel(withFinishedCups.seasonStartYear);
+
+  // 3) Auf-/Abstieg, Relegation, Saison-Archiv, Verträge, Alter, Entwicklung & Budgets
+  const {
+    nextState: promotedState,
+    summaryLines,
+    previousStandingsByLeague,
+    userPreviousLeagueId,
+    userFinalRank,
+    userPromoted,
+    userRelegated,
+  } = resolveSeasonPromotionAndRelegation(withFinishedCups);
 
   let seed = (promotedState.seasonStartYear * 2654435761) >>> 0;
   const rng = () => {
@@ -871,15 +1161,95 @@ export function executeFullSeasonTransition(state: GameState): {
     promotedState.seasonStartYear,
     rng,
     promotedState.manager.currentClubId ?? undefined,
-    { uefa, conmebol, caf, afc }
+    { uefa, conmebol, caf, afc },
+    {
+      leagueRankings: previousStandingsByLeague,
+      dfbPokalWinnerId,
+      uclWinnerId,
+      uelWinnerId,
+    }
   );
+
+  const userClubNow = promotedState.manager.currentClubId
+    ? promotedState.clubs[promotedState.manager.currentClubId]
+    : null;
+  const userNewLeagueId = userClubNow?.leagueId;
+  const userNewLeagueName = userNewLeagueId ? promotedState.leagues[userNewLeagueId]?.name : undefined;
+  const newSeasonLabel = formatSeasonLabel(promotedState.seasonStartYear);
+  const kickoffDate = promotedState.currentDate;
+  const summerDate = `${promotedState.seasonStartYear}-07-05`;
 
   return {
     nextState: {
       ...promotedState,
+      currentDate: summerDate,
       tournaments: nextTournaments,
       recentCupResults: [],
+      summerBreak: {
+        active: true,
+        previousSeason: prevSeasonLabel,
+        newSeason: newSeasonLabel,
+        summaryLines,
+        userPreviousLeagueId,
+        userNewLeagueId,
+        userNewLeagueName,
+        userFinalRank,
+        userPromoted,
+        userRelegated,
+        kickoffDate,
+      },
     },
     summaryLines,
+  };
+}
+
+/**
+ * Überspringt die Sommerpause direkt in die Vorbereitung / Spieltag 1 der neuen Saison.
+ */
+export function skipSummerBreakToPreseason(state: GameState): GameState {
+  const sb = state.summerBreak;
+  const clubId = state.manager.currentClubId;
+  const club = clubId ? state.clubs[clubId] : null;
+  const md1Date =
+    sb?.kickoffDate ??
+    (club ? state.leagues[club.leagueId]?.fixtures.find((f) => f.matchday === 1)?.date : undefined) ??
+    `${state.seasonStartYear}-08-22`;
+
+  const players = { ...state.players };
+  if (club) {
+    for (const pid of club.rosterIds) {
+      const p = players[pid];
+      if (!p) continue;
+      players[pid] = {
+        ...p,
+        freshness: Math.max(p.freshness, 96),
+        matchRust: Math.min(p.matchRust ?? 0, 4),
+      };
+    }
+  }
+
+  const seasonLabel = formatSeasonLabel(state.seasonStartYear);
+  const inbox = [
+    {
+      id: `msg-season-kickoff-${state.seasonStartYear}`,
+      date: md1Date,
+      senderType: 'VORSTAND' as const,
+      senderName: 'Vereinsvorstand',
+      subject: `Saisonstart ${seasonLabel}`,
+      body: `Die Sommerpause ist abgeschlossen. Wir starten in ${club ? state.leagues[club.leagueId]?.name : 'die neue Saison'} mit dem Ziel „${state.board.seasonObjective}“.`,
+      read: false,
+      resolved: true,
+    },
+    ...(state.inbox ?? []),
+  ].slice(0, 45);
+
+  return {
+    ...state,
+    currentMatchday: 1,
+    currentDate: md1Date,
+    players,
+    inbox,
+    summerBreak: null,
+    updatedAt: new Date().toISOString(),
   };
 }

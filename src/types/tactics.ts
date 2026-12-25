@@ -54,4 +54,5 @@ export interface TacticsSetup {
   bench: string[];
   captainId: string | null;
   viceCaptainId?: string | null;
+  formationFamiliarity?: Partial<Record<FormationName, number>>;
 }

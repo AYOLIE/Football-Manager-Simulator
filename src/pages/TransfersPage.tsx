@@ -192,7 +192,7 @@ export const TransfersPage: React.FC = () => {
   return (
     <div className="max-w-6xl mx-auto space-y-4">
       {(deadline || (gameState.transferRumors?.length ?? 0) > 0) && (
-        <div className={`rounded-xl border p-3 text-xs space-y-1 ${deadline ? 'bg-rose-950/35 border-rose-800 text-rose-100' : 'bg-[#12151a] border-zinc-800 text-zinc-300'}`}>
+        <div className={`rounded border p-3 text-xs space-y-1 ${deadline ? 'bg-rose-950/35 border-rose-800 text-rose-100' : 'bg-[#12151a] border-zinc-800 text-zinc-300'}`}>
           {deadline && <div className="font-semibold text-rose-300">DEADLINE DAY – Last-Minute-Angebote & Leihen aktiv!</div>}
           {(gameState.transferRumors ?? []).slice(0, 2).map((r) => (
             <div key={r.id} className="text-[11px] text-zinc-400">• {r.headline}</div>
@@ -201,21 +201,21 @@ export const TransfersPage: React.FC = () => {
       )}
 
       {/* Header Controls */}
-      <div className="bg-[#12151a] border border-zinc-800 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-[#12151a] border border-zinc-800 rounded p-3.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1.5">
-          <button onClick={() => setSubTab('incoming')} className={`px-3 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 ${subTab === 'incoming' ? 'bg-zinc-100 text-zinc-950 border-zinc-100' : 'bg-[#0b0d10] text-zinc-400 border-zinc-800'}`}>
+          <button onClick={() => setSubTab('incoming')} className={`px-3 py-1.5 rounded-sm border text-xs font-medium flex items-center gap-1.5 ${subTab === 'incoming' ? 'bg-zinc-100 text-zinc-950 border-zinc-100' : 'bg-[#0b0d10] text-zinc-400 border-zinc-800'}`}>
             <ArrowDownLeft className="w-3.5 h-3.5" /> Markt
           </button>
-          <button onClick={() => setSubTab('bosman')} className={`px-3 py-1.5 rounded-lg border text-xs font-medium ${subTab === 'bosman' ? 'bg-zinc-100 text-zinc-950 border-zinc-100' : 'bg-[#0b0d10] text-zinc-400 border-zinc-800'}`}>
+          <button onClick={() => setSubTab('bosman')} className={`px-3 py-1.5 rounded-sm border text-xs font-medium ${subTab === 'bosman' ? 'bg-zinc-100 text-zinc-950 border-zinc-100' : 'bg-[#0b0d10] text-zinc-400 border-zinc-800'}`}>
             Ablösefrei / Bosman
           </button>
-          <button onClick={() => setSubTab('network')} className={`px-3 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 ${subTab === 'network' ? 'bg-zinc-100 text-zinc-950 border-zinc-100' : 'bg-[#0b0d10] text-zinc-400 border-zinc-800'}`}>
+          <button onClick={() => setSubTab('network')} className={`px-3 py-1.5 rounded-sm border text-xs font-medium flex items-center gap-1.5 ${subTab === 'network' ? 'bg-zinc-100 text-zinc-950 border-zinc-100' : 'bg-[#0b0d10] text-zinc-400 border-zinc-800'}`}>
             <Globe2 className="w-3.5 h-3.5" /> Scouting-Netzwerk
           </button>
-          <button onClick={() => setSubTab('watchlist')} className={`px-3 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 ${subTab === 'watchlist' ? 'bg-zinc-100 text-zinc-950 border-zinc-100' : 'bg-[#0b0d10] text-zinc-400 border-zinc-800'}`}>
+          <button onClick={() => setSubTab('watchlist')} className={`px-3 py-1.5 rounded-sm border text-xs font-medium flex items-center gap-1.5 ${subTab === 'watchlist' ? 'bg-zinc-100 text-zinc-950 border-zinc-100' : 'bg-[#0b0d10] text-zinc-400 border-zinc-800'}`}>
             <Star className="w-3.5 h-3.5" /> Watchlist ({watchlistIds.length})
           </button>
-          <button onClick={() => setSubTab('outgoing')} className={`px-3 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 ${subTab === 'outgoing' ? 'bg-zinc-100 text-zinc-950 border-zinc-100' : 'bg-[#0b0d10] text-zinc-400 border-zinc-800'}`}>
+          <button onClick={() => setSubTab('outgoing')} className={`px-3 py-1.5 rounded-sm border text-xs font-medium flex items-center gap-1.5 ${subTab === 'outgoing' ? 'bg-zinc-100 text-zinc-950 border-zinc-100' : 'bg-[#0b0d10] text-zinc-400 border-zinc-800'}`}>
             <ArrowUpRight className="w-3.5 h-3.5" /> Angebote ({activeOutgoingOffers.length})
           </button>
         </div>
@@ -235,16 +235,16 @@ export const TransfersPage: React.FC = () => {
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Spieler oder Verein…"
-                className="pl-8 pr-3 py-1.5 rounded-lg bg-[#0b0d10] border border-zinc-800 text-xs text-zinc-100"
+                className="pl-8 pr-3 py-1.5 rounded-sm bg-[#0b0d10] border border-zinc-800 text-xs text-zinc-100"
               />
             </div>
-            <select value={leagueFilter} onChange={(e) => setLeagueFilter(e.target.value)} className="px-2 py-1.5 rounded-lg bg-[#0b0d10] border border-zinc-800 text-xs text-zinc-200">
+            <select value={leagueFilter} onChange={(e) => setLeagueFilter(e.target.value)} className="px-2 py-1.5 rounded-sm bg-[#0b0d10] border border-zinc-800 text-xs text-zinc-200">
               <option value="ALL">Alle Ligen</option>
               {Object.values(gameState.leagues).map((l) => (
                 <option key={l.id} value={l.id}>{l.name}</option>
               ))}
             </select>
-            <select value={posFilter} onChange={(e) => setPosFilter(e.target.value)} className="px-2 py-1.5 rounded-lg bg-[#0b0d10] border border-zinc-800 text-xs text-zinc-200">
+            <select value={posFilter} onChange={(e) => setPosFilter(e.target.value)} className="px-2 py-1.5 rounded-sm bg-[#0b0d10] border border-zinc-800 text-xs text-zinc-200">
               <option value="ALL">Alle Pos.</option>
               {['TW', 'LV', 'IV', 'RV', 'ZDM', 'ZM', 'ZOM', 'LM', 'RM', 'LF', 'RF', 'ST'].map((pos) => (
                 <option key={pos} value={pos}>{pos}</option>
@@ -257,7 +257,7 @@ export const TransfersPage: React.FC = () => {
       {subTab === 'network' ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5 text-xs">
           {scoutingNetwork.map((reg) => (
-            <div key={reg.region} className="bg-[#12151a] border border-zinc-800 rounded-xl p-4 space-y-3">
+            <div key={reg.region} className="bg-[#12151a] border border-zinc-800 rounded p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <div className="font-semibold text-zinc-100 flex items-center gap-1.5">
                   <Globe2 className="w-4 h-4 text-sky-400" /> {reg.region}
@@ -354,7 +354,7 @@ export const TransfersPage: React.FC = () => {
           ))}
         </div>
       ) : subTab !== 'outgoing' ? (
-        <div className="bg-[#12151a] border border-zinc-800 rounded-xl overflow-hidden">
+        <div className="bg-[#12151a] border border-zinc-800 rounded overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
               <thead className="bg-[#0b0d10] text-zinc-500 uppercase text-[10px] border-b border-zinc-800">
@@ -458,7 +458,7 @@ export const TransfersPage: React.FC = () => {
           <section className="space-y-3">
             <h3 className="text-xs font-semibold text-zinc-200">Offene KI-Angebote ({activeOutgoingOffers.length})</h3>
             {activeOutgoingOffers.length === 0 ? (
-              <div className="bg-[#12151a] border border-zinc-800 rounded-xl p-6 text-center text-xs text-zinc-500">
+              <div className="bg-[#12151a] border border-zinc-800 rounded p-6 text-center text-xs text-zinc-500">
                 Keine offenen Angebote. Biete unten eigene Spieler an.
               </div>
             ) : (
@@ -469,7 +469,7 @@ export const TransfersPage: React.FC = () => {
                   if (!player || !buyer) return null;
                   const isEditing = counterOfferId === offer.id && counterTerms !== null;
                   return (
-                    <div key={offer.id} className="bg-[#12151a] border border-zinc-800 rounded-xl p-4 space-y-3">
+                    <div key={offer.id} className="bg-[#12151a] border border-zinc-800 rounded p-4 space-y-3">
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex items-center gap-2.5">
                           <ClubBadge shortName={buyer.shortName} primaryColor={buyer.primaryColor} secondaryColor={buyer.secondaryColor} badgeUrl={buyer.badgeUrl} size="sm" />
@@ -482,7 +482,7 @@ export const TransfersPage: React.FC = () => {
                           {offer.terms.dealType === 'LOAN' ? 'Leihe' : 'Kauf'}
                         </span>
                       </div>
-                      <div className="grid grid-cols-3 gap-2 text-[11px] bg-[#0b0d10] rounded-lg p-2.5 border border-zinc-800">
+                      <div className="grid grid-cols-3 gap-2 text-[11px] bg-[#0b0d10] rounded-sm p-2.5 border border-zinc-800">
                         <div><span className="text-zinc-500 block">Sofort/Gebühr</span><strong className="text-zinc-100">{formatEuro(offer.terms.dealType === 'LOAN' ? offer.terms.loanFee ?? 0 : offer.terms.upfrontFee)}</strong></div>
                         <div><span className="text-zinc-500 block">Raten/Option</span><strong className="text-zinc-100">{formatEuro(offer.terms.dealType === 'LOAN' ? offer.terms.loanBuyOption ?? 0 : offer.terms.installmentsFee)}</strong></div>
                         <div><span className="text-zinc-500 block">Weiterverk.</span><strong className="text-zinc-100">{offer.terms.sellOnPercentage}%</strong></div>
@@ -553,7 +553,7 @@ export const TransfersPage: React.FC = () => {
             )}
           </section>
 
-          <section className="bg-[#12151a] border border-zinc-800 rounded-xl overflow-hidden">
+          <section className="bg-[#12151a] border border-zinc-800 rounded overflow-hidden">
             <div className="p-3.5 border-b border-zinc-800 text-xs font-semibold text-zinc-200">Eigene Spieler anbieten</div>
             <table className="w-full text-xs">
               <tbody className="divide-y divide-zinc-800/70">
@@ -578,7 +578,7 @@ export const TransfersPage: React.FC = () => {
       {/* Negotiation / Vertrags-Poker Modal */}
       {neg && negPlayer && (
         <div className="fixed inset-0 bg-black/75 z-50 flex items-center justify-center p-4">
-          <div className="bg-[#12151a] border border-zinc-800 rounded-xl max-w-2xl w-full p-5 space-y-4 shadow-2xl">
+          <div className="bg-[#12151a] border border-zinc-800 rounded max-w-2xl w-full p-5 space-y-4 ">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 font-semibold text-zinc-100 text-sm flex-wrap">
                 <Handshake className="w-4 h-4 text-emerald-400" />
@@ -592,7 +592,7 @@ export const TransfersPage: React.FC = () => {
               </div>
               <button onClick={() => updateState((prev) => closeNegotiation(prev), false)} className="text-zinc-400 hover:text-white"><X className="w-4 h-4" /></button>
             </div>
-            <div className="bg-[#0b0d10] rounded-lg border border-zinc-800 p-3 max-h-48 overflow-y-auto space-y-2 text-xs">
+            <div className="bg-[#0b0d10] rounded-sm border border-zinc-800 p-3 max-h-48 overflow-y-auto space-y-2 text-xs">
               {neg.dialogue.map((d, i) => (
                 <div key={i} className={`p-2 rounded border ${d.mood === 'DEAL' ? 'bg-emerald-950/50 border-emerald-800 text-emerald-200' : d.mood === 'WALKOUT' ? 'bg-rose-950/50 border-rose-800 text-rose-200' : 'bg-[#12151a] border-zinc-800 text-zinc-300'}`}>
                   <div>{d.text}</div>
@@ -764,7 +764,7 @@ export const TransfersPage: React.FC = () => {
                       false
                     )
                   }
-                  className="w-full py-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-semibold"
+                  className="w-full py-2 rounded-sm bg-emerald-700 hover:bg-emerald-600 text-white font-semibold"
                 >
                   Vertrags-Poker abgeben
                 </button>
@@ -772,7 +772,7 @@ export const TransfersPage: React.FC = () => {
             )}
 
             {(neg.stage === 'COMPLETED' || neg.stage === 'COLLAPSED') && (
-              <button onClick={() => updateState((prev) => closeNegotiation(prev), false)} className="w-full py-2 rounded-lg border border-zinc-700 bg-[#0b0d10] text-zinc-200 text-xs font-medium">
+              <button onClick={() => updateState((prev) => closeNegotiation(prev), false)} className="w-full py-2 rounded-sm border border-zinc-700 bg-[#0b0d10] text-zinc-200 text-xs font-medium">
                 Schließen
               </button>
             )}

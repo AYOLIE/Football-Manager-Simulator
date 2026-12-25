@@ -106,12 +106,12 @@ export const TrainingPage: React.FC = () => {
           </p>
         </div>
         <div className="flex items-center gap-2.5 text-xs">
-          <div className="bg-[#12151a] border border-zinc-800 rounded-lg px-3 py-1.5 flex items-center gap-1.5">
+          <div className="bg-[#12151a] border border-zinc-800 rounded-sm px-3 py-1.5 flex items-center gap-1.5">
             <Clock className="w-3.5 h-3.5 text-zinc-400" />
             <span className="text-zinc-500">Woche:</span>
             <span className="font-semibold text-zinc-100">{weeklyHours} h</span>
           </div>
-          <div className="bg-[#12151a] border border-zinc-800 rounded-lg px-3 py-1.5">
+          <div className="bg-[#12151a] border border-zinc-800 rounded-sm px-3 py-1.5">
             <span className="text-zinc-500 mr-1.5">Ø Energie:</span>
             <span className="font-semibold text-zinc-100">{avgEnergy}%</span>
           </div>
@@ -120,7 +120,7 @@ export const TrainingPage: React.FC = () => {
 
       {/* Medical Banner */}
       <div
-        className={`rounded-xl p-4 border flex items-start gap-3 ${
+        className={`rounded p-4 border flex items-start gap-3 ${
           report.status === 'BLOCKED'
             ? 'bg-rose-950/40 border-rose-800 text-rose-200'
             : report.status === 'WARNING'
@@ -178,7 +178,7 @@ export const TrainingPage: React.FC = () => {
       </div>
 
       {/* Mon-Fri 3-Slot Timetable (Vormittag, Nachmittag, Abend) */}
-      <div className="bg-[#12151a] border border-zinc-800 rounded-xl overflow-hidden">
+      <div className="bg-[#12151a] border border-zinc-800 rounded overflow-hidden">
         <div className="grid grid-cols-1 md:grid-cols-5 divide-y md:divide-y-0 md:divide-x divide-zinc-800">
           {TRAINING_DAYS.map((day) => {
             const blocks = timetable[day];
@@ -215,7 +215,7 @@ export const TrainingPage: React.FC = () => {
                   return (
                     <div
                       key={block.slot}
-                      className={`rounded-lg border p-2 space-y-1.5 ${
+                      className={`rounded-sm border p-2 space-y-1.5 ${
                         isFree
                           ? 'bg-emerald-950/20 border-emerald-800/50'
                           : isEvening
@@ -280,6 +280,15 @@ export const TrainingPage: React.FC = () => {
           </div>
           <span className={`text-[11px] ${campWindow.openWindow ? 'text-emerald-400' : 'text-zinc-500'}`}>
             {campWindow.nextWindowHint}
+            {!campWindow.openWindow && campWindow.matchdaysUntilNextWindow > 0 && ` (in ${campWindow.matchdaysUntilNextWindow} ST)`}
+          </span>
+        </div>
+        <div className="flex flex-wrap gap-2 text-[10px] text-zinc-400">
+          <span className="px-2 py-0.5 rounded-sm bg-[#0b0d10] border border-zinc-800">
+            Sommerfenster: {campWindow.summerWindowLabel}
+          </span>
+          <span className="px-2 py-0.5 rounded-sm bg-[#0b0d10] border border-zinc-800">
+            Winterfenster: {campWindow.winterWindowLabel}
           </span>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
@@ -329,7 +338,7 @@ export const TrainingPage: React.FC = () => {
       </div>
 
       {/* Verletzungs-Reha & Rückfall-Steuerung */}
-      <div className="bg-[#12151a] border border-zinc-800 rounded-xl p-4 space-y-3">
+      <div className="bg-[#12151a] border border-zinc-800 rounded p-4 space-y-3">
         <div className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
           <HeartPulse className="w-4 h-4 text-rose-400" /> Verletzungs-Reha & Match-Rost
         </div>
@@ -338,7 +347,7 @@ export const TrainingPage: React.FC = () => {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
             {injuredOrRusty.map((p) => (
-              <div key={p.id} className="rounded-lg bg-[#0b0d10] border border-zinc-800 p-3 flex items-center justify-between gap-2 text-xs">
+              <div key={p.id} className="rounded-sm bg-[#0b0d10] border border-zinc-800 p-3 flex items-center justify-between gap-2 text-xs">
                 <div className="flex items-center gap-2 min-w-0">
                   <PositionPill position={p.primaryPosition} size="xs" />
                   <div className="min-w-0">

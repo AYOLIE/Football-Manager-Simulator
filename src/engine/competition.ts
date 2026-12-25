@@ -13,6 +13,16 @@ import type {
 import { buildSeasonAwards, reallocateEuroSlotsFromCoefficients } from './historyCoefficientsAwards';
 import { generateYouthProspectsForSeason } from './youthAndReserve';
 import { buildSeasonArchiveSnapshot } from './seasonArchive';
+import { simulateFixtureInstant, simulateKnockoutResolutionIfDraw } from './matchEngine';
+import { autoPickLineup } from './tactics';
+import {
+  buildTieredSeasonObjectives,
+  createInitialTaxLedger,
+  evaluateLicensingAudit,
+  evaluateTieredObjectivesProgress,
+  generateSponsorOffers,
+  triggerSponsorExitClauses,
+} from './financeAndSponsors';
 
 /**
  * Berechnet ein sauberes Spieltagsdatum anhand der tatsächlichen Hinrunden-Länge
@@ -178,7 +188,8 @@ export function selectDfbPokalParticipants(
   leagues: Record<string, League>,
   clubs: Record<string, Club>,
   rule: DfbPokalQualificationRule = DEFAULT_DFB_POKAL_RULE,
-  guaranteedClubId?: string
+  guaranteedClubId?: string,
+  leagueRankingsOverride?: Record<string, string[]>
 ): { participants: string[]; amateurPot: string[]; proPot: string[] } {
   const chosen = new Set<string>();
   const addSafe = (id: string) => {
@@ -188,9 +199,17 @@ export function selectDfbPokalParticipants(
     chosen.add(id);
   };
 
-  const bl1Ranked = rankLeagueClubs(leagues['de-bl1'], clubs);
-  const bl2Ranked = rankLeagueClubs(leagues['de-bl2'], clubs);
-  const l3Ranked = rankLeagueClubs(leagues['de-l3'], clubs);
+  const getRanked = (lid: string): string[] => {
+    const over = leagueRankingsOverride?.[lid];
+    if (over && over.length > 0) {
+      return over.filter((id) => Boolean(clubs[id]));
+    }
+    return rankLeagueClubs(leagues[lid], clubs);
+  };
+
+  const bl1Ranked = getRanked('de-bl1');
+  const bl2Ranked = getRanked('de-bl2');
+  const l3Ranked = getRanked('de-l3');
 
   if (rule.includeAllTier1) bl1Ranked.forEach(addSafe);
   if (rule.includeAllTier2) bl2Ranked.forEach(addSafe);
@@ -209,7 +228,7 @@ export function selectDfbPokalParticipants(
   const rlSelected: string[] = [];
   for (const { id: leagueId, group } of rlGroups) {
     const slots = rule.regionalligaDirectSlotsPerGroup[group] ?? 0;
-    const ranked = rankLeagueClubs(leagues[leagueId], clubs).filter(
+    const ranked = getRanked(leagueId).filter(
       (cid) => !chosen.has(cid) && (!rule.disallowReserveTeams || !isReserveClubName(clubs[cid].name))
     );
     const slice = ranked.slice(0, slots);
@@ -230,7 +249,7 @@ export function selectDfbPokalParticipants(
   // Verbandspokal-Restplätze (4): beste noch nicht qualifizierte 3. Liga / Regionalliga-Clubs
   const remainingPool = [
     ...l3Ranked.slice(rule.liga3DirectSlots),
-    ...rlGroups.flatMap(({ id }) => rankLeagueClubs(leagues[id], clubs)),
+    ...rlGroups.flatMap(({ id }) => getRanked(id)),
   ]
     .filter((cid) => !chosen.has(cid) && (!rule.disallowReserveTeams || !isReserveClubName(clubs[cid].name)))
     .sort((a, b) => (clubs[b]?.reputation ?? 0) - (clubs[a]?.reputation ?? 0));
@@ -427,23 +446,49 @@ export function getLeaguePlayerLeaderboards(
 
 /**
  * Konfigurierbare Saisonwechsel-Logik für Auf- und Abstieg in Deutschland:
- * - 1. BL: 17-18 Abstieg, 16 Relegation vs. 2. BL 3.
+ * - 1. BL: 17-18 Abstieg, 16 Relegation vs. 2. BL 3. (Hin- & Rückspiel)
  * - 2. BL: 1-2 Aufstieg, 3 Relegation; 16 Relegation vs. 3. Liga 3., 17-18 Abstieg
- * - 3. Liga: 1-2 Aufstieg, 3 Relegation; 17-20 Abstieg
- * - 5 Regionalligen: 3 Direktaufsteiger + Playoff-Sieger (Nord vs Nordost) -> 4 Aufsteiger in 3. Liga
+ * - 3. Liga: 1-2 Aufstieg, 3 Relegation; 16-20 Abstieg (5 Teams -> 1 je Regionalliga)
+ * - Alle 5 Regionalligen: Platz 1 steigt DIREKT in die 3. Liga auf!
  * Keine U23-Reserve-Teams erlaubt!
  */
 export function resolveSeasonPromotionAndRelegation(state: GameState): {
   nextState: GameState;
   summaryLines: string[];
+  previousStandingsByLeague: Record<string, string[]>;
+  userPreviousLeagueId?: string;
+  userFinalRank?: number | null;
+  userPromoted?: boolean;
+  userRelegated?: boolean;
 } {
+  // Tabellen frisch aus allen gespielten Ligapartien berechnen, damit Platz 1 garantiert stimmt
+  const freshLeagues: Record<string, League> = { ...state.leagues };
+  const previousStandingsByLeague: Record<string, string[]> = {};
+  for (const lid of Object.keys(freshLeagues)) {
+    const lg = freshLeagues[lid];
+    const table = recalculateLeagueTable(lg.clubIds, lg.fixtures, lg.pointsDeductions);
+    freshLeagues[lid] = { ...lg, table };
+    previousStandingsByLeague[lid] = table.map((r) => r.clubId);
+  }
+  const stateWithFreshTables: GameState = { ...state, leagues: freshLeagues };
+
   const prevSeasonLabel = `${state.seasonStartYear}/${String((state.seasonStartYear + 1) % 100).padStart(2, '0')}`;
   // Snapshot MUSS vor dem Tabellen-, Kader- und Statistik-Reset erstellt werden!
-  const archiveSnapshot = buildSeasonArchiveSnapshot(state, prevSeasonLabel);
+  const archiveSnapshot = buildSeasonArchiveSnapshot(stateWithFreshTables, prevSeasonLabel);
 
   const summaryLines: string[] = [];
-  const leagues = { ...state.leagues };
-  const clubs = { ...state.clubs };
+  const leagues: Record<string, League> = { ...freshLeagues };
+  const clubs: Record<string, Club> = { ...state.clubs };
+  const userClubId = state.manager.currentClubId;
+  const userPrevLeagueId = userClubId ? clubs[userClubId]?.leagueId : undefined;
+  const userPrevTier = userClubId ? clubs[userClubId]?.tier : undefined;
+  const userFinalRank =
+    userClubId && userPrevLeagueId
+      ? (() => {
+          const idx = leagues[userPrevLeagueId]?.table.findIndex((r) => r.clubId === userClubId) ?? -1;
+          return idx >= 0 ? idx + 1 : null;
+        })()
+      : null;
 
   const bl1Table = leagues['de-bl1'].table;
   const bl2Table = leagues['de-bl2'].table;
@@ -457,41 +502,106 @@ export function resolveSeasonPromotionAndRelegation(state: GameState): {
   const bl2RelPlayoff = bl2Table[15]?.clubId;
   const l3Up = l3Table.slice(0, 2).map((r) => r.clubId);
   const l3Playoff = l3Table[2]?.clubId;
-  const l3Down = l3Table.slice(16, 20).map((r) => r.clubId);
+  const l3Down = l3Table.slice(15, 20).map((r) => r.clubId); // 5 Absteiger (Plätze 16-20)
 
-  // Simple rating-based relegation playoff resolution
-  const winPlayoff = (aId: string, bId: string) => {
-    const aRep = clubs[aId]?.reputation ?? 50;
-    const bRep = clubs[bId]?.reputation ?? 50;
-    return aRep >= bRep ? { winner: aId, loser: bId } : { winner: bId, loser: aId };
+  // Sportlich ausgespielte Hin- & Rückspiel-Relegation
+  const playTwoLegPlayoff = (upperClubId: string, lowerClubId: string, tag: string) => {
+    const leg1: Fixture = {
+      id: `rel-${tag}-l1-${state.seasonStartYear}`,
+      competitionId: 'relegation',
+      matchday: 1,
+      date: `${state.seasonStartYear + 1}-05-28`,
+      homeClubId: upperClubId,
+      awayClubId: lowerClubId,
+      played: false,
+      homeScore: null,
+      awayScore: null,
+    };
+    const leg2: Fixture = {
+      id: `rel-${tag}-l2-${state.seasonStartYear}`,
+      competitionId: 'relegation',
+      matchday: 2,
+      date: `${state.seasonStartYear + 1}-06-01`,
+      homeClubId: lowerClubId,
+      awayClubId: upperClubId,
+      played: false,
+      homeScore: null,
+      awayScore: null,
+    };
+    const sim1 = simulateFixtureInstant(stateWithFreshTables, leg1, 'Relegation');
+    const sim2 = simulateFixtureInstant(stateWithFreshTables, leg2, 'Relegation');
+    const upperGoals = sim1.homeScore + sim2.awayScore;
+    const lowerGoals = sim1.awayScore + sim2.homeScore;
+    let winner = upperClubId;
+    let loser = lowerClubId;
+    let extraNote = '';
+    if (lowerGoals > upperGoals) {
+      winner = lowerClubId;
+      loser = upperClubId;
+    } else if (lowerGoals === upperGoals) {
+      const dec = simulateKnockoutResolutionIfDraw(
+        stateWithFreshTables,
+        { ...sim2, homeScore: lowerGoals, awayScore: upperGoals },
+        leg2
+      );
+      winner = dec.winnerId;
+      loser = winner === upperClubId ? lowerClubId : upperClubId;
+      extraNote = dec.decidedBy === 'PENALTIES' ? ` i.E.` : ` n.V.`;
+    }
+    return {
+      winner,
+      loser,
+      scoreLabel: `${sim1.homeScore}:${sim1.awayScore} / ${sim2.homeScore}:${sim2.awayScore}${extraNote}`,
+    };
   };
 
-  const p12 = winPlayoff(bl1Playoff, bl2Playoff);
-  const p23 = winPlayoff(bl2RelPlayoff, l3Playoff);
+  const p12 = playTwoLegPlayoff(bl1Playoff, bl2Playoff, '12');
+  const p23 = playTwoLegPlayoff(bl2RelPlayoff, l3Playoff, '23');
 
-  // Regionalliga champions -> 4 spots into 3. Liga (West, Südwest, Bayern direct + Nord vs Nordost playoff)
-  const rlWestChamp = leagues['de-rl-west'].table[0].clubId;
-  const rlSuedChamp = leagues['de-rl-suedwest'].table[0].clubId;
-  const rlBayernChamp = leagues['de-rl-bayern'].table[0].clubId;
-  const rlNordChamp = leagues['de-rl-nord'].table[0].clubId;
-  const rlNordostChamp = leagues['de-rl-nordost'].table[0].clubId;
-  const rlPlayoff = winPlayoff(rlNordChamp, rlNordostChamp);
-  const rlPromoted = [rlWestChamp, rlSuedChamp, rlBayernChamp, rlPlayoff.winner];
+  // Alle 5 Regionalliga-Meister (Platz 1) steigen DIREKT in die 3. Liga auf!
+  const rlLeagueIds = ['de-rl-nord', 'de-rl-nordost', 'de-rl-west', 'de-rl-suedwest', 'de-rl-bayern'] as const;
+  const rlGroupByLeagueId: Record<string, RegionalligaGroup> = {
+    'de-rl-nord': 'Nord',
+    'de-rl-nordost': 'Nordost',
+    'de-rl-west': 'West',
+    'de-rl-suedwest': 'Südwest',
+    'de-rl-bayern': 'Bayern',
+  };
+  const rlChamps: Array<{ leagueId: string; clubId: string }> = rlLeagueIds.map((lid) => ({
+    leagueId: lid,
+    clubId: leagues[lid].table[0].clubId,
+  }));
+  const rlPromoted = rlChamps.map((c) => c.clubId);
 
   summaryLines.push(`Meister 1. Bundesliga: ${clubs[bl1Table[0].clubId]?.name}`);
-  summaryLines.push(`Aufsteiger in 1. Bundesliga: ${bl2Up.map((id) => clubs[id]?.name).join(', ')}${p12.winner === bl2Playoff ? `, ${clubs[bl2Playoff]?.name} (Relegation)` : ''}`);
-  summaryLines.push(`Absteiger aus 1. Bundesliga: ${bl1Down.map((id) => clubs[id]?.name).join(', ')}${p12.loser === bl1Playoff ? `, ${clubs[bl1Playoff]?.name} (Relegation)` : ''}`);
-  summaryLines.push(`Aufsteiger in 2. Bundesliga: ${l3Up.map((id) => clubs[id]?.name).join(', ')}${p23.winner === l3Playoff ? `, ${clubs[l3Playoff]?.name} (Relegation)` : ''}`);
-  summaryLines.push(`Aufsteiger in 3. Liga: ${rlPromoted.map((id) => clubs[id]?.name).join(', ')} (Playoff-Sieger: ${clubs[rlPlayoff.winner]?.name} gg. ${clubs[rlPlayoff.loser]?.name})`);
+  summaryLines.push(
+    `Aufsteiger in 1. Bundesliga: ${bl2Up.map((id) => clubs[id]?.name).join(', ')}${p12.winner === bl2Playoff ? `, ${clubs[bl2Playoff]?.name} (Relegation ${p12.scoreLabel})` : ''}`
+  );
+  summaryLines.push(
+    `Absteiger aus 1. Bundesliga: ${bl1Down.map((id) => clubs[id]?.name).join(', ')}${p12.loser === bl1Playoff ? `, ${clubs[bl1Playoff]?.name} (Relegation ${p12.scoreLabel})` : ''}`
+  );
+  summaryLines.push(
+    `Aufsteiger in 2. Bundesliga: ${l3Up.map((id) => clubs[id]?.name).join(', ')}${p23.winner === l3Playoff ? `, ${clubs[l3Playoff]?.name} (Relegation ${p23.scoreLabel})` : ''}`
+  );
+  summaryLines.push(
+    `Absteiger aus 2. Bundesliga: ${bl2Down.map((id) => clubs[id]?.name).join(', ')}${p23.loser === bl2RelPlayoff ? `, ${clubs[bl2RelPlayoff]?.name} (Relegation ${p23.scoreLabel})` : ''}`
+  );
+  summaryLines.push(
+    `Direkte Aufsteiger in 3. Liga (alle 5 Meister): ${rlPromoted.map((id) => clubs[id]?.name).join(', ')}`
+  );
   summaryLines.push(`Absteiger aus 3. Liga: ${l3Down.map((id) => clubs[id]?.name).join(', ')}`);
 
-  // Swap club IDs in leagues
+  // Swap club IDs in leagues (strictly preserving 18 / 18 / 20 / 18×5)
   const swapSet = (list: string[], removeIds: string[], addIds: string[]) => [
     ...list.filter((id) => !removeIds.includes(id)),
     ...addIds,
   ];
 
-  const newBl1Ids = swapSet(leagues['de-bl1'].clubIds, [...bl1Down, p12.loser === bl1Playoff ? bl1Playoff : ''], [...bl2Up, p12.winner === bl2Playoff ? bl2Playoff : ''].filter(Boolean));
+  const newBl1Ids = swapSet(
+    leagues['de-bl1'].clubIds,
+    [...bl1Down, p12.loser === bl1Playoff ? bl1Playoff : ''].filter(Boolean),
+    [...bl2Up, p12.winner === bl2Playoff ? bl2Playoff : ''].filter(Boolean)
+  );
   const newBl2Ids = swapSet(
     leagues['de-bl2'].clubIds,
     [...bl2Up, ...bl2Down, p12.winner === bl2Playoff ? bl2Playoff : '', p23.loser === bl2RelPlayoff ? bl2RelPlayoff : ''].filter(Boolean),
@@ -503,17 +613,42 @@ export function resolveSeasonPromotionAndRelegation(state: GameState): {
     [...bl2Down, ...rlPromoted, p23.loser === bl2RelPlayoff ? bl2RelPlayoff : ''].filter(Boolean)
   );
 
-  // Assign downgraded 3. Liga clubs to RL leagues that lost a team
-  const rlGroups = ['de-rl-west', 'de-rl-suedwest', 'de-rl-bayern', rlPlayoff.winner === rlNordChamp ? 'de-rl-nord' : 'de-rl-nordost'];
-  rlGroups.forEach((rlId, idx) => {
-    const promoted = rlPromoted[idx];
-    const relegated = l3Down[idx];
+  // Assign 5 relegated 3. Liga clubs 1:1 to the 5 Regionalligen (matching origin ID prefix if available)
+  const unassignedRlSlots = new Set<string>(rlLeagueIds);
+  const assignedRelegated: Record<string, string> = {};
+  const remainingRelegated: string[] = [];
+  for (const relId of l3Down) {
+    const matchLid = rlLeagueIds.find((lid) => {
+      if (!unassignedRlSlots.has(lid)) return false;
+      const prefix = lid.replace('de-', '');
+      return relId.startsWith(prefix);
+    });
+    if (matchLid) {
+      unassignedRlSlots.delete(matchLid);
+      assignedRelegated[matchLid] = relId;
+    } else {
+      remainingRelegated.push(relId);
+    }
+  }
+  const openSlots = Array.from(unassignedRlSlots);
+  remainingRelegated.forEach((relId, idx) => {
+    const slotLid = openSlots[idx];
+    if (slotLid) assignedRelegated[slotLid] = relId;
+  });
+
+  rlChamps.forEach(({ leagueId: rlId, clubId: promoted }) => {
+    const relegated = assignedRelegated[rlId];
     if (promoted && relegated) {
       leagues[rlId] = {
         ...leagues[rlId],
         clubIds: swapSet(leagues[rlId].clubIds, [promoted], [relegated]),
       };
-      clubs[relegated] = { ...clubs[relegated], leagueId: rlId, tier: 4, isSelectableStart: true };
+      clubs[relegated] = {
+        ...clubs[relegated],
+        leagueId: rlId,
+        tier: 4,
+        isSelectableStart: true,
+      };
     }
   });
 
@@ -530,16 +665,62 @@ export function resolveSeasonPromotionAndRelegation(state: GameState): {
   applyLeagueIds('de-bl2', newBl2Ids, 2);
   applyLeagueIds('de-l3', newL3Ids, 3);
 
+  const promotedClubIds = new Set<string>([
+    ...bl2Up,
+    ...(p12.winner === bl2Playoff ? [bl2Playoff] : []),
+    ...l3Up,
+    ...(p23.winner === l3Playoff ? [l3Playoff] : []),
+    ...rlPromoted,
+  ]);
+  const relegatedClubIds = new Set<string>([
+    ...bl1Down,
+    ...bl2Down,
+    ...l3Down,
+    ...(p12.loser === bl1Playoff ? [bl1Playoff] : []),
+    ...(p23.loser === bl2RelPlayoff ? [bl2RelPlayoff] : []),
+  ]);
+
+  // Rebalance club reputation & league-tier budgets for promoted/relegated clubs
+  for (const cid of Object.keys(clubs)) {
+    const c = clubs[cid];
+    if (promotedClubIds.has(cid)) {
+      const nextRep = Math.min(92, Math.max(c.tier === 3 ? 56 : c.tier === 2 ? 64 : 73, c.reputation + 5));
+      const minTransfer = c.tier === 1 ? 18000000 : c.tier === 2 ? 3200000 : 750000;
+      const minSalary = c.tier === 1 ? 38000000 : c.tier === 2 ? 9000000 : 2800000;
+      clubs[cid] = {
+        ...c,
+        reputation: nextRep,
+        transferBudget: Math.max(c.transferBudget, minTransfer),
+        salaryBudgetYearly: Math.max(c.salaryBudgetYearly, minSalary),
+      };
+    } else if (relegatedClubIds.has(cid)) {
+      const nextRep = Math.max(38, c.reputation - 4);
+      const capTransfer = c.tier === 2 ? 12000000 : c.tier === 3 ? 2800000 : 650000;
+      const capSalary = c.tier === 2 ? 22000000 : c.tier === 3 ? 5200000 : 1400000;
+      clubs[cid] = {
+        ...c,
+        reputation: nextRep,
+        transferBudget: Math.min(Math.max(100000, c.transferBudget), capTransfer),
+        salaryBudgetYearly: Math.min(Math.max(600000, c.salaryBudgetYearly), capSalary),
+      };
+    } else if (c.countryCode === 'DE' && c.tier === 1) {
+      // Gentle regression toward league mean so giants don't run away infinitely
+      const nextRep = c.reputation >= 88 ? c.reputation - 1 : c.reputation <= 73 ? c.reputation + 1 : c.reputation;
+      clubs[cid] = { ...c, reputation: nextRep };
+    }
+  }
+
   const nextSeasonStart = state.seasonStartYear + 1;
   const seasonLabel = `${nextSeasonStart}/${String((nextSeasonStart + 1) % 100).padStart(2, '0')}`;
 
   // Check if user's club won its league championship before resetting tables
   const trophies = [...(state.trophies ?? [])];
   let manager = state.manager;
+  let board = state.board;
   const extraLogs = [];
   if (manager.currentClubId) {
     const userClub = clubs[manager.currentClubId];
-    const userLeague = userClub ? state.leagues[userClub.leagueId] : undefined;
+    const userLeague = userClub && userPrevLeagueId ? freshLeagues[userPrevLeagueId] : undefined;
     if (
       userClub &&
       userLeague &&
@@ -581,10 +762,37 @@ export function resolveSeasonPromotionAndRelegation(state: GameState): {
         clubId: userClub.id,
       });
     }
+    if (userClub && userPrevTier !== undefined) {
+      const userPromoted = userClub.tier < userPrevTier;
+      const userRelegated = userClub.tier > userPrevTier;
+      if (userPromoted) {
+        board = {
+          ...board,
+          confidence: Math.min(100, Math.max(board.confidence, 82)),
+          seasonObjective: 'Klassenerhalt',
+          budgetWarningIssued: false,
+          consecutiveWinless: 0,
+        };
+      } else if (userRelegated) {
+        board = {
+          ...board,
+          confidence: Math.max(45, board.confidence - 10),
+          seasonObjective: 'Aufstieg',
+          budgetWarningIssued: false,
+          consecutiveWinless: 0,
+        };
+      } else {
+        board = {
+          ...board,
+          budgetWarningIssued: false,
+          consecutiveWinless: 0,
+        };
+      }
+    }
   }
 
   // Season Awards & Hall of Fame (vor Tabellen-Reset)
-  const { award, hallEntry } = buildSeasonAwards(state, prevSeasonLabel);
+  const { award, hallEntry } = buildSeasonAwards(stateWithFreshTables, prevSeasonLabel);
   const seasonAwards = [award, ...(state.seasonAwards ?? [])];
   const hallOfFame = [hallEntry, ...(state.hallOfFame ?? [])];
 
@@ -644,15 +852,9 @@ export function resolveSeasonPromotionAndRelegation(state: GameState): {
     };
   }
 
-  // Age players by 1, evaluate relegation clauses, return loans, handle retirements & reset season stats
-  const relegatedClubIds = new Set<string>([
-    ...bl1Down,
-    ...bl2Down,
-    ...l3Down,
-    ...(p12.loser === bl1Playoff ? [bl1Playoff] : []),
-    ...(p23.loser === bl2RelPlayoff ? [bl2RelPlayoff] : []),
-  ]);
-  const players = { ...state.players };
+  // Age players by 1, develop/decline attributes, evaluate relegation clauses, return loans, handle contracts & retirements
+  const players: Record<string, Player> = { ...state.players };
+  const clampAttr = (v: number, min = 38, max = 94) => Math.max(min, Math.min(max, Math.round(v)));
   for (const pid of Object.keys(players)) {
     const p = players[pid];
     let nextClubId = p.clubId;
@@ -661,6 +863,7 @@ export function resolveSeasonPromotionAndRelegation(state: GameState): {
     let nextSalary = p.salary;
     let nextClause = p.releaseClause;
     let nextTransferListed = p.transferListed;
+    let nextContractUntil = p.contractUntil;
 
     // Abstiegsklauseln anwenden
     if (p.clubId && relegatedClubIds.has(p.clubId) && p.relegationClause && p.relegationClause !== 'KEINE') {
@@ -676,7 +879,6 @@ export function resolveSeasonPromotionAndRelegation(state: GameState): {
     }
 
     if (p.loanedFromClubId && clubs[p.loanedFromClubId] && p.clubId && clubs[p.clubId]) {
-      // Return player to parent club
       const oldClub = clubs[p.clubId];
       const parentClub = clubs[p.loanedFromClubId];
       clubs[oldClub.id] = {
@@ -695,7 +897,12 @@ export function resolveSeasonPromotionAndRelegation(state: GameState): {
     }
 
     // Automatisches Karriereende für angekündigte Rentner / >= 38 J. (sofern Kader > 15 bleibt)
-    const retiringNow = Boolean((p.retiringAtSeasonEnd || p.age >= 38) && nextClubId && clubs[nextClubId] && clubs[nextClubId].rosterIds.length > 15);
+    const retiringNow = Boolean(
+      (p.retiringAtSeasonEnd || p.age >= 38) &&
+        nextClubId &&
+        clubs[nextClubId] &&
+        clubs[nextClubId].rosterIds.length > 15
+    );
     if (retiringNow && nextClubId) {
       clubs[nextClubId] = {
         ...clubs[nextClubId],
@@ -706,10 +913,58 @@ export function resolveSeasonPromotionAndRelegation(state: GameState): {
       summaryLines.push(`Karriereende: ${p.firstName} ${p.lastName} (${p.age} J.)`);
     }
 
+    // Auslaufende Verträge fortschreiben (ohne laufenden Bosman-Vorvertrag)
+    if (!retiringNow && nextClubId && clubs[nextClubId] && !p.preContract && nextContractUntil <= nextSeasonStart) {
+      const club = clubs[nextClubId];
+      const isUser = nextClubId === userClubId;
+      const gkCount = club.rosterIds.filter((id) => players[id]?.primaryPosition === 'TW').length;
+      const mustKeepForBalance =
+        club.rosterIds.length <= (isUser ? 16 : 19) ||
+        (p.primaryPosition === 'TW' && gkCount <= 2);
+      if (!isUser || mustKeepForBalance) {
+        nextContractUntil = nextSeasonStart + (isUser ? 1 : 1 + (p.age <= 26 ? 1 : 0));
+      } else {
+        clubs[nextClubId] = {
+          ...club,
+          rosterIds: club.rosterIds.filter((id) => id !== pid),
+        };
+        nextClubId = null;
+        nextTransferListed = true;
+        summaryLines.push(`Vertrag ausgelaufen: ${p.firstName} ${p.lastName}`);
+      }
+    }
+
+    // Saison-Entwicklung / Altersabbau (moderate Dynamik)
+    const nextAge = p.age + 1;
+    let deltaOvr = 0;
+    if (nextAge <= 22 && p.attributes.overall < p.potential) {
+      deltaOvr = Math.min(2, p.potential - p.attributes.overall);
+    } else if (nextAge <= 24 && p.attributes.overall < p.potential) {
+      deltaOvr = 1;
+    } else if (nextAge >= 35) {
+      deltaOvr = -2;
+    } else if (nextAge >= 32) {
+      deltaOvr = -1;
+    }
+    const nextAttrs =
+      deltaOvr !== 0
+        ? {
+            overall: clampAttr(p.attributes.overall + deltaOvr, 42, 92),
+            pace: clampAttr(p.attributes.pace + (deltaOvr < 0 ? deltaOvr : deltaOvr)),
+            shooting: clampAttr(p.attributes.shooting + deltaOvr),
+            passing: clampAttr(p.attributes.passing + (deltaOvr < 0 ? 0 : deltaOvr)),
+            dribbling: clampAttr(p.attributes.dribbling + deltaOvr),
+            defending: clampAttr(p.attributes.defending + deltaOvr),
+            physical: clampAttr(p.attributes.physical + deltaOvr),
+          }
+        : p.attributes;
+
     players[pid] = {
       ...p,
       clubId: nextClubId,
+      attributes: nextAttrs,
       salary: nextSalary,
+      contractUntil: nextContractUntil,
       releaseClause: nextClause,
       transferListed: nextTransferListed,
       loanedFromClubId: loanedFrom,
@@ -717,13 +972,15 @@ export function resolveSeasonPromotionAndRelegation(state: GameState): {
       loanFee: loanedFrom ? p.loanFee : undefined,
       loanBuyOption: loanedFrom ? p.loanBuyOption : undefined,
       loanRecallAllowed: loanedFrom ? p.loanRecallAllowed : undefined,
-      age: p.age + 1,
-      retiringAtSeasonEnd: retiringNow ? true : p.age + 1 >= 36,
+      age: nextAge,
+      retiringAtSeasonEnd: retiringNow ? true : nextAge >= 36,
       consecutiveBenchMatches: 0,
       consecutiveTribuneMatches: 0,
       contractFrozen: false,
       freshness: 92,
+      form: 68,
       matchRust: 10,
+      injuryDaysRemaining: 0,
       suspensionMatches: 0,
       seasonStats: {
         appearances: 0,
@@ -767,9 +1024,93 @@ export function resolveSeasonPromotionAndRelegation(state: GameState): {
     summaryLines.push(`Bosman-Wechsel: ${p.firstName} ${p.lastName} -> ${targetClub.shortName}`);
   }
 
+  // Ensure every club keeps >= 18 players & >= 2 goalkeepers after retirements/expirations
+  let synthIdx = 1;
+  for (const cid of Object.keys(clubs)) {
+    let c = clubs[cid];
+    const currentGks = c.rosterIds.filter((id) => players[id]?.primaryPosition === 'TW').length;
+    const neededGks = Math.max(0, 2 - currentGks);
+    const addSynth = (pos: Player['primaryPosition']) => {
+      const id = `p-s${nextSeasonStart}-${cid}-${synthIdx++}`;
+      const ovr = c.tier === 1 ? 70 : c.tier === 2 ? 64 : c.tier === 3 ? 58 : 52;
+      players[id] = {
+        id,
+        firstName: 'Nachwuchs',
+        lastName: `Talent ${synthIdx}`,
+        age: 19,
+        nationalityCode: c.countryCode,
+        clubId: c.id,
+        primaryPosition: pos,
+        positions: [pos],
+        attributes: {
+          overall: ovr,
+          pace: pos === 'TW' ? ovr - 18 : ovr,
+          shooting: pos === 'TW' ? ovr - 28 : ovr - 4,
+          passing: ovr - 3,
+          dribbling: pos === 'TW' ? ovr - 18 : ovr - 2,
+          defending: pos === 'TW' || pos === 'IV' ? ovr + 2 : ovr - 12,
+          physical: ovr,
+        },
+        potential: ovr + 8,
+        isWonderkid: false,
+        marketValue: c.tier === 1 ? 900000 : c.tier === 2 ? 250000 : c.tier === 3 ? 110000 : 45000,
+        salary: c.tier === 1 ? 300000 : c.tier === 2 ? 120000 : c.tier === 3 ? 60000 : 28000,
+        contractUntil: nextSeasonStart + 2,
+        form: 68,
+        freshness: 94,
+        morale: 74,
+        matchRust: 8,
+        personality: 'Profi',
+        injuryDaysRemaining: 0,
+        suspensionMatches: 0,
+        seasonStats: {
+          appearances: 0,
+          goals: 0,
+          assists: 0,
+          cleanSheets: 0,
+          yellowCards: 0,
+          yellowRedCards: 0,
+          redCards: 0,
+          minutesPlayed: 0,
+        },
+        scoutingByClub: {},
+      };
+      c = { ...c, rosterIds: [...c.rosterIds, id] };
+    };
+    for (let g = 0; g < neededGks; g++) addSynth('TW');
+    const fillPos: Player['primaryPosition'][] = ['IV', 'ZM', 'LV', 'ST'];
+    let k = 0;
+    while (c.rosterIds.length < 18) {
+      addSynth(fillPos[k % fillPos.length]);
+      k++;
+    }
+    const reserveIds = cid === userClubId ? new Set(state.reserveTeam?.playerIds ?? []) : new Set<string>();
+    const eligibleForLineup = {
+      ...c,
+      rosterIds: c.rosterIds.filter((id) => !reserveIds.has(id)),
+    };
+    clubs[cid] = {
+      ...c,
+      tactics: autoPickLineup(eligibleForLineup, players, c.tactics.formation),
+    };
+  }
+
+  // Staff-Verträge fortschreiben
+  const staff = { ...state.staff };
+  for (const sid of Object.keys(staff)) {
+    const s = staff[sid];
+    if (!s || !s.clubId) continue;
+    if (s.contractUntil <= nextSeasonStart) {
+      staff[sid] = {
+        ...s,
+        contractUntil: nextSeasonStart + (s.clubId === userClubId ? 1 : 2),
+      };
+    }
+  }
+
   // Increment Ewige Tabelle seasons & titles
   const nextAllTime = (state.allTimeTable ?? []).map((row) => {
-    const isBl1Champ = leagues['de-bl1']?.table[0]?.clubId === row.clubId;
+    const isBl1Champ = freshLeagues['de-bl1']?.table[0]?.clubId === row.clubId;
     return {
       ...row,
       seasons: row.seasons + 1,
@@ -783,7 +1124,7 @@ export function resolveSeasonPromotionAndRelegation(state: GameState): {
     ? Math.max(
         50,
         ...userClubNow.staffIds
-          .map((id) => state.staff[id])
+          .map((id) => staff[id])
           .filter((s) => s && (s.role === 'Jugendleiter' || s.role === 'Jugendscout'))
           .map((s) => s.attributes?.jugend ?? s.skill)
       )
@@ -811,6 +1152,97 @@ export function resolveSeasonPromotionAndRelegation(state: GameState): {
     ? leagues[userClubNow.leagueId]?.fixtures.find((f) => f.matchday === 1)?.date
     : undefined;
   const newSeasonStartDate = userStartDate ?? `${nextSeasonStart}-08-22`;
+  const userPromoted = Boolean(userClubNow && userPrevTier !== undefined && userClubNow.tier < userPrevTier);
+  const userRelegated = Boolean(userClubNow && userPrevTier !== undefined && userClubNow.tier > userPrevTier);
+
+  // Gestufte Saisonziele auswerten & Prämien auszahlen
+  let nextSponsors = state.sponsors;
+  let nextFinances = {
+    ...state.finances,
+    pointsDeductedThisSeason: 0,
+    taxLedger: userClubNow ? createInitialTaxLedger(userClubNow) : state.finances.taxLedger,
+  };
+  let nextBoard = board;
+  const seasonEndLogs = [...extraLogs];
+
+  if (userClubNow && manager.currentClubId) {
+    const activeUserClubId = manager.currentClubId;
+    const evalObj = evaluateTieredObjectivesProgress(stateWithFreshTables, true);
+    if (evalObj) {
+      let bonusCash = 0;
+      let bonusConf = 0;
+      let bonusRep = 0;
+      for (const item of [evalObj.pflicht, evalObj.wunsch, evalObj.bonus]) {
+        if (item.status === 'ERREICHT') {
+          bonusCash += item.rewardBudget;
+          bonusConf += item.rewardConfidence;
+          bonusRep += item.rewardReputation;
+          summaryLines.push(`Ziel erreicht (${item.tier}): ${item.label} (+${item.rewardBudget.toLocaleString('de-DE')} €)`);
+        }
+      }
+      if (bonusCash > 0) {
+        clubs[activeUserClubId] = {
+          ...clubs[activeUserClubId],
+          transferBudget: clubs[activeUserClubId].transferBudget + bonusCash,
+        };
+      }
+      nextBoard = {
+        ...nextBoard,
+        confidence: Math.max(10, Math.min(100, nextBoard.confidence + bonusConf - (evalObj.pflicht.status === 'VERFEHLT' ? 12 : 0))),
+      };
+      manager = {
+        ...manager,
+        reputation: Math.max(0, Math.min(100, manager.reputation + bonusRep)),
+      };
+      if (evalObj.pflicht.status === 'VERFEHLT') {
+        const missedRes = triggerSponsorExitClauses(
+          { ...state, clubs, sponsors: nextSponsors, logbook: seasonEndLogs },
+          'ZIEL_VERFEHLT'
+        );
+        nextSponsors = missedRes.state.sponsors;
+        if (missedRes.terminatedNames.length > 0) {
+          summaryLines.push(`Sponsor-Klausel ausgelöst: ${missedRes.terminatedNames.join(', ')}`);
+        }
+      }
+    }
+
+    if (userRelegated) {
+      const relExit = triggerSponsorExitClauses(
+        { ...state, clubs, sponsors: nextSponsors, logbook: seasonEndLogs },
+        'ABSTIEG'
+      );
+      nextSponsors = relExit.state.sponsors;
+      if (relExit.terminatedNames.length > 0) {
+        summaryLines.push(`Abstiegsklausel Sponsor: ${relExit.terminatedNames.join(', ')}`);
+      }
+    }
+
+    // Auslaufende Sponsorenverträge entfernen & neue reputationsgestaffelte Angebote erstellen
+    const activeMain =
+      nextSponsors.mainSponsor && nextSponsors.mainSponsor.contractUntilSeason > nextSeasonStart
+        ? nextSponsors.mainSponsor
+        : null;
+    const activeCos = (nextSponsors.coSponsors ?? []).filter((c) => c.contractUntilSeason > nextSeasonStart);
+    nextSponsors = {
+      ...nextSponsors,
+      mainSponsor: activeMain,
+      shirt: activeMain,
+      coSponsors: activeCos,
+      stadium: activeCos.find((c) => c.category === 'STADION') ?? null,
+      kit: activeCos.find((c) => c.category === 'AUSRUESTER') ?? null,
+      availableOffers: generateSponsorOffers(clubs[activeUserClubId], nextSeasonStart, trophies.length),
+    };
+
+    nextBoard = {
+      ...nextBoard,
+      tieredObjectives: buildTieredSeasonObjectives(
+        clubs[activeUserClubId],
+        leagues[clubs[activeUserClubId].leagueId],
+        nextSeasonStart,
+        nextBoard.seasonObjective
+      ),
+    };
+  }
 
   const nextState: GameState = {
     ...state,
@@ -818,22 +1250,43 @@ export function resolveSeasonPromotionAndRelegation(state: GameState): {
     currentMatchday: 1,
     currentDate: newSeasonStartDate,
     manager,
+    board: nextBoard,
     leagues,
     clubs,
     players,
+    staff,
     trophies,
+    sponsors: nextSponsors,
     allTimeTable: nextAllTime,
     lastMatchContextForPk: null,
+    activeLiveMatch: null,
+    activePressConference: null,
+    activeDisciplineCase: null,
+    activeMediaEvent: null,
     uefaCoefficients: uefaRes.coefficients,
     seasonAwards,
     hallOfFame,
     seasonArchive: [archiveSnapshot, ...(state.seasonArchive ?? [])],
     youthAcademy: nextYouth,
+    merchandising: state.merchandising
+      ? {
+          ...state.merchandising,
+          totalRevenueSeason: 0,
+          lastWeeklyRevenue: 0,
+          items: state.merchandising.items.map((it) => ({ ...it, unitsSoldSeason: 0, revenueSeason: 0 })),
+        }
+      : undefined,
+    attendance: state.attendance
+      ? {
+          ...state.attendance,
+          totalTicketRevenueSeason: 0,
+        }
+      : undefined,
     partnerships: (state.partnerships ?? []).map((pt) => ({ ...pt, loanedPlayerIds: [] })),
-    finances: { ...state.finances, pointsDeductedThisSeason: 0 },
+    finances: nextFinances,
     updatedAt: new Date().toISOString(),
     logbook: [
-      ...extraLogs,
+      ...seasonEndLogs,
       {
         id: `log-season-${nextSeasonStart}`,
         date: newSeasonStartDate,
@@ -846,5 +1299,18 @@ export function resolveSeasonPromotionAndRelegation(state: GameState): {
     ],
   };
 
-  return { nextState, summaryLines };
+  nextState.finances = {
+    ...nextState.finances,
+    licensingAudit: evaluateLicensingAudit(nextState),
+  };
+
+  return {
+    nextState,
+    summaryLines,
+    previousStandingsByLeague,
+    userPreviousLeagueId: userPrevLeagueId,
+    userFinalRank,
+    userPromoted,
+    userRelegated,
+  };
 }

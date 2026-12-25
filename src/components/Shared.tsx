@@ -17,7 +17,7 @@ export const AppLogo: React.FC<{ size?: 'sm' | 'md' | 'lg'; className?: string }
   const cls = size === 'sm' ? 'w-7 h-7' : size === 'lg' ? 'w-11 h-11' : 'w-9 h-9';
   return (
     <div
-      className={`${cls} rounded-lg bg-zinc-200/95 p-1 flex items-center justify-center shrink-0 border border-zinc-700 ${className}`}
+      className={`${cls} rounded-sm bg-zinc-200/95 p-1 flex items-center justify-center shrink-0 border border-zinc-700 ${className}`}
     >
       <img
         src="./logo.png"
@@ -46,7 +46,7 @@ export const ClubBadge: React.FC<{
   if (badgeUrl && !imgFailed) {
     return (
       <div
-        className={`${cls} rounded-lg bg-zinc-900 border border-zinc-700 flex items-center justify-center shrink-0 overflow-hidden p-0.5`}
+        className={`${cls} rounded-sm bg-zinc-900 border border-zinc-700 flex items-center justify-center shrink-0 overflow-hidden p-0.5`}
       >
         <img
           src={badgeUrl}
@@ -191,14 +191,14 @@ export const ImportDataModal: React.FC<{
           </div>
           <button
             onClick={handleClose}
-            className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800"
+            className="p-1.5 rounded-sm text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         <div className="p-5 space-y-4">
-          <div className="rounded-lg bg-[#0b0d10] border border-dashed border-zinc-700 p-5 text-center space-y-2.5">
+          <div className="rounded-sm bg-[#0b0d10] border border-dashed border-zinc-700 p-5 text-center space-y-2.5">
             <p className="text-xs text-zinc-400">
               Unterstützt <strong className="text-zinc-200">.xlsx</strong>,{' '}
               <strong className="text-zinc-200">.xls</strong>,{' '}
@@ -208,14 +208,14 @@ export const ImportDataModal: React.FC<{
             </p>
             <button
               onClick={handleChooseFile}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-zinc-200 hover:bg-white text-zinc-950 text-xs font-semibold"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-sm bg-zinc-200 hover:bg-white text-zinc-950 text-xs font-semibold"
             >
               <Upload className="w-3.5 h-3.5" /> Datei auswählen
             </button>
           </div>
 
           {error && (
-            <div className="rounded-lg border border-rose-800 bg-rose-950/60 px-3 py-2 text-xs text-rose-200 flex items-center gap-2">
+            <div className="rounded-sm border border-rose-800 bg-rose-950/60 px-3 py-2 text-xs text-rose-200 flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0" /> {error}
             </div>
           )}
@@ -286,7 +286,7 @@ export const ImportDataModal: React.FC<{
               })()}
 
               {preview.clubUpdates.length > 0 && (
-                <div className="rounded-lg border border-zinc-800 bg-[#0b0d10] p-2.5 max-h-28 overflow-y-auto text-xs space-y-1">
+                <div className="rounded-sm border border-zinc-800 bg-[#0b0d10] p-2.5 max-h-28 overflow-y-auto text-xs space-y-1">
                   {preview.clubUpdates.slice(0, 6).map((c) => (
                     <div key={c.clubId} className="flex items-center justify-between gap-2 text-zinc-300">
                       <span className="truncate">
@@ -304,7 +304,7 @@ export const ImportDataModal: React.FC<{
               )}
 
               {preview.players.length > 0 && (
-                <div className="rounded-lg border border-zinc-800 bg-[#0b0d10] p-2.5 max-h-28 overflow-y-auto text-xs space-y-1">
+                <div className="rounded-sm border border-zinc-800 bg-[#0b0d10] p-2.5 max-h-28 overflow-y-auto text-xs space-y-1">
                   {preview.players.slice(0, 5).map((p, idx) => (
                     <div key={idx} className="flex items-center justify-between text-zinc-300">
                       <span>
@@ -319,7 +319,7 @@ export const ImportDataModal: React.FC<{
               )}
 
               {preview.rejectedEntries.length > 0 && (
-                <div className="rounded-lg border border-amber-800/70 bg-amber-950/40 p-2.5 text-[11px] text-amber-200 max-h-24 overflow-y-auto space-y-0.5">
+                <div className="rounded-sm border border-amber-800/70 bg-amber-950/40 p-2.5 text-[11px] text-amber-200 max-h-24 overflow-y-auto space-y-0.5">
                   <div className="font-semibold">
                     Übersprungene Zeilen ({preview.rejectedEntries.length}):
                   </div>
@@ -335,7 +335,7 @@ export const ImportDataModal: React.FC<{
         <div className="px-5 py-3.5 border-t border-zinc-800 bg-[#0b0d10] flex items-center justify-end gap-2">
           <button
             onClick={handleClose}
-            className="px-3.5 py-1.5 rounded-lg border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-xs font-medium text-zinc-200"
+            className="px-3.5 py-1.5 rounded-sm border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-xs font-medium text-zinc-200"
           >
             Abbrechen
           </button>
@@ -344,7 +344,7 @@ export const ImportDataModal: React.FC<{
             disabled={
               !preview || (preview.clubUpdates.length === 0 && preview.players.length === 0)
             }
-            className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 disabled:opacity-40 text-white text-xs font-medium"
+            className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-sm bg-emerald-700 hover:bg-emerald-600 disabled:opacity-40 text-white text-xs font-medium"
           >
             <CheckCircle2 className="w-3.5 h-3.5" /> Übernehmen
           </button>

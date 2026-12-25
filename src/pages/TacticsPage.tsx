@@ -17,6 +17,7 @@ import {
   autoPickLineup,
   calculateTeamMatchRatings,
   FORMATIONS,
+  getFormationFamiliarity,
   getTacticsImpactSummary,
 } from '../engine';
 import { PositionPill } from '../components/Shared';
@@ -204,7 +205,7 @@ export const TacticsPage: React.FC = () => {
   return (
     <div className="max-w-6xl mx-auto space-y-4">
       {/* Main Tactics Controls */}
-      <div className="bg-[#12151a] border border-zinc-800 rounded-xl p-4 space-y-3.5">
+      <div className="bg-[#12151a] border border-zinc-800 rounded p-4 space-y-3.5">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div className="flex flex-wrap items-end gap-2.5">
             <div>
@@ -212,11 +213,11 @@ export const TacticsPage: React.FC = () => {
               <select
                 value={currentFormation}
                 onChange={(e) => changeFormation(e.target.value as FormationName)}
-                className="px-2.5 py-1.5 rounded-lg bg-[#0b0d10] border border-zinc-700 text-xs font-semibold text-zinc-100"
+                className="px-2.5 py-1.5 rounded-sm bg-[#0b0d10] border border-zinc-700 text-xs font-semibold text-zinc-100"
               >
                 {ALL_FORMATIONS.map((f) => (
                   <option key={f} value={f}>
-                    {f}
+                    {f} ({getFormationFamiliarity(club, f)}%)
                   </option>
                 ))}
               </select>
@@ -226,7 +227,7 @@ export const TacticsPage: React.FC = () => {
               <select
                 value={club.tactics.style}
                 onChange={(e) => updateTacticField('style', e.target.value as TacticalStyle)}
-                className="px-2.5 py-1.5 rounded-lg bg-[#0b0d10] border border-zinc-700 text-xs font-semibold text-zinc-100"
+                className="px-2.5 py-1.5 rounded-sm bg-[#0b0d10] border border-zinc-700 text-xs font-semibold text-zinc-100"
               >
                 {ALL_TACTICAL_STYLES.map((s) => (
                   <option key={s} value={s}>
@@ -240,7 +241,7 @@ export const TacticsPage: React.FC = () => {
               <select
                 value={club.tactics.pressing ?? 'Normal'}
                 onChange={(e) => updateTacticField('pressing', e.target.value as PressingIntensity)}
-                className="px-2.5 py-1.5 rounded-lg bg-[#0b0d10] border border-zinc-700 text-xs text-zinc-100"
+                className="px-2.5 py-1.5 rounded-sm bg-[#0b0d10] border border-zinc-700 text-xs text-zinc-100"
               >
                 {PRESSING_OPTS.map((o) => (
                   <option key={o} value={o}>
@@ -254,7 +255,7 @@ export const TacticsPage: React.FC = () => {
               <select
                 value={club.tactics.tempo ?? 'Normal'}
                 onChange={(e) => updateTacticField('tempo', e.target.value as TempoSetting)}
-                className="px-2.5 py-1.5 rounded-lg bg-[#0b0d10] border border-zinc-700 text-xs text-zinc-100"
+                className="px-2.5 py-1.5 rounded-sm bg-[#0b0d10] border border-zinc-700 text-xs text-zinc-100"
               >
                 {TEMPO_OPTS.map((o) => (
                   <option key={o} value={o}>
@@ -268,7 +269,7 @@ export const TacticsPage: React.FC = () => {
               <select
                 value={club.tactics.passingRisk ?? 'Ausgewogen'}
                 onChange={(e) => updateTacticField('passingRisk', e.target.value as PassingRisk)}
-                className="px-2.5 py-1.5 rounded-lg bg-[#0b0d10] border border-zinc-700 text-xs text-zinc-100"
+                className="px-2.5 py-1.5 rounded-sm bg-[#0b0d10] border border-zinc-700 text-xs text-zinc-100"
               >
                 {PASS_OPTS.map((o) => (
                   <option key={o} value={o}>
@@ -282,7 +283,7 @@ export const TacticsPage: React.FC = () => {
               <select
                 value={club.tactics.defensiveLine ?? 'Normal'}
                 onChange={(e) => updateTacticField('defensiveLine', e.target.value as DefensiveLine)}
-                className="px-2.5 py-1.5 rounded-lg bg-[#0b0d10] border border-zinc-700 text-xs text-zinc-100"
+                className="px-2.5 py-1.5 rounded-sm bg-[#0b0d10] border border-zinc-700 text-xs text-zinc-100"
               >
                 {LINE_OPTS.map((o) => (
                   <option key={o} value={o}>
@@ -296,7 +297,7 @@ export const TacticsPage: React.FC = () => {
               <select
                 value={club.tactics.tackling ?? 'Normal'}
                 onChange={(e) => updateTacticField('tackling', e.target.value as TacklingIntensity)}
-                className="px-2.5 py-1.5 rounded-lg bg-[#0b0d10] border border-zinc-700 text-xs text-zinc-100"
+                className="px-2.5 py-1.5 rounded-sm bg-[#0b0d10] border border-zinc-700 text-xs text-zinc-100"
               >
                 {TACKLE_OPTS.map((o) => (
                   <option key={o} value={o}>
@@ -310,7 +311,7 @@ export const TacticsPage: React.FC = () => {
               <select
                 value={club.philosophy ?? 'Keine Vorgabe'}
                 onChange={(e) => changePhilosophy(e.target.value as ClubPhilosophy)}
-                className="px-2.5 py-1.5 rounded-lg bg-[#0b0d10] border border-zinc-700 text-xs text-zinc-100"
+                className="px-2.5 py-1.5 rounded-sm bg-[#0b0d10] border border-zinc-700 text-xs text-zinc-100"
               >
                 {DNA_OPTS.map((o) => (
                   <option key={o} value={o}>
@@ -323,7 +324,7 @@ export const TacticsPage: React.FC = () => {
 
           <button
             onClick={autoFill}
-            className="px-3.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold flex items-center gap-1.5"
+            className="px-3.5 py-1.5 rounded-sm bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold flex items-center gap-1.5"
           >
             <RefreshCw className="w-3.5 h-3.5" /> Beste Elf
           </button>
@@ -348,7 +349,10 @@ export const TacticsPage: React.FC = () => {
                   {ch.label}
                 </span>
               ))}
-              <span className="px-2 py-0.5 rounded border border-zinc-800 bg-[#0b0d10] text-zinc-400">
+              <span className="px-2 py-0.5 rounded-sm border border-zinc-800 bg-[#0b0d10] text-zinc-300">
+                Eingespieltheit ({currentFormation}): {getFormationFamiliarity(club, currentFormation)}%
+              </span>
+              <span className="px-2 py-0.5 rounded-sm border border-zinc-800 bg-[#0b0d10] text-zinc-400">
                 Energie ×{impact.energyDrainMult} • Karten ×{impact.cardRiskMult}
               </span>
             </div>
@@ -419,7 +423,7 @@ export const TacticsPage: React.FC = () => {
           })}
         </section>
 
-        <section className="lg:col-span-5 bg-[#12151a] border border-zinc-800 rounded-xl p-4 flex flex-col gap-4 max-h-[580px] overflow-y-auto">
+        <section className="lg:col-span-5 bg-[#12151a] border border-zinc-800 rounded p-4 flex flex-col gap-4 max-h-[580px] overflow-y-auto">
           <div className="flex items-center justify-between">
             <div>
               <h3 className="text-sm font-semibold text-zinc-100">
@@ -452,7 +456,7 @@ export const TacticsPage: React.FC = () => {
               <div
                 key={p.id}
                 onClick={() => activeSlotId && assignPlayerToSlot(p.id)}
-                className={`px-3 py-2 rounded-lg border flex items-center justify-between text-xs ${
+                className={`px-3 py-2 rounded-sm border flex items-center justify-between text-xs ${
                   activeSlotId
                     ? 'bg-emerald-950/30 border-emerald-800 hover:border-emerald-500 cursor-pointer'
                     : 'bg-[#0b0d10] border-zinc-800'
@@ -494,7 +498,7 @@ export const TacticsPage: React.FC = () => {
               <div
                 key={p.id}
                 onClick={() => activeSlotId && assignPlayerToSlot(p.id)}
-                className={`px-3 py-2 rounded-lg border flex items-center justify-between text-xs ${
+                className={`px-3 py-2 rounded-sm border flex items-center justify-between text-xs ${
                   activeSlotId
                     ? 'bg-[#0b0d10] border-zinc-700 hover:border-emerald-500 cursor-pointer'
                     : 'bg-[#0b0d10] border-zinc-800'

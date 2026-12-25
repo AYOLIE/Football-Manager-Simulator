@@ -1,5 +1,6 @@
 import type { AgentAgendaType, GameState, InboxMessage, WishlistProfile } from '../types';
 import { applyClubFanDelta } from './financeAndSponsors';
+import { answerMediaScandalEvent, resolveDisciplineCase } from './dressingRoomAndMedia';
 
 const AGENT_AGENDAS: ReadonlyArray<{ key: AgentAgendaType; label: string }> = [
   { key: 'PROVISION_MAXIMIEREN', label: 'Agenda: Hohe Beraterprovision' },
@@ -213,6 +214,76 @@ export function generateWeeklyInboxMessages(state: GameState): InboxMessage[] {
   return existing.slice(0, 40);
 }
 
+/**
+ * Überträgt offene Disziplin-/Skandal-Fälle und Medien-Ereignisse direkt in das Postfach,
+ * damit keine kritischen Entscheidungen in versteckten Unterseiten untergehen.
+ * Bewusst OHNE effectHint/Spoiler auf den Antwortoptionen.
+ */
+export function syncIncidentMessagesToInbox(state: GameState): GameState {
+  const existing = [...(state.inbox ?? [])];
+  let changed = false;
+
+  const dc = state.activeDisciplineCase;
+  if (dc && !dc.resolved) {
+    const msgId = `msg-disc-${dc.id}`;
+    if (!existing.some((m) => m.id === msgId)) {
+      const options = [
+        { id: 'disc:FINE', label: 'Geldstrafe verhängen' },
+        { id: 'disc:SUSPEND', label: 'Intern suspendieren (2 Spiele)' },
+        ...(dc.severity === 'DOPING_VERSTOSS'
+          ? [{ id: 'disc:REPORT_OFFICIAL', label: 'Offiziell beim Verband melden' }]
+          : []),
+        { id: 'disc:COVER_UP', label: 'Intern vertuschen' },
+      ];
+      existing.unshift({
+        id: msgId,
+        date: dc.date || state.currentDate,
+        senderType: 'DISZIPLIN_SKANDAL',
+        senderName:
+          dc.severity === 'DOPING_VERSTOSS'
+            ? 'Medizinische Abteilung & Compliance'
+            : 'Teammanagement / Disziplin',
+        subject: dc.headline,
+        body: dc.description,
+        read: false,
+        resolved: false,
+        relatedPlayerId: dc.playerId,
+        disciplineCaseId: dc.id,
+        disciplineSeverity: dc.severity,
+        isImportantStop: true,
+        options,
+      });
+      changed = true;
+    }
+  }
+
+  const ev = state.activeMediaEvent;
+  if (ev && !ev.resolved && ev.options.length > 0) {
+    const msgId = `msg-media-${ev.id}`;
+    if (!existing.some((m) => m.id === msgId)) {
+      existing.unshift({
+        id: msgId,
+        date: ev.date || state.currentDate,
+        senderType: 'DISZIPLIN_SKANDAL',
+        senderName: 'Pressestelle / Umfeld',
+        subject: ev.headline,
+        body: ev.description,
+        read: false,
+        resolved: false,
+        mediaEventId: ev.id,
+        isImportantStop: true,
+        options: ev.options.map((opt) => ({
+          id: `media:${opt.id}`,
+          label: `${opt.label} — „${opt.quote}“`,
+        })),
+      });
+      changed = true;
+    }
+  }
+
+  return changed ? { ...state, inbox: existing.slice(0, 45) } : state;
+}
+
 export function markInboxMessageRead(state: GameState, messageId: string): GameState {
   return {
     ...state,
@@ -224,6 +295,40 @@ export function replyToInboxMessage(state: GameState, messageId: string, optionI
   const inbox = state.inbox ?? [];
   const msg = inbox.find((m) => m.id === messageId);
   if (!msg || msg.resolved) return state;
+
+  // Handle Disziplin- & Skandal-Entscheidungen direkt im Postfach
+  if (optionId.startsWith('disc:')) {
+    const action = optionId.slice(5) as 'FINE' | 'SUSPEND' | 'REPORT_OFFICIAL' | 'COVER_UP';
+    const res = resolveDisciplineCase(state, action);
+    return {
+      ...res.state,
+      inbox: (res.state.inbox ?? inbox).map((m) =>
+        m.id === messageId
+          ? { ...m, read: true, resolved: true, outcomeSummary: res.summary }
+          : m
+      ),
+    };
+  }
+
+  // Handle Medien-/Leak-Entscheidungen direkt im Postfach
+  if (optionId.startsWith('media:')) {
+    const rawOptId = optionId.slice(6);
+    const chosen = msg.options?.find((o) => o.id === optionId);
+    const updated = answerMediaScandalEvent(state, rawOptId);
+    return {
+      ...updated,
+      inbox: (updated.inbox ?? inbox).map((m) =>
+        m.id === messageId
+          ? {
+              ...m,
+              read: true,
+              resolved: true,
+              outcomeSummary: chosen ? `Statement abgegeben: ${chosen.label}` : 'Statement abgegeben.',
+            }
+          : m
+      ),
+    };
+  }
 
   const clubId = state.manager.currentClubId;
   const clubs = { ...state.clubs };

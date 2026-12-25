@@ -22,17 +22,22 @@ import { ALL_STAFF_ROLES } from '../types';
 import { COUNTRIES_LIST, COUNTRIES_MAP } from './countries';
 import { FIRST_NAMES, LAST_NAMES } from './names';
 import { ALL_CLUB_SEEDS, LEAGUE_SEEDS, type ClubSeed } from './clubsSeed';
-import { autoPickLineup } from '../engine/tactics';
+import { autoPickLineup, createInitialFormationFamiliarity } from '../engine/tactics';
 import { computeMatchdayDate } from '../engine/competition';
 import { buildAllSeasonTournaments } from '../engine/tournaments';
 import { buildTimetableFromPlan, ensureThreeSlotDay } from '../engine/training';
 import { createInitialReserveTeam, createInitialYouthAcademy } from '../engine/youthAndReserve';
 import {
+  buildTieredSeasonObjectives,
   computeInitialFanBase,
+  createDefaultJerseyDesign,
   createInitialAttendanceState,
   createInitialFinances,
+  createInitialGovernanceState,
   createInitialMerchandising,
   createInitialSponsors,
+  createInitialTaxLedger,
+  evaluateLicensingAudit,
 } from '../engine/financeAndSponsors';
 import { computeDressingRoom } from '../engine/dressingRoomAndMedia';
 import {
@@ -43,6 +48,7 @@ import {
 } from '../engine/historyCoefficientsAwards';
 import { computeRoleSpecificAttributes } from '../engine/staffEngine';
 import { createInitialScoutingNetwork } from '../engine/scouting';
+import { createInitialPreseasonEvents } from '../engine/phase6DepthAndHistory';
 import { createDefaultWishlistProfile, createInitialInbox } from '../engine/inboxEngine';
 
 function mulberry32(seed: number): () => number {
@@ -435,17 +441,19 @@ function buildPromotionRelegationRule(leagueId: string): PromotionRelegationRule
         directPromotionCount: 2, // 1, 2
         promotionPlayoffRanks: [3], // Relegation vs 2. BL 16.
         promotionTargetLeagueId: 'de-bl2',
-        directRelegationCount: 4, // 17-20
+        directRelegationCount: 5, // 16-20 -> 1 Absteiger pro Regionalliga-Staffel
         relegationPlayoffRanks: [],
         relegationTargetLeagueIds: ['de-rl-nord', 'de-rl-nordost', 'de-rl-west', 'de-rl-suedwest', 'de-rl-bayern'],
         disallowReserveTeams: true,
       };
+    case 'de-rl-nord':
+    case 'de-rl-nordost':
     case 'de-rl-west':
     case 'de-rl-suedwest':
     case 'de-rl-bayern':
       return {
         leagueId,
-        directPromotionCount: 1,
+        directPromotionCount: 1, // Jeder Regionalliga-Meister steigt direkt in die 3. Liga auf
         promotionPlayoffRanks: [],
         promotionTargetLeagueId: 'de-l3',
         directRelegationCount: 2,
@@ -453,19 +461,6 @@ function buildPromotionRelegationRule(leagueId: string): PromotionRelegationRule
         relegationTargetLeagueIds: [],
         disallowReserveTeams: true,
         regionalligaChampionMode: 'DIRECT',
-      };
-    case 'de-rl-nord':
-    case 'de-rl-nordost':
-      return {
-        leagueId,
-        directPromotionCount: 0,
-        promotionPlayoffRanks: [1], // Aufstiegs-Playoff für den 4. Aufstiegsplatz
-        promotionTargetLeagueId: 'de-l3',
-        directRelegationCount: 2,
-        relegationPlayoffRanks: [],
-        relegationTargetLeagueIds: [],
-        disallowReserveTeams: true,
-        regionalligaChampionMode: 'PLAYOFF_ROTATION',
       };
     default:
       return {
@@ -579,12 +574,12 @@ export function generateWorld(options: GenerateWorldOptions): GameState {
       const age = 17 + Math.floor(rng() * 17); // 17..33
       const baseOvr =
         clubSeed.tier === 1
-          ? clamp(clubSeed.reputation - 8 + (rng() - 0.45) * 14, 66, 92)
+          ? clamp(73 + (clubSeed.reputation - 72) * 0.52 + (rng() - 0.5) * 9, 68, 90)
           : clubSeed.tier === 2
-            ? clamp(clubSeed.reputation - 1 + (rng() - 0.5) * 11, 59, 78)
+            ? clamp(66 + (clubSeed.reputation - 63) * 0.52 + (rng() - 0.5) * 8, 61, 76)
             : clubSeed.tier === 3
-              ? clamp(clubSeed.reputation + 2 + (rng() - 0.5) * 10, 54, 72)
-              : clamp(clubSeed.reputation + 12 + (rng() - 0.5) * 11, 47, 65);
+              ? clamp(60 + (clubSeed.reputation - 56) * 0.55 + (rng() - 0.5) * 8, 55, 70)
+              : clamp(53 + (clubSeed.reputation - 41) * 0.55 + (rng() - 0.5) * 8, 48, 63);
       // Age adjustment
       const ageMod = age <= 19 ? -4 : age <= 21 ? -2 : age <= 28 ? +1 : age >= 32 ? -2 : 0;
       const overall = clamp(baseOvr + ageMod, 45, 93);
@@ -864,7 +859,7 @@ export function generateWorld(options: GenerateWorldOptions): GameState {
   const safeNat = COUNTRIES_MAP[options.managerNationality] ? options.managerNationality : 'DE';
 
   const baseState: GameState = {
-    version: '0.4.1',
+    version: '0.5.0',
     saveId,
     saveName: options.saveName?.trim() || `${safeManagerName} – ${startClub.shortName}`,
     createdAt: nowIso,
@@ -975,6 +970,11 @@ export function generateWorld(options: GenerateWorldOptions): GameState {
     recentPressQuestionIds: [],
     seasonArchive: [],
     engineErrorLog: [],
+    jerseyDesign: createDefaultJerseyDesign(startClub),
+    governance: createInitialGovernanceState(startClub),
+    preseasonEvents: createInitialPreseasonEvents(),
+    mediaColumns: [],
+    milestones: [],
     logbook: [
       {
         id: `log-start-${seasonStartYear}`,
@@ -988,6 +988,13 @@ export function generateWorld(options: GenerateWorldOptions): GameState {
     ],
   };
 
+  baseState.board.tieredObjectives = buildTieredSeasonObjectives(
+    startClub,
+    startLeague,
+    seasonStartYear,
+    seasonObjective
+  );
+  baseState.finances.licensingAudit = evaluateLicensingAudit(baseState);
   baseState.dressingRoom = computeDressingRoom(startClub, baseState, 76);
   baseState.inbox = createInitialInbox(baseState);
   return baseState;
@@ -1053,9 +1060,20 @@ export function ensureSaveCompatibility(raw: GameState): GameState {
     }
   }
 
+  const updatedLeagues = { ...raw.leagues };
+  for (const lid of ['de-l3', 'de-rl-nord', 'de-rl-nordost', 'de-rl-west', 'de-rl-suedwest', 'de-rl-bayern']) {
+    if (updatedLeagues[lid]) {
+      updatedLeagues[lid] = {
+        ...updatedLeagues[lid],
+        rules: buildPromotionRelegationRule(lid),
+      };
+    }
+  }
+
   const base: GameState = {
     ...raw,
-    version: '0.4.1',
+    version: '0.5.0',
+    leagues: updatedLeagues,
     clubs: updatedClubs,
     players: updatedPlayers,
     staff: updatedStaff,
@@ -1107,7 +1125,48 @@ export function ensureSaveCompatibility(raw: GameState): GameState {
     recentPressQuestionIds: raw.recentPressQuestionIds ?? [],
     seasonArchive: raw.seasonArchive ?? [],
     engineErrorLog: raw.engineErrorLog ?? [],
+    summerBreak: raw.summerBreak ?? null,
+    jerseyDesign: raw.jerseyDesign ?? createDefaultJerseyDesign(club),
+    governance: raw.governance ?? createInitialGovernanceState(club),
+    preseasonEvents: raw.preseasonEvents ?? createInitialPreseasonEvents(),
+    mediaColumns: raw.mediaColumns ?? [],
+    milestones: raw.milestones ?? [],
   };
+  if (!base.clubs[club.id]?.tactics.formationFamiliarity) {
+    base.clubs = {
+      ...base.clubs,
+      [club.id]: {
+        ...base.clubs[club.id],
+        tactics: {
+          ...base.clubs[club.id].tactics,
+          formationFamiliarity: createInitialFormationFamiliarity(base.clubs[club.id].tactics.formation),
+        },
+      },
+    };
+  }
+  if (!base.finances.taxLedger) {
+    base.finances = {
+      ...base.finances,
+      taxLedger: createInitialTaxLedger(club),
+    };
+  }
+  if (!base.finances.licensingAudit) {
+    base.finances = {
+      ...base.finances,
+      licensingAudit: evaluateLicensingAudit(base),
+    };
+  }
+  if (!base.board.tieredObjectives) {
+    base.board = {
+      ...base.board,
+      tieredObjectives: buildTieredSeasonObjectives(
+        club,
+        base.leagues[club.leagueId],
+        base.seasonStartYear,
+        base.board.seasonObjective
+      ),
+    };
+  }
   if (base.dressingRoom.leaderIds.length === 0) {
     base.dressingRoom = computeDressingRoom(updatedClubs[club.id], base, base.dressingRoom.cohesion);
   }

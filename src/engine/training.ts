@@ -11,6 +11,7 @@ import type {
   WeeklyTrainingPlan,
   WeeklyTrainingTimetable,
 } from '../types';
+import { advanceClubFormationFamiliarity } from './tactics';
 import { TRAINING_DAYS } from '../types';
 
 export const AVAILABLE_TRAINING_CAMPS: readonly TrainingCampOption[] = [
@@ -67,12 +68,19 @@ export const AVAILABLE_TRAINING_CAMPS: readonly TrainingCampOption[] = [
 export function getTrainingCampWindowStatus(state: GameState): {
   openWindow: 'SOMMER' | 'WINTER' | null;
   nextWindowHint: string;
+  summerWindowLabel: string;
+  winterWindowLabel: string;
+  matchdaysUntilNextWindow: number;
+  alreadyBookedCurrentWindow: boolean;
 } {
   const clubId = state.manager.currentClubId;
   const club = clubId ? state.clubs[clubId] : null;
   const league = club ? state.leagues[club.leagueId] : null;
   const roundsPerHalf = league ? Math.max(1, league.clubIds.length - 1) : 17;
+  const totalRounds = roundsPerHalf * 2;
   const winterStartMd = roundsPerHalf + 1;
+  const summerWindowLabel = 'Vor Spieltag 1 (Juli / August)';
+  const winterWindowLabel = `Vor Rückrunden-Start ST ${winterStartMd} (Januar)`;
 
   const myPlayedCount = league
     ? league.fixtures.filter((f) => f.played && (f.homeClubId === clubId || f.awayClubId === clubId)).length
@@ -80,28 +88,45 @@ export function getTrainingCampWindowStatus(state: GameState): {
   const winterStarted = league
     ? league.fixtures.some((f) => f.matchday === winterStartMd && f.played && (f.homeClubId === clubId || f.awayClubId === clubId))
     : false;
+  const tc = state.trainingCamps ?? { history: [] };
 
   if (state.currentMatchday === 1 && myPlayedCount === 0) {
     return {
       openWindow: 'SOMMER',
       nextWindowHint: 'Sommervorbereitung offen (vor Spieltag 1).',
+      summerWindowLabel,
+      winterWindowLabel,
+      matchdaysUntilNextWindow: 0,
+      alreadyBookedCurrentWindow: tc.lastSummerSeason === state.seasonStartYear,
     };
   }
   if (state.currentMatchday === winterStartMd && !winterStarted) {
     return {
       openWindow: 'WINTER',
       nextWindowHint: `Winterpause offen (vor Rückrundenstart, Spieltag ${winterStartMd}).`,
+      summerWindowLabel,
+      winterWindowLabel,
+      matchdaysUntilNextWindow: 0,
+      alreadyBookedCurrentWindow: tc.lastWinterSeason === state.seasonStartYear,
     };
   }
   if (state.currentMatchday < winterStartMd) {
     return {
       openWindow: null,
       nextWindowHint: `Gesperrt im laufenden Spielbetrieb. Nächstes Fenster: Winterpause vor Spieltag ${winterStartMd}.`,
+      summerWindowLabel,
+      winterWindowLabel,
+      matchdaysUntilNextWindow: Math.max(1, winterStartMd - state.currentMatchday),
+      alreadyBookedCurrentWindow: false,
     };
   }
   return {
     openWindow: null,
     nextWindowHint: 'Gesperrt im laufenden Spielbetrieb. Nächstes Fenster: Sommervorbereitung der neuen Saison (vor Spieltag 1).',
+    summerWindowLabel,
+    winterWindowLabel,
+    matchdaysUntilNextWindow: Math.max(1, totalRounds - state.currentMatchday + 1),
+    alreadyBookedCurrentWindow: false,
   };
 }
 
@@ -670,8 +695,17 @@ export function applyWeeklyTraining(state: GameState, clubId: string): GameState
     };
   }
 
+  const hasTacticalFocus = Object.values(club.trainingPlan).some(
+    (f) => f === 'Pressing' || f === 'Passen' || f === 'Positionsspiel'
+  );
+  const nextTactics = advanceClubFormationFamiliarity(club, hasTacticalFocus ? 3 : 2, 0);
+
   return {
     ...state,
+    clubs: {
+      ...state.clubs,
+      [clubId]: { ...club, tactics: nextTactics },
+    },
     players,
   };
 }

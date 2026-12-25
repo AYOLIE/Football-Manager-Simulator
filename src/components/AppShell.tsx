@@ -30,7 +30,13 @@ import {
 import type { NavigationTab } from '../types';
 import { useGame } from '../store/gameStore';
 import { openImportFile } from '../store/storage';
-import { acceptGermanJobOffer, computeInitialFanBase, isDeadlineDayMatchday } from '../engine';
+import {
+  acceptGermanJobOffer,
+  computeInitialFanBase,
+  isDeadlineDayMatchday,
+  isUserSeasonComplete,
+  respondPressOptIn,
+} from '../engine';
 import { AppLogo, ClubBadge, ImportDataModal, formatEuro } from './Shared';
 import { PressConferenceOverlay } from './PressConferenceOverlay';
 
@@ -72,6 +78,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     exitToMenu,
     toggleAutosave,
     startMatchdayLive,
+    completeSeasonAndStartNext,
+    skipSummerBreak,
     updateState,
     showToast,
     isSaving,
@@ -113,6 +121,14 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       !gameState.activePressConference.answered &&
       !gameState.activePressConference.optInPending
   );
+  const showTopPressPrompt = Boolean(
+    club &&
+      gameState.activePressConference &&
+      !gameState.activePressConference.answered &&
+      gameState.activePressConference.optInPending
+  );
+  const seasonComplete = club ? isUserSeasonComplete(gameState) : false;
+  const summerBreakActive = Boolean(gameState.summerBreak?.active);
 
   return (
     <div className="h-screen flex bg-[#0b0d10] text-zinc-100 overflow-hidden">
@@ -290,21 +306,65 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <button
-              onClick={startMatchdayLive}
-              disabled={!club}
-              className="px-3.5 py-1.5 rounded border border-emerald-600/60 bg-emerald-700 hover:bg-emerald-600 disabled:opacity-40 text-white text-xs font-semibold flex items-center gap-1.5"
-            >
-              <Play className="w-3.5 h-3.5 fill-current" />
-              {isLiveOpen ? 'Live-Spiel öffnen' : 'Zum Spieltag'}
-            </button>
+            {seasonComplete ? (
+              <button
+                onClick={() => void completeSeasonAndStartNext()}
+                className="px-3.5 py-1.5 rounded border border-amber-700 bg-amber-900 hover:bg-amber-800 text-amber-100 text-xs font-semibold flex items-center gap-1.5"
+              >
+                Saison abschließen
+              </button>
+            ) : summerBreakActive ? (
+              <button
+                onClick={() => void skipSummerBreak()}
+                className="px-3.5 py-1.5 rounded border border-zinc-600 bg-zinc-200 hover:bg-white text-zinc-950 text-xs font-semibold flex items-center gap-1.5"
+              >
+                Sommerpause überspringen
+              </button>
+            ) : (
+              <button
+                onClick={startMatchdayLive}
+                disabled={!club}
+                className="px-3.5 py-1.5 rounded border border-emerald-700 bg-emerald-800 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-semibold flex items-center gap-1.5"
+              >
+                <Play className="w-3.5 h-3.5 fill-current" />
+                {isLiveOpen ? 'Live-Spiel öffnen' : 'Zum Spieltag'}
+              </button>
+            )}
           </div>
         </header>
 
-        <main className="flex-1 overflow-y-auto p-5">
+        <main className="flex-1 overflow-y-auto p-5 space-y-4">
+          {/* Sofort sichtbare Pressekonferenz-Leiste oben (auf jedem Tab, ohne Spoiler) */}
+          {showTopPressPrompt && !showFullPressScreen && (
+            <div className="max-w-6xl mx-auto bg-[#12151a] border border-zinc-600 rounded px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="text-zinc-200">
+                <strong className="text-zinc-100">
+                  Pressekonferenz ({gameState.activePressConference?.occasion}):
+                </strong>{' '}
+                Der Pressesprecher möchte mit Ihnen sprechen. Möchten Sie teilnehmen?
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => updateState((prev) => respondPressOptIn(prev, true), false)}
+                  className="px-3 py-1 rounded-sm bg-emerald-800 hover:bg-emerald-700 border border-emerald-700 text-white font-semibold"
+                >
+                  Ja, teilnehmen
+                </button>
+                <button
+                  onClick={() => {
+                    updateState((prev) => respondPressOptIn(prev, false), false);
+                    showToast('Pressekonferenz abgesagt.', 'info');
+                  }}
+                  className="px-3 py-1 rounded-sm border border-zinc-700 bg-[#0b0d10] hover:bg-zinc-800 text-zinc-300"
+                >
+                  Nein, ablehnen
+                </button>
+              </div>
+            </div>
+          )}
           {!club && gameState.germanJobOffers.length > 0 ? (
             <div className="max-w-4xl mx-auto space-y-4">
-              <div className="bg-amber-950/50 border border-amber-800/70 rounded-xl p-5">
+              <div className="bg-amber-950/50 border border-amber-800/70 rounded p-5">
                 <h2 className="text-base font-semibold text-amber-200 flex items-center gap-2">
                   <Briefcase className="w-5 h-5" /> Deutsche Jobbörse (Kein Game Over)
                 </h2>
@@ -321,7 +381,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                   return (
                     <div
                       key={offer.id}
-                      className="bg-[#12151a] border border-zinc-800 rounded-xl p-4 flex flex-col justify-between gap-3"
+                      className="bg-[#12151a] border border-zinc-800 rounded p-4 flex flex-col justify-between gap-3"
                     >
                       <div className="flex items-center gap-3">
                         <ClubBadge
@@ -349,7 +409,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                           onClick={() =>
                             updateState((prev) => acceptGermanJobOffer(prev, offer.id), false)
                           }
-                          className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-medium"
+                          className="px-3 py-1.5 rounded-sm bg-emerald-700 hover:bg-emerald-600 text-white font-medium"
                         >
                           Angebot annehmen
                         </button>
@@ -568,12 +628,12 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                   <h3 className="text-base font-semibold text-zinc-100">
                     Football Manager Simulator
                   </h3>
-                  <p className="text-xs text-zinc-500">Version 0.4.1 • Desktop (Windows)</p>
+                  <p className="text-xs text-zinc-500">Version 0.5.0 • Desktop (Windows)</p>
                 </div>
               </div>
               <button
                 onClick={() => setAboutOpen(false)}
-                className="p-1.5 rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                className="p-1.5 rounded-sm text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -584,14 +644,14 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               U16/U17/U19-Akademie, eigener U23, Sponsoren, Merchandising, dynamischen
               Pressekonferenzen (105+ Fragen), Chat-Postfach, Bosman-Regel, Rekorden und Ewiger Tabelle.
             </p>
-            <div className="text-[11px] text-zinc-400 bg-[#0b0d10] border border-zinc-800 rounded-lg p-3">
+            <div className="text-[11px] text-zinc-400 bg-[#0b0d10] border border-zinc-800 rounded-sm p-3">
               Eigene Vereinswappen können in <code>public/badges/</code> abgelegt und über{' '}
               <strong>Save & Daten → Import</strong> zugeordnet werden.
             </div>
             <div className="flex justify-end">
               <button
                 onClick={() => setAboutOpen(false)}
-                className="px-4 py-1.5 rounded-lg bg-zinc-200 hover:bg-white text-zinc-950 text-xs font-semibold"
+                className="px-4 py-1.5 rounded-sm bg-zinc-200 hover:bg-white text-zinc-950 text-xs font-semibold"
               >
                 Schließen
               </button>

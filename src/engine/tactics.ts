@@ -360,6 +360,57 @@ export function autoPickLineup(
     lineup,
     bench,
     captainId,
+    viceCaptainId: club.tactics?.viceCaptainId ?? null,
+    formationFamiliarity:
+      club.tactics?.formationFamiliarity ?? createInitialFormationFamiliarity(safeFormation),
+  };
+}
+
+function getBacklineFamily(formation: FormationName): '4' | '35' {
+  return formation.startsWith('4-') ? '4' : '35';
+}
+
+export function createInitialFormationFamiliarity(
+  primary: FormationName
+): Record<FormationName, number> {
+  const family = getBacklineFamily(primary);
+  const out = {} as Record<FormationName, number>;
+  for (const f of ALL_FORMATIONS) {
+    if (f === primary) out[f] = 82;
+    else if (getBacklineFamily(f) === family) out[f] = 64;
+    else out[f] = 46;
+  }
+  return out;
+}
+
+export function getFormationFamiliarity(club: Club, formation?: FormationName): number {
+  const target = formation ?? club.tactics.formation;
+  const map = club.tactics.formationFamiliarity;
+  if (map && typeof map[target] === 'number') {
+    return Math.max(35, Math.min(100, Math.round(map[target]!)));
+  }
+  return target === club.tactics.formation ? 80 : 54;
+}
+
+export function advanceClubFormationFamiliarity(
+  club: Club,
+  activeGain: number,
+  passiveDecay = 0
+): TacticsSetup {
+  const baseMap: Record<FormationName, number> = {
+    ...createInitialFormationFamiliarity(club.tactics.formation),
+    ...(club.tactics.formationFamiliarity ?? {}),
+  };
+  for (const f of ALL_FORMATIONS) {
+    if (f === club.tactics.formation) {
+      baseMap[f] = Math.max(35, Math.min(100, Math.round(baseMap[f] + activeGain)));
+    } else if (passiveDecay > 0) {
+      baseMap[f] = Math.max(35, Math.round(baseMap[f] - passiveDecay));
+    }
+  }
+  return {
+    ...club.tactics,
+    formationFamiliarity: baseMap,
   };
 }
 

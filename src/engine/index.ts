@@ -14,4 +14,5 @@ export * from './pressEngine';
 export * from './staffEngine';
 export * from './inboxEngine';
 export * from './seasonArchive';
+export * from './phase6DepthAndHistory';
 export * from './career';

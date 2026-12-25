@@ -440,6 +440,16 @@ export function releaseYouthProspect(state: GameState, prospectId: string): Game
 export interface PartnershipEvaluation {
   status: 'ZUSAGE_MOEGLICH' | 'VERHANDLUNG_NOETIG' | 'ABGELEHNT';
   requiredFee: number;
+  minNegotiableFee: number;
+  minClubReputationRequired: number;
+  leagueDistance: number;
+  sameLeagueBlocked: boolean;
+  checks: {
+    reputationOk: boolean;
+    leagueDistanceOk: boolean;
+    integrityOk: boolean;
+    budgetOk: boolean;
+  };
   reason: string;
 }
 
@@ -449,51 +459,168 @@ export function inspectPartnershipEligibility(
   offeredFee?: number
 ): PartnershipEvaluation {
   const userClubId = state.manager.currentClubId;
-  if (!userClubId) return { status: 'ABGELEHNT', requiredFee: 0, reason: 'Kein Verein aktiv.' };
+  const emptyChecks = { reputationOk: false, leagueDistanceOk: false, integrityOk: false, budgetOk: false };
+  if (!userClubId) {
+    return {
+      status: 'ABGELEHNT',
+      requiredFee: 0,
+      minNegotiableFee: 0,
+      minClubReputationRequired: 0,
+      leagueDistance: 0,
+      sameLeagueBlocked: false,
+      checks: emptyChecks,
+      reason: 'Kein Verein aktiv.',
+    };
+  }
   const userClub = state.clubs[userClubId];
   const partner = state.clubs[partnerClubId];
-  if (!partner) return { status: 'ABGELEHNT', requiredFee: 0, reason: 'Partnerverein nicht gefunden.' };
-  if (partner.id === userClub.id) return { status: 'ABGELEHNT', requiredFee: 0, reason: 'Eigener Verein nicht möglich.' };
+  if (!partner) {
+    return {
+      status: 'ABGELEHNT',
+      requiredFee: 0,
+      minNegotiableFee: 0,
+      minClubReputationRequired: 0,
+      leagueDistance: 0,
+      sameLeagueBlocked: false,
+      checks: emptyChecks,
+      reason: 'Partnerverein nicht gefunden.',
+    };
+  }
+  if (partner.id === userClub.id) {
+    return {
+      status: 'ABGELEHNT',
+      requiredFee: 0,
+      minNegotiableFee: 0,
+      minClubReputationRequired: 0,
+      leagueDistance: 0,
+      sameLeagueBlocked: true,
+      checks: emptyChecks,
+      reason: 'Eigener Verein nicht möglich.',
+    };
+  }
 
   const isForeign = partner.countryCode !== 'DE';
-  const baseFee = isForeign ? 75000 : 35000;
+  const leagueDistance = partner.tier - userClub.tier;
+  const sameLeagueBlocked = partner.leagueId === userClub.leagueId;
+  const minClubReputationRequired = isForeign ? 43 : Math.max(20, partner.reputation - 10);
+  const baseFee = isForeign
+    ? 75000
+    : leagueDistance >= 3
+      ? 50000
+      : 35000;
+  const requiredFee = isForeign
+    ? Math.max(baseFee, Math.round((partner.reputation * 1600) / 5000) * 5000)
+    : baseFee;
+  const minNegotiableFee = Math.round((requiredFee * 0.85) / 2500) * 2500;
 
+  const reputationOk = isForeign
+    ? (userClub.reputation >= 43 || state.manager.reputation >= 32) && partner.reputation <= userClub.reputation + 14
+    : partner.reputation <= userClub.reputation + 14 && (partner.tier !== userClub.tier || partner.reputation <= userClub.reputation - 2);
+  const leagueDistanceOk = isForeign
+    ? !sameLeagueBlocked
+    : !sameLeagueBlocked && partner.tier >= userClub.tier;
+  const integrityOk = !sameLeagueBlocked;
+  const budgetOk = userClub.transferBudget >= (offeredFee ?? minNegotiableFee);
+  const checks = { reputationOk, leagueDistanceOk, integrityOk, budgetOk };
+
+  if (sameLeagueBlocked) {
+    return {
+      status: 'ABGELEHNT',
+      requiredFee,
+      minNegotiableFee,
+      minClubReputationRequired,
+      leagueDistance,
+      sameLeagueBlocked,
+      checks,
+      reason: `Wettbewerbsintegrität: Keine Farmteam-Kooperation innerhalb derselben Liga (${state.leagues[userClub.leagueId]?.name ?? userClub.leagueId}).`,
+    };
+  }
   if (partner.reputation > userClub.reputation + 14) {
     return {
       status: 'ABGELEHNT',
-      requiredFee: baseFee,
+      requiredFee,
+      minNegotiableFee,
+      minClubReputationRequired,
+      leagueDistance,
+      sameLeagueBlocked,
+      checks,
       reason: `${partner.name} hält den sportlichen Abstand für zu groß (Reputation ${partner.reputation} vs. ${userClub.reputation}).`,
     };
   }
-  if (!isForeign && partner.tier < userClub.tier - 1) {
+  if (!isForeign && partner.tier < userClub.tier) {
     return {
       status: 'ABGELEHNT',
-      requiredFee: baseFee,
-      reason: `${partner.name} spielt deutlich höher als ${userClub.shortName} und lehnt eine Farmteam-Rolle ab.`,
+      requiredFee,
+      minNegotiableFee,
+      minClubReputationRequired,
+      leagueDistance,
+      sameLeagueBlocked,
+      checks,
+      reason: `${partner.name} spielt höherklassig (Liga ${partner.tier} vs. ${userClub.tier}) und lehnt eine Farmteam-Rolle ab.`,
+    };
+  }
+  if (!isForeign && partner.tier === userClub.tier && partner.reputation > userClub.reputation - 2) {
+    return {
+      status: 'ABGELEHNT',
+      requiredFee,
+      minNegotiableFee,
+      minClubReputationRequired,
+      leagueDistance,
+      sameLeagueBlocked,
+      checks,
+      reason: `Auf gleicher Liga-Ebene benötigt ${userClub.shortName} einen klaren Reputationsvorsprung.`,
     };
   }
   if (isForeign && userClub.reputation < 43 && state.manager.reputation < 32) {
     return {
       status: 'ABGELEHNT',
-      requiredFee: baseFee,
+      requiredFee,
+      minNegotiableFee,
+      minClubReputationRequired,
+      leagueDistance,
+      sameLeagueBlocked,
+      checks,
       reason: `Für Auslands-Kooperationen wird mindestens Vereins-Reputation 43 oder Manager-Reputation 32 benötigt.`,
     };
   }
-  const requiredFee = isForeign
-    ? Math.max(baseFee, Math.round((partner.reputation * 1600) / 5000) * 5000)
-    : baseFee;
 
-  if (offeredFee !== undefined && offeredFee < requiredFee) {
-    return {
-      status: 'VERHANDLUNG_NOETIG',
-      requiredFee,
-      reason: `${partner.name} fordert mindestens ${requiredFee.toLocaleString('de-DE')} €/Jahr Kooperationsgebühr.`,
-    };
+  if (offeredFee !== undefined) {
+    if (offeredFee < minNegotiableFee) {
+      return {
+        status: 'VERHANDLUNG_NOETIG',
+        requiredFee,
+        minNegotiableFee,
+        minClubReputationRequired,
+        leagueDistance,
+        sameLeagueBlocked,
+        checks,
+        reason: `${partner.name} lehnt ${offeredFee.toLocaleString('de-DE')} € ab und fordert mind. ${minNegotiableFee.toLocaleString('de-DE')} €–${requiredFee.toLocaleString('de-DE')} €/Jahr.`,
+      };
+    }
+    if (offeredFee < requiredFee && userClub.reputation < partner.reputation + 6) {
+      const midpoint = Math.round(((offeredFee + requiredFee) / 2) / 2500) * 2500;
+      return {
+        status: 'VERHANDLUNG_NOETIG',
+        requiredFee: midpoint,
+        minNegotiableFee,
+        minClubReputationRequired,
+        leagueDistance,
+        sameLeagueBlocked,
+        checks,
+        reason: `Gegenangebot von ${partner.name}: ${midpoint.toLocaleString('de-DE')} €/Jahr.`,
+      };
+    }
   }
+
   return {
     status: 'ZUSAGE_MOEGLICH',
-    requiredFee,
-    reason: `Voraussetzungen erfüllt (${requiredFee.toLocaleString('de-DE')} €/Jahr).`,
+    requiredFee: offeredFee !== undefined && offeredFee >= minNegotiableFee ? offeredFee : requiredFee,
+    minNegotiableFee,
+    minClubReputationRequired,
+    leagueDistance,
+    sameLeagueBlocked,
+    checks,
+    reason: `Voraussetzungen erfüllt (${(offeredFee ?? requiredFee).toLocaleString('de-DE')} €/Jahr).`,
   };
 }
 

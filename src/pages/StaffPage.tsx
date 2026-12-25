@@ -5,6 +5,7 @@ import { useGame } from '../store/gameStore';
 import {
   acceptProactiveCareerOffer,
   adjustStaffSalaryAndContract,
+  calculateDetailedStaffSeverance,
   calculateStaffSeverance,
   getRoleSpecificStats,
   getStaffRoleOverall,
@@ -13,6 +14,7 @@ import {
 } from '../engine';
 import { COUNTRIES_LIST } from '../data/countries';
 import { CountryFlag, formatCountryOptionLabel, formatEuro } from '../components/Shared';
+import { SeveranceCalculatorModal } from '../components/SeveranceCalculatorModal';
 
 const AttrChip: React.FC<{ label: string; value: number }> = ({ label, value }) => (
   <div className="rounded bg-[#0b0d10] border border-zinc-800 px-2 py-1 text-center">
@@ -28,6 +30,7 @@ export const StaffPage: React.FC = () => {
   const [editingStaffId, setEditingStaffId] = useState<string | null>(null);
   const [draftSalary, setDraftSalary] = useState(30000);
   const [draftExtraYears, setDraftExtraYears] = useState(1);
+  const [severanceStaffId, setSeveranceStaffId] = useState<string | null>(null);
 
   if (!gameState || !gameState.manager.currentClubId) return null;
   const club = gameState.clubs[gameState.manager.currentClubId];
@@ -61,10 +64,7 @@ export const StaffPage: React.FC = () => {
   };
 
   const releaseStaff = (member: StaffMember) => {
-    const res = terminateStaffWithSeverance(gameState, member.id);
-    if (res.error) return showToast(res.error, 'error');
-    updateState(() => res.state, false);
-    showToast(`Vertrag aufgelöst (${formatEuro(res.severance ?? 0)} Abfindung).`, 'info');
+    setSeveranceStaffId(member.id);
   };
 
   const openAdjust = (member: StaffMember) => {
@@ -86,14 +86,14 @@ export const StaffPage: React.FC = () => {
             Alle 9 Fachrollen inklusive <strong>Trainer</strong> mit <strong>rollenspezifischen Kennzahlen</strong> (z. B. kein Taktik-Wert für Physios).
           </p>
         </div>
-        <div className="text-xs bg-[#12151a] border border-zinc-800 rounded-lg px-3 py-1.5 text-zinc-400">
+        <div className="text-xs bg-[#12151a] border border-zinc-800 rounded-sm px-3 py-1.5 text-zinc-400">
           Staff-Gehälter/Jahr: <strong className="text-zinc-100">{formatEuro(staffWageBill)}</strong>
         </div>
       </div>
 
       {/* Career Offers & National Team */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-        <div className="bg-[#12151a] border border-zinc-800 rounded-xl p-4 space-y-2.5 text-xs">
+        <div className="bg-[#12151a] border border-zinc-800 rounded p-4 space-y-2.5 text-xs">
           <div className="font-semibold text-zinc-200 flex items-center gap-1.5">
             <Briefcase className="w-4 h-4 text-zinc-400" /> Trainer-Karriereleiter ({offers.length} Angebote)
           </div>
@@ -102,7 +102,7 @@ export const StaffPage: React.FC = () => {
           ) : (
             <div className="space-y-2">
               {offers.map((o) => (
-                <div key={o.id} className="rounded-lg bg-[#0b0d10] border border-zinc-800 p-2.5 flex items-center justify-between gap-2">
+                <div key={o.id} className="rounded-sm bg-[#0b0d10] border border-zinc-800 p-2.5 flex items-center justify-between gap-2">
                   <div>
                     <div className="font-medium text-zinc-100">{o.title}</div>
                     <div className="text-[11px] text-zinc-500">Ablöse: {formatEuro(o.buyoutFeeRequired)} • bis ST {o.expiresMatchday}</div>
@@ -124,7 +124,7 @@ export const StaffPage: React.FC = () => {
           )}
         </div>
 
-        <div className="bg-[#12151a] border border-zinc-800 rounded-xl p-4 space-y-2.5 text-xs">
+        <div className="bg-[#12151a] border border-zinc-800 rounded p-4 space-y-2.5 text-xs">
           <div className="font-semibold text-zinc-200 flex items-center gap-1.5">
             <Flag className="w-4 h-4 text-zinc-400" /> Nationalmannschafts-Mandat
           </div>
@@ -171,7 +171,7 @@ export const StaffPage: React.FC = () => {
           const member = myStaff.find((s) => s.role === role);
           const roleStats = member ? getRoleSpecificStats(member) : [];
           return (
-            <div key={role} className="bg-[#12151a] border border-zinc-800 rounded-xl p-4 flex flex-col justify-between gap-3">
+            <div key={role} className="bg-[#12151a] border border-zinc-800 rounded p-4 flex flex-col justify-between gap-3">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-zinc-200">{role}</span>
                 {member && (
@@ -231,7 +231,7 @@ export const StaffPage: React.FC = () => {
       </div>
 
       {/* Staff Market */}
-      <section className="bg-[#12151a] border border-zinc-800 rounded-xl overflow-hidden">
+      <section className="bg-[#12151a] border border-zinc-800 rounded overflow-hidden">
         <div className="p-4 border-b border-zinc-800 flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-xs font-semibold text-zinc-200">Verfügbare Mitarbeiter</h3>
           <div className="flex flex-wrap gap-1">
@@ -282,7 +282,7 @@ export const StaffPage: React.FC = () => {
       {/* Staff Salary Adjustment Modal */}
       {editingStaff && (
         <div className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4">
-          <div className="bg-[#12151a] border border-zinc-800 rounded-xl max-w-md w-full p-5 space-y-4 shadow-2xl text-xs">
+          <div className="bg-[#12151a] border border-zinc-800 rounded max-w-md w-full p-5 space-y-4  text-xs">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold text-zinc-100">
                 Gehalt anpassen: {editingStaff.role} {editingStaff.lastName}
@@ -340,6 +340,21 @@ export const StaffPage: React.FC = () => {
           </div>
         </div>
       )}
+      <SeveranceCalculatorModal
+        breakdown={severanceStaffId ? calculateDetailedStaffSeverance(gameState, severanceStaffId) : null}
+        onCancel={() => setSeveranceStaffId(null)}
+        onConfirm={() => {
+          if (!severanceStaffId) return;
+          const res = terminateStaffWithSeverance(gameState, severanceStaffId);
+          if (res.error) {
+            showToast(res.error, 'error');
+            return;
+          }
+          updateState(() => res.state, false);
+          setSeveranceStaffId(null);
+          showToast(`Vertrag aufgelöst (${formatEuro(res.severance ?? 0)} Abfindung).`, 'info');
+        }}
+      />
     </div>
   );
 };
